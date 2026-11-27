@@ -1,0 +1,314 @@
+// Package main 实现 DeviceTool 命令行工具（devtool），复用 core 协议与会话层。
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"github.com/hc32-proj/devicetool/core/session"
+	"github.com/hc32-proj/devicetool/core/transport"
+	"github.com/hc32-proj/devicetool/core/transport/serial"
+	"github.com/hc32-proj/devicetool/core/transport/usb"
+)
+
+type connFlags struct {
+	transportKind string
+	port          string
+	baud          int
+	serialNumber  string
+	mode          string
+	pidHex        string
+	timeoutSec    int
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		printUsage(stderr)
+		return nil
+	}
+
+	subcmd := args[0]
+	rest := args[1:]
+
+	switch subcmd {
+	case "hello":
+		return runHello(rest, stdout, stderr)
+	case "info":
+		return runInfo(rest, stdout, stderr)
+	case "install":
+		return runInstall(rest, stdout, stderr)
+	case "reboot":
+		return runReboot(rest, stdout, stderr)
+	default:
+		printUsage(stderr)
+		return fmt.Errorf("unknown command %q", subcmd)
+	}
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, "devtool - DeviceTool CLI (P0)")
+	fmt.Fprintln(w, "用法:")
+	fmt.Fprintln(w, "  devtool hello [flags]")
+	fmt.Fprintln(w, "  devtool info [flags]")
+	fmt.Fprintln(w, "  devtool install [flags] [<signed-image.bin>]")
+	fmt.Fprintln(w, "  devtool reboot [--target boot|app] [flags]")
+	fmt.Fprintln(w, "通用连接参数:")
+	fmt.Fprintln(w, "  --transport usb|serial|fake  传输方式（默认 usb）")
+	fmt.Fprintln(w, "  --port <path>                串口设备路径（serial 模式必填）")
+	fmt.Fprintln(w, "  --baud <rate>                串口波特率（默认 115200）")
+	fmt.Fprintln(w, "  --serial <usb-sn>            USB 序列号过滤")
+	fmt.Fprintln(w, "  --mode any|boot|app          USB 设备模式过滤（默认 any）")
+	fmt.Fprintln(w, "  --pid <hex>                  USB PID 十六进制过滤")
+	fmt.Fprintln(w, "  --timeout <sec>              命令总超时秒数（默认 15）")
+}
+
+func registerConnFlags(fs *flag.FlagSet, cf *connFlags) {
+	fs.StringVar(&cf.transportKind, "transport", "usb", "transport type: usb|serial|fake")
+	fs.StringVar(&cf.port, "port", "", "serial port path")
+	fs.IntVar(&cf.baud, "baud", serial.DefaultBaudRate, "serial baud rate")
+	fs.StringVar(&cf.serialNumber, "serial", "", "USB serial number")
+	fs.StringVar(&cf.mode, "mode", "any", "USB mode filter: any|boot|app")
+	fs.StringVar(&cf.pidHex, "pid", "", "USB product ID in hex")
+	fs.IntVar(&cf.timeoutSec, "timeout", 15, "overall timeout in seconds")
+}
+
+func openSession(cf connFlags) (*session.Session, error) {
+	var tr transport.Transport
+	var err error
+
+	switch strings.ToLower(cf.transportKind) {
+	case "fake":
+		tr = newFakeBootTransport()
+	case "serial":
+		tr, err = serial.Open(serial.Config{
+			PortName: cf.port,
+			BaudRate: cf.baud,
+		})
+	case "usb":
+		mode, parseErr := parseUSBMode(cf.mode)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		var pid uint16
+		if cf.pidHex != "" {
+			v, parseErr := strconv.ParseUint(strings.TrimPrefix(strings.TrimPrefix(cf.pidHex, "0x"), "0X"), 16, 16)
+			if parseErr != nil {
+				return nil, fmt.Errorf("invalid --pid %q: %w", cf.pidHex, parseErr)
+			}
+			pid = uint16(v)
+		}
+		tr, err = usb.Open(usb.OpenConfig{
+			VID:          usb.DefaultVID,
+			PID:          pid,
+			Mode:         mode,
+			SerialNumber: cf.serialNumber,
+			Interface:    usb.InterfaceFWUP,
+		})
+	default:
+		return nil, fmt.Errorf("unsupported transport %q", cf.transportKind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return session.New(tr, session.Options{}), nil
+}
+
+func parseUSBMode(s string) (usb.Mode, error) {
+	switch strings.ToLower(s) {
+	case "", "any":
+		return usb.ModeAny, nil
+	case "boot":
+		return usb.ModeBoot, nil
+	case "app":
+		return usb.ModeApp, nil
+	default:
+		return usb.ModeAny, fmt.Errorf("invalid --mode %q", s)
+	}
+}
+
+func runHello(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("hello", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cf connFlags
+	registerConnFlags(fs, &cf)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("hello takes no positional arguments")
+	}
+
+	sess, err := openSession(cf)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	defer sess.CloseGracefully(ctx)
+
+	hello, err := sess.Hello(ctx)
+	if err != nil {
+		return err
+	}
+	tinfo := sess.TransportInfo()
+	mode := "application"
+	if hello.IsBootRecovery() {
+		mode = "boot-recovery"
+	}
+	fmt.Fprintf(stdout, "transport=%s name=%s mode=%s max_payload=%d capabilities=0x%08x timeout_ms=%d\n",
+		tinfo.Kind, tinfo.Name, mode, hello.MaxPayload, hello.Capabilities, hello.SessionTimeoutMs)
+	return nil
+}
+
+func runInfo(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("info", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cf connFlags
+	registerConnFlags(fs, &cf)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("info takes no positional arguments")
+	}
+
+	sess, err := openSession(cf)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	defer sess.CloseGracefully(ctx)
+
+	hello, err := sess.Hello(ctx)
+	if err != nil {
+		return err
+	}
+	info, err := sess.DeviceInfo(ctx)
+	if err != nil {
+		return err
+	}
+	mode := "application"
+	if hello.IsBootRecovery() {
+		mode = "boot-recovery"
+	}
+	fmt.Fprintf(stdout, "application=%s bootloader=%s\n", info.ApplicationVersion, info.BootloaderVersion)
+	fmt.Fprintf(stdout, "hardware=0x%08x board=%d revision=%d capacity=%d write_alignment=%d erase_alignment=%d\n",
+		info.HardwareID, info.BoardID, info.BoardRevision, info.ImageCapacity, info.WriteAlignment, info.EraseAlignment)
+	fmt.Fprintf(stdout, "mode=%s capabilities=0x%08x\n", mode, hello.Capabilities)
+	if hello.HasCapability(fwup.CapProductConfig) {
+		if cfg, cfgErr := sess.ProductConfigGet(ctx); cfgErr == nil {
+			fmt.Fprintf(stdout, "provisioned=%v device_serial=%s hardware_version=%s app_pid=0x%04x\n",
+				cfg.Provisioned, cfg.DeviceSerial, cfg.HardwareVersion, cfg.ApplicationPID)
+		}
+	}
+	return nil
+}
+
+func runInstall(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cf connFlags
+	var skipProvision bool
+	registerConnFlags(fs, &cf)
+	fs.BoolVar(&skipProvision, "skip-provision-check", false, "skip product_config provisioned check")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	var rawImg []byte
+	var err error
+	if fs.NArg() == 1 {
+		rawImg, err = os.ReadFile(fs.Arg(0))
+		if err != nil {
+			return fmt.Errorf("read image: %w", err)
+		}
+	} else if fs.NArg() == 0 && strings.EqualFold(cf.transportKind, "fake") {
+		rawImg = buildSyntheticTestImage(0x00004600, 1, 2, fwup.Version{Major: 2, Minor: 0, Revision: 1})
+	} else {
+		return errors.New("install requires <signed-image.bin> (or omit path only with --transport fake)")
+	}
+
+	img, err := parseMCUbootImage(rawImg)
+	if err != nil {
+		return err
+	}
+
+	sess, err := openSession(cf)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	defer sess.Close()
+
+	info, err := sess.Install(ctx, img.Bytes, img.Meta, session.InstallOptions{
+		SkipProvisionCheck: skipProvision,
+		OnProgress: func(p session.InstallProgress) {
+			switch p.Stage {
+			case session.StageTransferring:
+				fmt.Fprintf(stdout, "transfer %d/%d\n", p.SentBytes, p.TotalBytes)
+			default:
+				fmt.Fprintf(stdout, "%s\n", p.Stage)
+			}
+		},
+	})
+	if err != nil {
+		_ = sess.Abort(ctx)
+		return err
+	}
+	fmt.Fprintf(stdout, "installed version=%s hardware=0x%08x bytes=%d\n", img.Meta.Version, info.HardwareID, len(img.Bytes))
+	return nil
+}
+
+// runReboot 发送 REBOOT；--target boot 进入 Recovery（App → Boot 安装入口），app 回到应用。
+// 设备复位后会断开并重新枚举，因此不等待后续应答。
+func runReboot(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("reboot", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cf connFlags
+	registerConnFlags(fs, &cf)
+	target := fs.String("target", "boot", "reboot target: boot|app")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var t fwup.RebootTarget
+	switch *target {
+	case "boot":
+		t = fwup.RebootRecovery
+	case "app":
+		t = fwup.RebootApplication
+	default:
+		return fmt.Errorf("unknown reboot target %q", *target)
+	}
+	sess, err := openSession(cf)
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	if _, err := sess.Hello(ctx); err != nil {
+		return err
+	}
+	if err := sess.Reboot(ctx, t); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "reboot target=%s sent\n", *target)
+	return nil
+}

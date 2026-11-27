@@ -1,0 +1,348 @@
+package session
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hc32-proj/devicetool/core/framing"
+	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
+	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"github.com/hc32-proj/devicetool/core/transport"
+	"github.com/hc32-proj/devicetool/core/transport/fake"
+)
+
+// FakeBootDevice 为单元测试提供完整状态的模拟 Boot Recovery 设备。
+type FakeBootDevice struct {
+	mu           sync.Mutex
+	HardwareID   uint32
+	BoardID      uint32
+	BoardRev     uint16
+	Capacity     uint32
+	AppVersion   fwup.Version
+	BootVersion  fwup.Version
+	ProductCfg   fwup.ProductConfig
+	ExpectedSeq  uint32
+	SessionOpen  bool
+	ImageSize    uint32
+	ImageCRC32   uint32
+	Received     []byte
+	Verified     bool
+	Committed    bool
+	LastReqBytes []byte
+	LastResp     []byte
+}
+
+// NewFakeBootDevice 创建已配置好产品参数的模拟 Boot Recovery 设备。
+func NewFakeBootDevice() *FakeBootDevice {
+	return &FakeBootDevice{
+		HardwareID:  0x00004600,
+		BoardID:     1,
+		BoardRev:    2,
+		Capacity:    0x32000,
+		AppVersion:  fwup.Version{Major: 1, Minor: 0, Revision: 0},
+		BootVersion: fwup.Version{Major: 1, Minor: 0, Revision: 1},
+		ProductCfg: fwup.ProductConfig{
+			Provisioned:     true,
+			ApplicationPID:  0x0002,
+			DeviceSerial:    "HC32F460FAKE001",
+			HardwareVersion: "1.0",
+		},
+	}
+}
+
+// HandleRequest 处理一帧 FWUP 请求并返回编码后的应答帧。
+func (d *FakeBootDevice) HandleRequest(tx []byte) []byte {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if len(d.LastReqBytes) > 0 && bytes.Equal(tx, d.LastReqBytes) {
+		return append([]byte(nil), d.LastResp...)
+	}
+
+	req, err := fwup.DecodeFrame(tx)
+	if err != nil {
+		return nil
+	}
+	if req.Command == fwup.CmdHello && d.SessionOpen {
+		resp, _ := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusBadSequence, nil)
+		b, _ := resp.Encode()
+		return b
+	}
+	if req.Sequence != d.ExpectedSeq {
+		resp, _ := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusBadSequence, nil)
+		b, _ := resp.Encode()
+		return b
+	}
+
+	var status fwup.Status
+	var body []byte
+
+	switch req.Command {
+	case fwup.CmdHello:
+		d.SessionOpen = true
+		body = fwup.EncodeHelloResponse(fwup.HelloResponse{
+			MaxPayload:       fwup.MaxPayload,
+			Capabilities:     fwup.CapBootInstallMask | fwup.CapProductConfig | fwup.CapReboot | fwup.CapSlotInfo,
+			SessionTimeoutMs: 5000,
+		})
+	case fwup.CmdDeviceInfo:
+		body = fwup.EncodeDeviceInfoResponse(fwup.DeviceInfoResponse{
+			BoardRevision:      d.BoardRev,
+			HardwareID:         d.HardwareID,
+			BoardID:            d.BoardID,
+			ImageCapacity:      d.Capacity,
+			WriteAlignment:     4,
+			EraseAlignment:     0x2000,
+			ApplicationVersion: d.AppVersion,
+			BootloaderVersion:  d.BootVersion,
+		})
+	case fwup.CmdProductConfigGet:
+		body = fwup.EncodeProductConfigResponse(d.ProductCfg)
+	case fwup.CmdBegin:
+		meta, err := fwup.DecodeBeginRequest(req.Payload)
+		if err != nil {
+			status = fwup.StatusBadFrame
+		} else {
+			d.ImageSize = meta.ImageSize
+			d.ImageCRC32 = meta.ImageCRC32
+			d.Received = d.Received[:0]
+			d.Verified = false
+		}
+	case fwup.CmdData:
+		off := binary.LittleEndian.Uint32(req.Payload[0:4])
+		if int(off) != len(d.Received) {
+			status = fwup.StatusOffsetMismatch
+		} else {
+			d.Received = append(d.Received, req.Payload[4:]...)
+			body = make([]byte, 4)
+			binary.LittleEndian.PutUint32(body, uint32(len(d.Received)))
+		}
+	case fwup.CmdEnd:
+		crc := framing.CRC32(d.Received)
+		if uint32(len(d.Received)) != d.ImageSize || crc != d.ImageCRC32 {
+			status = fwup.StatusVerifyError
+		} else {
+			d.Verified = true
+			body = make([]byte, 8)
+			binary.LittleEndian.PutUint32(body[0:4], d.ImageSize)
+			binary.LittleEndian.PutUint32(body[4:8], crc)
+		}
+	case fwup.CmdCommit:
+		if !d.Verified {
+			status = fwup.StatusInvalidState
+		} else {
+			d.Committed = true
+			d.SessionOpen = false
+			d.ExpectedSeq = 0
+		}
+	case fwup.CmdAbort:
+		d.SessionOpen = false
+		d.ExpectedSeq = 0
+	default:
+		status = fwup.StatusUnsupportedCommand
+	}
+
+	respFrame, _ := fwup.NewResponse(req.Command, req.Sequence, status, body)
+	encoded, _ := respFrame.Encode()
+	if status.AdvancesSequence() && req.Command != fwup.CmdCommit && req.Command != fwup.CmdAbort {
+		d.ExpectedSeq++
+	}
+	d.LastReqBytes = append([]byte(nil), tx...)
+	d.LastResp = append([]byte(nil), encoded...)
+	return encoded
+}
+
+func TestSerialTimeoutFormula(t *testing.T) {
+	// 532 B @ 115200 bps: 532 * 10 / 115200 ≈ 46.18 ms
+	got := SerialTimeout(532, 115200, 200*time.Millisecond)
+	wantMin := 246 * time.Millisecond
+	wantMax := 247 * time.Millisecond
+	if got < wantMin || got > wantMax {
+		t.Fatalf("SerialTimeout(532, 115200, 200ms) = %v, want between %v and %v", got, wantMin, wantMax)
+	}
+}
+
+func TestSessionHandlesNoiseTruncatedAndCRCErrors(t *testing.T) {
+	dev := NewFakeBootDevice()
+	var bypassMu sync.Mutex
+	var bypass []byte
+
+	tr := fake.New(transport.Info{Kind: transport.KindSerial, Name: "fake-serial", BaudRate: 115200})
+	callCount := 0
+	tr.SetResponder(func(tx []byte) []fake.Step {
+		callCount++
+		resp := dev.HandleRequest(tx)
+		switch callCount {
+		case 1:
+			// 第 1 次 HELLO：前面混入 RTCM 噪声 + 截断帧 + 1 字节分片返回。
+			noise := []byte{0xD3, 0x00, 0x05, 0xAA, 0xBB}
+			trunc := append([]byte(nil), resp[:8]...)
+			return []fake.Step{
+				{Data: noise},
+				{Data: trunc},
+				{Data: resp[:7]},
+				{Data: resp[7:], Delay: 2 * time.Millisecond},
+			}
+		case 2:
+			// 第 2 次 DEVICE_INFO：先返回 CRC 损坏帧，触发同一帧重发（设备缓存回放）后再正常返回。
+			bad := append([]byte(nil), resp...)
+			bad[len(bad)-1] ^= 0xff
+			return []fake.Step{{Data: bad}}
+		default:
+			return []fake.Step{{Data: resp}}
+		}
+	})
+
+	sess := New(tr, Options{
+		Attempts:       3,
+		ProcessingTime: 30 * time.Millisecond,
+		OnBypass: func(b []byte) {
+			bypassMu.Lock()
+			bypass = append(bypass, b...)
+			bypassMu.Unlock()
+		},
+	})
+	defer sess.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	hello, err := sess.Hello(ctx)
+	if err != nil {
+		t.Fatalf("Hello failed: %v", err)
+	}
+	if !hello.IsBootRecovery() {
+		t.Fatalf("expected Boot Recovery capabilities, got 0x%x", hello.Capabilities)
+	}
+
+	info, err := sess.DeviceInfo(ctx)
+	if err != nil {
+		t.Fatalf("DeviceInfo failed after CRC retry: %v", err)
+	}
+	if info.HardwareID != dev.HardwareID || info.ImageCapacity != dev.Capacity {
+		t.Fatalf("unexpected DeviceInfo: %+v", info)
+	}
+
+	stats := sess.Stats()
+	if stats.FramingErrors < 2 || stats.Retries < 1 || stats.BypassBytes == 0 {
+		t.Fatalf("expected framing errors, retries, and bypass bytes, got %+v", stats)
+	}
+	bypassMu.Lock()
+	hasNoise := bytes.Contains(bypass, []byte{0xD3, 0x00, 0x05, 0xAA, 0xBB})
+	bypassMu.Unlock()
+	if !hasNoise {
+		t.Fatalf("expected RTCM noise bytes forwarded to bypass, got %x", bypass)
+	}
+}
+
+func TestSessionFullInstallAndSerialRequests(t *testing.T) {
+	dev := NewFakeBootDevice()
+	tr := fake.New(transport.Info{Kind: transport.KindFake, Name: "fake-boot"})
+	tr.SetResponder(func(tx []byte) []fake.Step {
+		return []fake.Step{{Data: dev.HandleRequest(tx)}}
+	})
+
+	sess := New(tr, Options{})
+	defer sess.Close()
+
+	// 构造 > 508 字节测试镜像以覆盖多帧 DATA 分片与末尾非对齐片段。
+	image := make([]byte, 1200)
+	for i := range image {
+		image[i] = byte((i * 17) ^ 0x5a)
+	}
+	meta := fwup.BeginRequest{
+		HardwareID:    dev.HardwareID,
+		BoardID:       dev.BoardID,
+		BoardRevision: dev.BoardRev,
+		Version:       fwup.Version{Major: 2, Minor: 1, Revision: 0, Build: 9},
+	}
+
+	var stages []InstallStage
+	info, err := sess.Install(context.Background(), image, meta, InstallOptions{
+		OnProgress: func(p InstallProgress) {
+			stages = append(stages, p.Stage)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if info.HardwareID != dev.HardwareID || !dev.Committed || !bytes.Equal(dev.Received, image) {
+		t.Fatalf("install did not commit matching image")
+	}
+	if len(stages) < 5 {
+		t.Fatalf("expected progress stages, got %v", stages)
+	}
+}
+
+func TestSessionDBG1FiltersAsyncEventsAndSerializesConcurrency(t *testing.T) {
+	var evMu sync.Mutex
+	var events []dbg1.Event
+
+	tr := fake.New(transport.Info{Kind: transport.KindFake, Name: "fake-dbg"})
+	tr.SetResponder(func(tx []byte) []fake.Step {
+		req, err := dbg1.DecodeFrame(tx)
+		if err != nil {
+			return nil
+		}
+		// 在应答前夹带一个异步日志事件，测试会话 goroutine 能正确分流事件与应答。
+		evt, _ := (dbg1.Frame{
+			Command:  dbg1.CmdEvtLog,
+			Flags:    dbg1.FlagEvent,
+			Sequence: 99,
+			Payload:  []byte{3, 10, 0, 0, 0, 3, 'l', 'o', 'g'},
+		}).Encode()
+		resp, _ := (dbg1.Frame{
+			Command:  req.Command,
+			Flags:    dbg1.FlagResponse,
+			Sequence: req.Sequence,
+			Payload:  []byte{0, 0, 1, 0, 0, 1, 63, 0, 0, 0, 1, 0},
+		}).Encode()
+		return []fake.Step{{Data: evt}, {Data: resp}}
+	})
+
+	sess := New(tr, Options{
+		OnDBG1Event: func(ev dbg1.Event) {
+			evMu.Lock()
+			events = append(events, ev)
+			evMu.Unlock()
+		},
+	})
+	defer sess.Close()
+
+	// 并发发起多次请求，验证单 goroutine 串行调度无竞态。
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body, err := sess.RequestDBG1(context.Background(), dbg1.CmdHello, nil)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if _, err := dbg1.DecodeHelloInfo(body); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if !errors.Is(err, nil) {
+			t.Fatalf("concurrent RequestDBG1 error: %v", err)
+		}
+	}
+
+	evMu.Lock()
+	evCount := len(events)
+	evMu.Unlock()
+	if evCount != 4 {
+		t.Fatalf("expected 4 async events delivered, got %d", evCount)
+	}
+}
