@@ -2,12 +2,18 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"github.com/hc32-proj/devicetool/core/transport"
+	"github.com/hc32-proj/devicetool/core/transport/serial"
+	goserial "go.bug.st/serial"
 )
 
 func TestCLIHelloInfoAndInstallFake(t *testing.T) {
@@ -43,5 +49,171 @@ func TestCLIHelloInfoAndInstallFake(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "committing") || !strings.Contains(out.String(), "installed version=2.3.4+5") {
 		t.Fatalf("unexpected install output: %s", out.String())
+	}
+
+	// 验证 slot-info 子命令。
+	out.Reset()
+	errOut.Reset()
+	if err := run([]string{"slot-info", "--transport", "fake"}, &out, &errOut); err != nil {
+		t.Fatalf("slot-info failed: %v (%s)", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "slot=primary state=image") ||
+		!strings.Contains(out.String(), "hash=deadbeef") ||
+		!strings.Contains(out.String(), "slot=secondary state=empty") {
+		t.Fatalf("unexpected slot-info output: %s", out.String())
+	}
+
+	// 验证 hello --catch-window。
+	out.Reset()
+	errOut.Reset()
+	if err := run([]string{"hello", "--catch-window", "--transport", "fake"}, &out, &errOut); err != nil {
+		t.Fatalf("hello --catch-window failed: %v (%s)", err, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "115200") || !strings.Contains(out.String(), "mode=boot-recovery") {
+		t.Fatalf("unexpected catch-window output stdout=%q stderr=%q", out.String(), errOut.String())
+	}
+}
+
+type mockSerialDevicePort struct {
+	mu          sync.Mutex
+	mode        goserial.Mode
+	readTimeout time.Duration
+	rxBuf       []byte
+	closed      bool
+	dev         *fakeDeviceState
+	dropProbes  int
+}
+
+func (m *mockSerialDevicePort) SetMode(mode *goserial.Mode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.mode = *mode
+	return nil
+}
+
+func (m *mockSerialDevicePort) Read(p []byte) (int, error) {
+	deadline := time.Now().Add(m.readTimeout)
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return 0, errors.New("closed")
+		}
+		if len(m.rxBuf) > 0 {
+			n := copy(p, m.rxBuf)
+			m.rxBuf = m.rxBuf[n:]
+			m.mu.Unlock()
+			return n, nil
+		}
+		m.mu.Unlock()
+		if time.Now().After(deadline) {
+			return 0, nil
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (m *mockSerialDevicePort) Write(p []byte) (int, error) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return 0, errors.New("closed")
+	}
+	if m.dropProbes > 0 {
+		m.dropProbes--
+		m.mu.Unlock()
+		return len(p), nil
+	}
+	m.mu.Unlock()
+	if resp := m.dev.handle(p); len(resp) > 0 {
+		m.mu.Lock()
+		m.rxBuf = append(m.rxBuf, resp...)
+		m.mu.Unlock()
+	}
+	return len(p), nil
+}
+
+func (m *mockSerialDevicePort) Drain() error             { return nil }
+func (m *mockSerialDevicePort) ResetInputBuffer() error  { return nil }
+func (m *mockSerialDevicePort) ResetOutputBuffer() error { return nil }
+func (m *mockSerialDevicePort) SetDTR(bool) error        { return nil }
+func (m *mockSerialDevicePort) SetRTS(bool) error        { return nil }
+func (m *mockSerialDevicePort) GetModemStatusBits() (*goserial.ModemStatusBits, error) {
+	return &goserial.ModemStatusBits{}, nil
+}
+func (m *mockSerialDevicePort) SetReadTimeout(t time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.readTimeout = t
+	return nil
+}
+func (m *mockSerialDevicePort) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
+	return nil
+}
+func (m *mockSerialDevicePort) Break(time.Duration) error { return nil }
+
+func TestCLISerialTransportCatchWindowAndSlotInfo(t *testing.T) {
+	origOpen := openSerialPort
+	defer func() { openSerialPort = origOpen }()
+
+	var seenCfg serial.Config
+	openSerialPort = func(cfg serial.Config) (transport.Transport, error) {
+		seenCfg = cfg
+		dev := &fakeDeviceState{
+			hardwareID:  0x00004600,
+			boardID:     1,
+			boardRev:    2,
+			capacity:    0x32000,
+			appVersion:  fwup.Version{Major: 1, Minor: 0, Revision: 0},
+			bootVersion: fwup.Version{Major: 1, Minor: 1, Revision: 0},
+			cfg: fwup.ProductConfig{
+				Provisioned:     true,
+				ApplicationPID:  0x0002,
+				DeviceSerial:    "HC32SERIAL01",
+				HardwareVersion: "1.1",
+			},
+			slots: fwup.SlotInfoResponse{
+				Primary: fwup.SlotRecord{
+					State:                1,
+					ValidFlags:           0x07,
+					SwapMagic:            1,
+					ImageOK:              1,
+					CopyDone:             1,
+					Version:              fwup.Version{Major: 1, Minor: 0, Revision: 0},
+					ImageSize:            0x7000,
+					HeaderAndProtTLVSize: 0x220,
+					ImageHashPrefix:      [4]byte{0xCA, 0xFE, 0xBA, 0xBE},
+				},
+			},
+		}
+		mp := &mockSerialDevicePort{
+			mode:       goserial.Mode{BaudRate: cfg.BaudRate, DataBits: 8},
+			dev:        dev,
+			dropProbes: 2, // 模拟前两次探测 Boot 尚未进入监听窗口
+		}
+		return serial.NewWithPort(cfg.PortName, mp, mp.mode, 5*time.Millisecond), nil
+	}
+
+	var out, errOut bytes.Buffer
+	if err := run([]string{"hello", "--catch-window", "--transport", "serial", "--port", "/dev/ttyACM0", "--baud", "230400", "--timeout", "2"}, &out, &errOut); err != nil {
+		t.Fatalf("serial catch-window failed: %v (%s)", err, errOut.String())
+	}
+	if seenCfg.PortName != "/dev/ttyACM0" || seenCfg.BaudRate != 115200 {
+		t.Fatalf("expected /dev/ttyACM0 @ 115200 for catch-window, got %+v", seenCfg)
+	}
+	if !strings.Contains(out.String(), "transport=serial") || !strings.Contains(out.String(), "mode=boot-recovery") {
+		t.Fatalf("unexpected serial catch-window output: %s", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if err := run([]string{"slot-info", "--transport", "serial", "--port", "/dev/ttyACM0", "--baud", "115200", "--timeout", "5"}, &out, &errOut); err != nil {
+		t.Fatalf("serial slot-info failed: %v (%s)", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "slot=primary state=image") || !strings.Contains(out.String(), "hash=cafebabe") {
+		t.Fatalf("unexpected serial slot-info output: %s", out.String())
 	}
 }

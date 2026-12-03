@@ -50,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runHello(rest, stdout, stderr)
 	case "info":
 		return runInfo(rest, stdout, stderr)
+	case "slot-info":
+		return runSlotInfo(rest, stdout, stderr)
 	case "install":
 		return runInstall(rest, stdout, stderr)
 	case "reboot":
@@ -61,10 +63,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "devtool - DeviceTool CLI (P0)")
+	fmt.Fprintln(w, "devtool - DeviceTool CLI (P1)")
 	fmt.Fprintln(w, "用法:")
-	fmt.Fprintln(w, "  devtool hello [flags]")
+	fmt.Fprintln(w, "  devtool hello [--catch-window] [flags]")
 	fmt.Fprintln(w, "  devtool info [flags]")
+	fmt.Fprintln(w, "  devtool slot-info [flags]")
 	fmt.Fprintln(w, "  devtool install [flags] [<signed-image.bin>]")
 	fmt.Fprintln(w, "  devtool reboot [--target boot|app] [flags]")
 	fmt.Fprintln(w, "通用连接参数:")
@@ -87,6 +90,10 @@ func registerConnFlags(fs *flag.FlagSet, cf *connFlags) {
 	fs.IntVar(&cf.timeoutSec, "timeout", 15, "overall timeout in seconds")
 }
 
+var openSerialPort = func(cfg serial.Config) (transport.Transport, error) {
+	return serial.Open(cfg)
+}
+
 func openSession(cf connFlags) (*session.Session, error) {
 	var tr transport.Transport
 	var err error
@@ -95,7 +102,7 @@ func openSession(cf connFlags) (*session.Session, error) {
 	case "fake":
 		tr = newFakeBootTransport()
 	case "serial":
-		tr, err = serial.Open(serial.Config{
+		tr, err = openSerialPort(serial.Config{
 			PortName: cf.port,
 			BaudRate: cf.baud,
 		})
@@ -145,12 +152,17 @@ func runHello(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("hello", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cf connFlags
+	var catchWindow bool
 	registerConnFlags(fs, &cf)
+	fs.BoolVar(&catchWindow, "catch-window", false, "continuously send HELLO at 115200 until Boot window responds")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return errors.New("hello takes no positional arguments")
+	}
+	if catchWindow && strings.EqualFold(cf.transportKind, "serial") {
+		cf.baud = serial.DefaultBaudRate
 	}
 
 	sess, err := openSession(cf)
@@ -161,7 +173,14 @@ func runHello(args []string, stdout, stderr io.Writer) error {
 	defer cancel()
 	defer sess.CloseGracefully(ctx)
 
-	hello, err := sess.Hello(ctx)
+	var hello fwup.HelloResponse
+	if catchWindow {
+		fmt.Fprintf(stderr, "正在以 %d 波特率持续发送 HELLO 等待 Boot 窗口应答，请给设备重新上电或复位（超时 %ds）...\n",
+			serial.DefaultBaudRate, cf.timeoutSec)
+		hello, err = sess.CatchBootWindow(ctx, session.DefaultCatchWindowInterval)
+	} else {
+		hello, err = sess.Hello(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -173,6 +192,55 @@ func runHello(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "transport=%s name=%s mode=%s max_payload=%d capabilities=0x%08x timeout_ms=%d\n",
 		tinfo.Kind, tinfo.Name, mode, hello.MaxPayload, hello.Capabilities, hello.SessionTimeoutMs)
 	return nil
+}
+
+func runSlotInfo(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("slot-info", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cf connFlags
+	registerConnFlags(fs, &cf)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("slot-info takes no positional arguments")
+	}
+
+	sess, err := openSession(cf)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	defer sess.CloseGracefully(ctx)
+
+	slots, err := sess.SlotInfo(ctx)
+	if err != nil {
+		return err
+	}
+	printSlotRecord(stdout, "primary", slots.Primary)
+	printSlotRecord(stdout, "secondary", slots.Secondary)
+	return nil
+}
+
+func printSlotRecord(w io.Writer, name string, r fwup.SlotRecord) {
+	stateName := "empty"
+	if r.State != 0 {
+		stateName = "image"
+	}
+	swapName := "unset"
+	switch r.SwapMagic {
+	case 1:
+		swapName = "good"
+	case 2:
+		swapName = "bad"
+	}
+	fmt.Fprintf(w,
+		"slot=%s state=%s valid=0x%02x(hdr=%v,sig=%v,compat=%v) swap_magic=%s image_ok=%d copy_done=%d version=%s image_size=%d hdr_prot_tlv=%d hash=%02x%02x%02x%02x\n",
+		name, stateName, r.ValidFlags,
+		r.ValidFlags&0x01 != 0, r.ValidFlags&0x02 != 0, r.ValidFlags&0x04 != 0,
+		swapName, r.ImageOK, r.CopyDone, r.Version, r.ImageSize, r.HeaderAndProtTLVSize,
+		r.ImageHashPrefix[0], r.ImageHashPrefix[1], r.ImageHashPrefix[2], r.ImageHashPrefix[3])
 }
 
 func runInfo(args []string, stdout, stderr io.Writer) error {

@@ -748,6 +748,30 @@ func decodeSlotRecord(b []byte) (SlotRecord, error) {
 	}, nil
 }
 
+// EncodeSlotRecord 编码单个槽记录（32 字节，用于测试与 fake 设备）。
+func EncodeSlotRecord(r SlotRecord) []byte {
+	out := make([]byte, SlotRecordSize)
+	out[0] = r.State
+	out[1] = r.ValidFlags
+	out[2] = r.SwapMagic
+	out[3] = r.ImageOK
+	out[4] = r.CopyDone
+	ver := EncodeVersion(r.Version)
+	copy(out[8:16], ver[:])
+	binary.LittleEndian.PutUint32(out[16:20], r.ImageSize)
+	binary.LittleEndian.PutUint32(out[20:24], r.HeaderAndProtTLVSize)
+	copy(out[24:28], r.ImageHashPrefix[:])
+	return out
+}
+
+// EncodeSlotInfoResponse 编码 SLOT_INFO 响应体（64 字节）。
+func EncodeSlotInfoResponse(s SlotInfoResponse) []byte {
+	out := make([]byte, 2*SlotRecordSize)
+	copy(out[0:SlotRecordSize], EncodeSlotRecord(s.Primary))
+	copy(out[SlotRecordSize:2*SlotRecordSize], EncodeSlotRecord(s.Secondary))
+	return out
+}
+
 // DecodeSlotInfoResponse 解码 SLOT_INFO 响应体（64 字节）。
 func DecodeSlotInfoResponse(body []byte) (SlotInfoResponse, error) {
 	if len(body) != 2*SlotRecordSize {

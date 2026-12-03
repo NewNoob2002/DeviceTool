@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/hc32-proj/devicetool/core/framing"
 	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
@@ -16,6 +17,43 @@ func (s *Session) Hello(ctx context.Context) (fwup.HelloResponse, error) {
 		return fwup.HelloResponse{}, err
 	}
 	return fwup.DecodeHelloResponse(body)
+}
+
+// CatchBootWindow 以 115200 波特率周期性发送 sequence=0 的 HELLO，直到捕获 Boot 300ms 上电监听窗口应答或上下文超时。
+func (s *Session) CatchBootWindow(ctx context.Context, probeInterval time.Duration) (fwup.HelloResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return fwup.HelloResponse{}, err
+	}
+	if probeInterval <= 0 {
+		probeInterval = DefaultCatchWindowInterval
+	}
+	op := requestOp{
+		ctx:        ctx,
+		kind:       framing.KindFWUP,
+		cmd:        uint8(fwup.CmdHello),
+		processing: probeInterval,
+		catchWin:   true,
+		respCh:     make(chan requestResult, 1),
+	}
+	select {
+	case <-s.closeCh:
+		return fwup.HelloResponse{}, ErrClosed
+	case <-s.doneCh:
+		return fwup.HelloResponse{}, ErrClosed
+	case s.reqCh <- op:
+	}
+	select {
+	case <-s.doneCh:
+		return fwup.HelloResponse{}, ErrClosed
+	case res := <-op.respCh:
+		if res.err != nil {
+			return fwup.HelloResponse{}, res.err
+		}
+		return fwup.DecodeHelloResponse(res.body)
+	}
 }
 
 // DeviceInfo 读取设备硬件标识、Flash 几何信息与 App/Bootloader 版本。

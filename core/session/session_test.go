@@ -26,6 +26,8 @@ type FakeBootDevice struct {
 	AppVersion   fwup.Version
 	BootVersion  fwup.Version
 	ProductCfg   fwup.ProductConfig
+	Slots        fwup.SlotInfoResponse
+	Capabilities uint32
 	ExpectedSeq  uint32
 	SessionOpen  bool
 	ImageSize    uint32
@@ -52,6 +54,20 @@ func NewFakeBootDevice() *FakeBootDevice {
 			DeviceSerial:    "HC32F460FAKE001",
 			HardwareVersion: "1.0",
 		},
+		Slots: fwup.SlotInfoResponse{
+			Primary: fwup.SlotRecord{
+				State:                1,
+				ValidFlags:           0x07,
+				SwapMagic:            1,
+				ImageOK:              1,
+				CopyDone:             1,
+				Version:              fwup.Version{Major: 1, Minor: 0, Revision: 0},
+				ImageSize:            0x8000,
+				HeaderAndProtTLVSize: 0x220,
+				ImageHashPrefix:      [4]byte{0x12, 0x34, 0x56, 0x78},
+			},
+		},
+		Capabilities: fwup.CapBootInstallMask | fwup.CapProductConfig | fwup.CapReboot | fwup.CapSlotInfo,
 	}
 }
 
@@ -87,7 +103,7 @@ func (d *FakeBootDevice) HandleRequest(tx []byte) []byte {
 		d.SessionOpen = true
 		body = fwup.EncodeHelloResponse(fwup.HelloResponse{
 			MaxPayload:       fwup.MaxPayload,
-			Capabilities:     fwup.CapBootInstallMask | fwup.CapProductConfig | fwup.CapReboot | fwup.CapSlotInfo,
+			Capabilities:     d.Capabilities,
 			SessionTimeoutMs: 5000,
 		})
 	case fwup.CmdDeviceInfo:
@@ -103,6 +119,12 @@ func (d *FakeBootDevice) HandleRequest(tx []byte) []byte {
 		})
 	case fwup.CmdProductConfigGet:
 		body = fwup.EncodeProductConfigResponse(d.ProductCfg)
+	case fwup.CmdSlotInfo:
+		if d.Capabilities&fwup.CapSlotInfo == 0 {
+			status = fwup.StatusUnsupportedCommand
+		} else {
+			body = fwup.EncodeSlotInfoResponse(d.Slots)
+		}
 	case fwup.CmdBegin:
 		meta, err := fwup.DecodeBeginRequest(req.Payload)
 		if err != nil {
@@ -344,5 +366,107 @@ func TestSessionDBG1FiltersAsyncEventsAndSerializesConcurrency(t *testing.T) {
 	evMu.Unlock()
 	if evCount != 4 {
 		t.Fatalf("expected 4 async events delivered, got %d", evCount)
+	}
+}
+
+func TestSessionSlotInfoAndAppRejection(t *testing.T) {
+	// 验证串口 SLOT_INFO 超时公式：帧字节×10/波特率 + 3s。
+	slotTimeout := ComputeTimeout(20, 86, 115200, DefaultSlotInfoTimeout, 0)
+	if slotTimeout <= DefaultSlotInfoTimeout || slotTimeout > DefaultSlotInfoTimeout+20*time.Millisecond {
+		t.Fatalf("unexpected SLOT_INFO serial timeout: %v", slotTimeout)
+	}
+
+	// Boot 模式支持 SLOT_INFO 并返回双槽记录。
+	dev := NewFakeBootDevice()
+	tr := fake.New(transport.Info{Kind: transport.KindSerial, Name: "/dev/ttyACM0", BaudRate: 115200})
+	tr.SetResponder(func(tx []byte) []fake.Step {
+		return []fake.Step{{Data: dev.HandleRequest(tx)}}
+	})
+	sess := New(tr, Options{})
+	defer sess.Close()
+
+	slots, err := sess.SlotInfo(context.Background())
+	if err != nil {
+		t.Fatalf("SlotInfo failed: %v", err)
+	}
+	if slots.Primary.State != 1 || slots.Primary.ValidFlags != 0x07 || slots.Secondary.State != 0 {
+		t.Fatalf("unexpected SlotInfo: %+v", slots)
+	}
+
+	// App 模式（无 CapSlotInfo）拒绝执行 SLOT_INFO。
+	appDev := NewFakeBootDevice()
+	appDev.Capabilities = fwup.CapProductConfig | fwup.CapReboot
+	appTr := fake.New(transport.Info{Kind: transport.KindSerial, Name: "/dev/ttyACM0", BaudRate: 115200})
+	appTr.SetResponder(func(tx []byte) []fake.Step {
+		return []fake.Step{{Data: appDev.HandleRequest(tx)}}
+	})
+	appSess := New(appTr, Options{})
+	defer appSess.Close()
+
+	_, err = appSess.SlotInfo(context.Background())
+	if !errors.Is(err, ErrCapability) {
+		t.Fatalf("expected ErrCapability in App mode, got %v", err)
+	}
+}
+
+func TestSessionCatchBootWindow(t *testing.T) {
+	dev := NewFakeBootDevice()
+	tr := fake.New(transport.Info{Kind: transport.KindSerial, Name: "/dev/ttyACM0", BaudRate: 230400})
+
+	var probes int
+	tr.SetResponder(func(tx []byte) []fake.Step {
+		probes++
+		switch probes {
+		case 1:
+			// 第 1 次探测：仅回传 RTCM 噪声，Boot 尚未上电。
+			return []fake.Step{{Data: []byte{0xD3, 0x00, 0x03, 0xAA, 0xBB, 0xCC}}}
+		case 2:
+			// 第 2 次探测：复位前的 App 应答（无 Boot 安装能力位），应被忽略继续等待 Boot。
+			req, _ := fwup.DecodeFrame(tx)
+			appResp, _ := fwup.NewResponse(fwup.CmdHello, req.Sequence, fwup.StatusOK, fwup.EncodeHelloResponse(fwup.HelloResponse{
+				MaxPayload:       fwup.MaxPayload,
+				Capabilities:     fwup.CapProductConfig | fwup.CapReboot,
+				SessionTimeoutMs: 5000,
+			}))
+			appHello, _ := appResp.Encode()
+			return []fake.Step{{Data: appHello}}
+		default:
+			return []fake.Step{{Data: dev.HandleRequest(tx)}}
+		}
+	})
+
+	sess := New(tr, Options{})
+	defer sess.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	hello, err := sess.CatchBootWindow(ctx, 10*time.Millisecond)
+	if err != nil {
+		t.Fatalf("CatchBootWindow failed: %v", err)
+	}
+	if !hello.IsBootRecovery() || !hello.HasCapability(fwup.CapSlotInfo) {
+		t.Fatalf("expected Boot Recovery hello, got %+v", hello)
+	}
+	if tr.Info().BaudRate != BootUARTBaudRate {
+		t.Fatalf("expected baud switched to %d, got %d", BootUARTBaudRate, tr.Info().BaudRate)
+	}
+
+	// 验证窗口应答后会话序号连续（seq=1），后续 DEVICE_INFO 可直接通信。
+	info, err := sess.DeviceInfo(ctx)
+	if err != nil {
+		t.Fatalf("DeviceInfo after CatchBootWindow failed: %v", err)
+	}
+	if info.HardwareID != dev.HardwareID {
+		t.Fatalf("unexpected DeviceInfo: %+v", info)
+	}
+
+	// 无应答时应在总超时处退出。
+	silentTr := fake.New(transport.Info{Kind: transport.KindSerial, Name: "/dev/ttyACM0", BaudRate: 115200})
+	silentSess := New(silentTr, Options{})
+	defer silentSess.Close()
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 35*time.Millisecond)
+	defer shortCancel()
+	if _, err := silentSess.CatchBootWindow(shortCtx, 10*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
 	}
 }

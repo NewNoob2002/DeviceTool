@@ -75,5 +75,27 @@
 
 1. **SLAM 真机联调与验收**（按 P0 任务要求本次不连接或操作真实硬件）：需在接入真机后验证 USB 枚举、接口认领、ZLP 收发、`hello`/`info` 与真实镜像 `install`。
 2. **Windows 交叉编译与 libusb 打包验证**：需确认 Windows amd64 交叉编译 `gousb` 与 WinUSB 驱动兼容性。
-3. **管理员命令与恢复流程 CLI**：`ADMIN_CHALLENGE` / `ADMIN_AUTH` / `FACTORY_ERASE`、`PRODUCT_CONFIG_SET`、`REBOOT`、`SLOT_INFO` 的 CLI 子命令与 `wait` 重枚举轮询尚未加入 `cmd/devtool`（留待 P1/P2）。
+3. **管理员命令与恢复流程 CLI**：`ADMIN_CHALLENGE` / `ADMIN_AUTH` / `FACTORY_ERASE`、`PRODUCT_CONFIG_SET`、`wait` 重枚举轮询尚未加入 `cmd/devtool`（`REBOOT` 已于 P0 末尾加入，`SLOT_INFO` 与 `hello --catch-window` 已于 P1 加入）。
 4. **后续阶段模块**（本次范围外）：`core/rtcm`、串口波特率自动匹配（设计 §4.3）、`core/product` 产品描述文件、Wails v3 `app/` 与 `frontend/`（P3）。
+
+---
+
+## 5. P1 补充实现与验证（USBHost 串口支持）
+
+设计依据：`/home/gtc/Desktop/workspace/HC32_PROJ/USBHost/docs/design/maintenance_and_host_tool.md`（第 3.2、3.3、4.3、6 节）
+
+1. **实现内容**
+   - `core/protocol/fwup/fwup.go`：新增 `EncodeSlotRecord` / `EncodeSlotInfoResponse`，配合既有的 `DecodeSlotInfoResponse` 支持完整的 64 字节双槽响应编码与测试。
+   - `core/session/session.go`、`core/session/fwup_client.go`：新增 `Session.CatchBootWindow(ctx, probeInterval)`，在串口支持 `BaudController` 时自动切换至 Boot 固定波特率 `115200`，按 `25 ms` 间隔持续发送 `sequence=0` 的 `HELLO` 帧并忽略噪声与非 Boot 应答，直到捕获 Boot 300 ms 监听窗口应答或总超时；`Session.SlotInfo` 沿用 `DefaultSlotInfoTimeout = 3s` 与串口公式 `帧字节 × 10 / 波特率 + 处理时间`。
+   - `cmd/devtool/main.go`、`cmd/devtool/fake_device.go`：
+     - `devtool slot-info`：Boot 专用子命令（单次请求超时 3 s），输出 Primary/Secondary 的 `state`、`valid_flags`、`swap_magic`、`image_ok`、`copy_done`、`version`、`image_size`、`hdr_prot_tlv` 与 `hash` 前 4 字节。
+     - `devtool hello --catch-window`：提示用户重新上电/复位并以 `115200` 持续探测直到 Boot 窗口应答（受 `--timeout` 总超时控制）。
+     - `fake_device.go` 补充 `CmdSlotInfo` 响应支持。
+2. **假设与未决问题**
+   - `hello --catch-window` 要求应答必须具备 Boot Recovery 能力位（`IsBootRecovery()`），避免复位前旧版 App 在同一串口上误应答导致提前退出监听；该行为基于设计 §3.4 状态判别规则，尚未在真机上联调确认。
+   - `devtool slot-info` 会先经 `Session.Hello` 协商能力位 6 再发送 `SLOT_INFO`（处理超时 3 s + 线传输耗时约 9 ms @ 115200），因此 CLI 默认总超时保持 15 s 以避免包含重连与二次签名校验时过早截断。
+3. **测试结果（未连接真实硬件）**
+   - `gofmt -l .`：无输出（全部格式合规）。
+   - `go vet ./...`：通过。
+   - `go test -race ./...`：全部通过（9 个包，共 26 个测试用例，新增 `TestSessionSlotInfoAndAppRejection`、`TestSessionCatchBootWindow`、`TestCLISerialTransportCatchWindowAndSlotInfo` 及 `fake` 下 `slot-info`/`hello --catch-window` 端到端测试）。
+   - `go build -o /dev/null ./cmd/devtool`：编译通过。

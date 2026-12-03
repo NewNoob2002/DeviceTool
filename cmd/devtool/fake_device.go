@@ -26,6 +26,22 @@ func newFakeBootTransport() *fake.Transport {
 			DeviceSerial:    "HC32F460FAKE001",
 			HardwareVersion: "1.0",
 		},
+		slots: fwup.SlotInfoResponse{
+			Primary: fwup.SlotRecord{
+				State:                1,
+				ValidFlags:           0x07,
+				SwapMagic:            1,
+				ImageOK:              1,
+				CopyDone:             1,
+				Version:              fwup.Version{Major: 1, Minor: 0, Revision: 0},
+				ImageSize:            0x8000,
+				HeaderAndProtTLVSize: 0x220,
+				ImageHashPrefix:      [4]byte{0xDE, 0xAD, 0xBE, 0xEF},
+			},
+			Secondary: fwup.SlotRecord{
+				State: 0,
+			},
+		},
 	}
 	tr := fake.New(transport.Info{
 		Kind:         transport.KindFake,
@@ -53,6 +69,7 @@ type fakeDeviceState struct {
 	appVersion  fwup.Version
 	bootVersion fwup.Version
 	cfg         fwup.ProductConfig
+	slots       fwup.SlotInfoResponse
 
 	expectedSeq uint32
 	sessionOpen bool
@@ -105,6 +122,8 @@ func (d *fakeDeviceState) handle(tx []byte) []byte {
 		})
 	case fwup.CmdProductConfigGet:
 		body = fwup.EncodeProductConfigResponse(d.cfg)
+	case fwup.CmdSlotInfo:
+		body = fwup.EncodeSlotInfoResponse(d.slots)
 	case fwup.CmdBegin:
 		meta, err := fwup.DecodeBeginRequest(req.Payload)
 		if err != nil {

@@ -164,16 +164,25 @@ func TestTypedPayloadCodecs(t *testing.T) {
 		t.Fatalf("begin mismatch: got %+v, want %+v", decBegin, beginReq)
 	}
 
-	slotBody := make([]byte, 64)
-	slotBody[0] = 1
-	slotBody[1] = 0x07
-	slotBody[8] = 1
-	slotBody[9] = 2
+	slotBody := EncodeSlotInfoResponse(SlotInfoResponse{
+		Primary: SlotRecord{
+			State:                1,
+			ValidFlags:           0x07,
+			SwapMagic:            1,
+			ImageOK:              1,
+			CopyDone:             1,
+			Version:              Version{Major: 1, Minor: 2, Revision: 0},
+			ImageSize:            0x8000,
+			HeaderAndProtTLVSize: 0x220,
+			ImageHashPrefix:      [4]byte{0x11, 0x22, 0x33, 0x44},
+		},
+	})
 	slotInfo, err := DecodeSlotInfoResponse(slotBody)
 	if err != nil {
 		t.Fatalf("DecodeSlotInfoResponse: %v", err)
 	}
-	if slotInfo.Primary.State != 1 || slotInfo.Primary.ValidFlags != 0x07 || slotInfo.Primary.Version.String() != "1.2.0" {
+	if slotInfo.Primary.State != 1 || slotInfo.Primary.ValidFlags != 0x07 || slotInfo.Primary.Version.String() != "1.2.0" ||
+		slotInfo.Primary.ImageHashPrefix != [4]byte{0x11, 0x22, 0x33, 0x44} || slotInfo.Secondary.State != 0 {
 		t.Fatalf("unexpected slotInfo: %+v", slotInfo)
 	}
 }

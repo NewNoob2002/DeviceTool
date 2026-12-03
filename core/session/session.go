@@ -31,6 +31,10 @@ const (
 	DefaultEndProcessingTime = 3 * time.Second
 	// DefaultSlotInfoTimeout 为 SLOT_INFO（需要校验 Secondary 签名）的单独处理时间（design §3.3）。
 	DefaultSlotInfoTimeout = 3 * time.Second
+	// DefaultCatchWindowInterval 为 Boot 300ms 上电监听窗口的 HELLO 探测间隔。
+	DefaultCatchWindowInterval = 25 * time.Millisecond
+	// BootUARTBaudRate 为 Boot 串口固定波特率。
+	BootUARTBaudRate = 115200
 	// DefaultForeignSessionWait 为等待上一任异常断开宿主超时释放（V1 默认 5000 ms）的上限。
 	DefaultForeignSessionWait = 6 * time.Second
 )
@@ -124,6 +128,7 @@ type requestOp struct {
 	payload    []byte
 	processing time.Duration
 	expectedRx int
+	catchWin   bool
 	respCh     chan requestResult
 }
 
@@ -284,11 +289,107 @@ func (s *Session) submit(ctx context.Context, kind framing.Kind, cmd uint8, payl
 }
 
 func (s *Session) execFWUP(op requestOp) ([]byte, error) {
+	if op.catchWin {
+		return s.execCatchBootWindow(op.ctx, op.processing)
+	}
 	cmd := fwup.Command(op.cmd)
 	if cmd == fwup.CmdHello {
 		return s.execFWUPHello(op)
 	}
 	return s.execFWUPAttempted(op.ctx, cmd, op.payload, op.processing, op.expectedRx)
+}
+
+func (s *Session) execCatchBootWindow(ctx context.Context, probeInterval time.Duration) ([]byte, error) {
+	if s.hello != nil && s.hello.IsBootRecovery() {
+		return fwup.EncodeHelloResponse(*s.hello), nil
+	}
+	if probeInterval <= 0 {
+		probeInterval = DefaultCatchWindowInterval
+	}
+	if bc, ok := s.tr.(transport.BaudController); ok && s.tr.Info().BaudRate != BootUARTBaudRate {
+		if err := bc.SetBaudRate(BootUARTBaudRate); err != nil {
+			return nil, err
+		}
+	}
+
+	reqBytes, err := fwup.NewRequest(fwup.CmdHello, 0, nil).Encode()
+	if err != nil {
+		return nil, err
+	}
+
+	readBuf := make([]byte, 1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.fwupSeq = 0
+		if err := s.tr.Send(ctx, reqBytes); err != nil {
+			return nil, err
+		}
+
+		sliceCtx, cancel := context.WithTimeout(ctx, probeInterval)
+		for {
+			n, err := s.tr.Recv(sliceCtx, readBuf)
+			if err != nil {
+				cancel()
+				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					break
+				}
+				if frames := s.parser.Flush(); len(frames) > 0 {
+					if body, ok := s.matchBootWindowHello(frames); ok {
+						return body, nil
+					}
+				}
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				return nil, err
+			}
+			if n == 0 {
+				continue
+			}
+			if body, ok := s.matchBootWindowHello(s.parser.Feed(readBuf[:n])); ok {
+				cancel()
+				return body, nil
+			}
+		}
+	}
+}
+
+func (s *Session) matchBootWindowHello(frames []framing.Frame) ([]byte, bool) {
+	for _, ff := range frames {
+		if ff.Kind == framing.KindDBG1 {
+			if df, err := dbg1.FromFraming(ff); err == nil && df.Flags == dbg1.FlagEvent {
+				if ev, err := dbg1.DecodeEvent(df); err == nil && s.opts.OnDBG1Event != nil {
+					s.opts.OnDBG1Event(ev)
+				}
+			}
+			continue
+		}
+		if ff.Kind != framing.KindFWUP {
+			continue
+		}
+		frame, err := fwup.FromFraming(ff)
+		if err != nil || frame.Flags == fwup.FlagRequest {
+			continue
+		}
+		if frame.Command != fwup.CmdHello || frame.Sequence != 0 {
+			continue
+		}
+		status, body, decErr := fwup.DecodeResponse(frame)
+		if decErr != nil || status != fwup.StatusOK {
+			continue
+		}
+		info, decErr := fwup.DecodeHelloResponse(body)
+		if decErr != nil || !info.IsBootRecovery() {
+			continue
+		}
+		s.hello = &info
+		s.fwupSeq = 1
+		s.committed = false
+		return body, true
+	}
+	return nil, false
 }
 
 func (s *Session) execFWUPHello(op requestOp) ([]byte, error) {
