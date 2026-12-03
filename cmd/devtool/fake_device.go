@@ -122,6 +122,29 @@ func (d *fakeDeviceState) handle(tx []byte) []byte {
 		})
 	case fwup.CmdProductConfigGet:
 		body = fwup.EncodeProductConfigResponse(d.cfg)
+	case fwup.CmdProductConfigSet:
+		// 与 SLAM manager.c handle_product_config_set 一致：已配置即锁定，只能写一次。
+		if d.cfg.Provisioned {
+			status = fwup.StatusInvalidState
+			break
+		}
+		p := req.Payload
+		if len(p) < 6 || p[0] != fwup.ProductConfigFormatVersion || p[1] != 0 || len(p) != 6+int(p[2])+int(p[3]) {
+			status = fwup.StatusInvalidArgument
+			break
+		}
+		cfg := fwup.ProductConfig{
+			Provisioned:     true,
+			ApplicationPID:  binary.LittleEndian.Uint16(p[4:6]),
+			DeviceSerial:    string(p[6 : 6+int(p[2])]),
+			HardwareVersion: string(p[6+int(p[2]):]),
+		}
+		if !fwup.ValidDeviceSerial(cfg.DeviceSerial) || !fwup.ValidHardwareVersion(cfg.HardwareVersion) {
+			status = fwup.StatusInvalidArgument
+			break
+		}
+		d.cfg = cfg
+		body = fwup.EncodeProductConfigResponse(d.cfg)
 	case fwup.CmdSlotInfo:
 		body = fwup.EncodeSlotInfoResponse(d.slots)
 	case fwup.CmdBegin:

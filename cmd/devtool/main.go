@@ -56,6 +56,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runInstall(rest, stdout, stderr)
 	case "reboot":
 		return runReboot(rest, stdout, stderr)
+	case "provision":
+		return runProvision(rest, stdout, stderr)
 	default:
 		printUsage(stderr)
 		return fmt.Errorf("unknown command %q", subcmd)
@@ -70,6 +72,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  devtool slot-info [flags]")
 	fmt.Fprintln(w, "  devtool install [flags] [<signed-image.bin>]")
 	fmt.Fprintln(w, "  devtool reboot [--target boot|app] [flags]")
+	fmt.Fprintln(w, "  devtool provision --device-serial <sn> --hw-version <ver> [--app-pid <hex>] [flags]")
 	fmt.Fprintln(w, "通用连接参数:")
 	fmt.Fprintln(w, "  --transport usb|serial|fake  传输方式（默认 usb）")
 	fmt.Fprintln(w, "  --port <path>                串口设备路径（serial 模式必填）")
@@ -378,5 +381,71 @@ func runReboot(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "reboot target=%s sent\n", *target)
+	return nil
+}
+
+// runProvision 写入一次性产品配置（工厂工序：烧 Boot 后、装 App 前）。
+// 设备已配置时 Boot 拒绝再次写入；若已有配置与请求完全一致则视为成功，便于产线重跑。
+func runProvision(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cf connFlags
+	registerConnFlags(fs, &cf)
+	var deviceSerial, hwVersion, appPIDHex string
+	fs.StringVar(&deviceSerial, "device-serial", "", "device serial number (1..32 ASCII letters/digits)")
+	fs.StringVar(&hwVersion, "hw-version", "", "hardware version (1..16 ASCII letters/digits/'.')")
+	fs.StringVar(&appPIDHex, "app-pid", "0002", "application USB PID in hex")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("provision takes no positional arguments")
+	}
+	pid, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(appPIDHex), "0x"), 16, 16)
+	if err != nil {
+		return fmt.Errorf("invalid --app-pid %q: %w", appPIDHex, err)
+	}
+	want := fwup.ProductConfig{
+		ApplicationPID:  uint16(pid),
+		DeviceSerial:    deviceSerial,
+		HardwareVersion: hwVersion,
+	}
+	// 先在主机侧校验，避免把格式错误交给设备。
+	if _, err := fwup.EncodeProductConfigSetRequest(want); err != nil {
+		return fmt.Errorf("invalid product config (--device-serial/--hw-version): %w", err)
+	}
+
+	sess, err := openSession(cf)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	defer sess.CloseGracefully(ctx)
+
+	cur, err := sess.ProductConfigGet(ctx)
+	if err != nil {
+		return err
+	}
+	if cur.Provisioned {
+		if cur.DeviceSerial == want.DeviceSerial && cur.HardwareVersion == want.HardwareVersion &&
+			cur.ApplicationPID == want.ApplicationPID {
+			fmt.Fprintf(stdout, "already provisioned device_serial=%s hardware_version=%s app_pid=0x%04x\n",
+				cur.DeviceSerial, cur.HardwareVersion, cur.ApplicationPID)
+			return nil
+		}
+		return fmt.Errorf("device already provisioned with device_serial=%s hardware_version=%s app_pid=0x%04x",
+			cur.DeviceSerial, cur.HardwareVersion, cur.ApplicationPID)
+	}
+	got, err := sess.ProductConfigSet(ctx, want)
+	if err != nil {
+		return err
+	}
+	if !got.Provisioned || got.DeviceSerial != want.DeviceSerial || got.HardwareVersion != want.HardwareVersion ||
+		got.ApplicationPID != want.ApplicationPID {
+		return fmt.Errorf("device returned unexpected product config: %+v", got)
+	}
+	fmt.Fprintf(stdout, "provisioned device_serial=%s hardware_version=%s app_pid=0x%04x\n",
+		got.DeviceSerial, got.HardwareVersion, got.ApplicationPID)
 	return nil
 }

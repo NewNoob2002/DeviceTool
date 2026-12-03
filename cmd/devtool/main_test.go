@@ -217,3 +217,45 @@ func TestCLISerialTransportCatchWindowAndSlotInfo(t *testing.T) {
 		t.Fatalf("unexpected serial slot-info output: %s", out.String())
 	}
 }
+
+func TestCLIProvision(t *testing.T) {
+	origOpen := openSerialPort
+	defer func() { openSerialPort = origOpen }()
+
+	dev := &fakeDeviceState{
+		hardwareID:  0x00004601,
+		boardID:     2,
+		boardRev:    1,
+		capacity:    0x32000,
+		appVersion:  fwup.Version{Major: 1, Minor: 0, Revision: 0},
+		bootVersion: fwup.Version{Major: 1, Minor: 1, Revision: 0},
+		cfg:         fwup.ProductConfig{ApplicationPID: 0x0002},
+	}
+	openSerialPort = func(cfg serial.Config) (transport.Transport, error) {
+		mp := &mockSerialDevicePort{mode: goserial.Mode{BaudRate: cfg.BaudRate, DataBits: 8}, dev: dev}
+		return serial.NewWithPort(cfg.PortName, mp, mp.mode, 5*time.Millisecond), nil
+	}
+	conn := []string{"--transport", "serial", "--port", "/dev/ttyACM1", "--timeout", "5"}
+	provision := func(extra ...string) (string, error) {
+		dev.mu.Lock()
+		dev.expectedSeq, dev.sessionOpen, dev.lastReq, dev.lastResp = 0, false, nil, nil
+		dev.mu.Unlock()
+		var out, errOut bytes.Buffer
+		err := run(append(append([]string{"provision"}, conn...), extra...), &out, &errOut)
+		return out.String(), err
+	}
+
+	if _, err := provision("--device-serial", "BAD-SN", "--hw-version", "1.0"); err == nil {
+		t.Fatal("expected host-side rejection of invalid serial")
+	}
+	out, err := provision("--device-serial", "USBH0001", "--hw-version", "V1.1")
+	if err != nil || !strings.Contains(out, "provisioned device_serial=USBH0001 hardware_version=V1.1 app_pid=0x0002") {
+		t.Fatalf("provision failed: %v %q", err, out)
+	}
+	if out, err = provision("--device-serial", "USBH0001", "--hw-version", "V1.1"); err != nil || !strings.Contains(out, "already provisioned") {
+		t.Fatalf("idempotent rerun failed: %v %q", err, out)
+	}
+	if _, err = provision("--device-serial", "USBH0002", "--hw-version", "V1.1"); err == nil || !strings.Contains(err.Error(), "already provisioned") {
+		t.Fatalf("expected conflict error, got %v", err)
+	}
+}

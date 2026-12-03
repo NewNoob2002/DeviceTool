@@ -99,3 +99,9 @@
    - `go vet ./...`：通过。
    - `go test -race ./...`：全部通过（9 个包，共 26 个测试用例，新增 `TestSessionSlotInfoAndAppRejection`、`TestSessionCatchBootWindow`、`TestCLISerialTransportCatchWindowAndSlotInfo` 及 `fake` 下 `slot-info`/`hello --catch-window` 端到端测试）。
    - `go build -o /dev/null ./cmd/devtool`：编译通过。
+
+## provision（2026-12-03）
+
+- `devtool provision --device-serial <sn> --hw-version <ver> [--app-pid 0002]`：工厂工序，烧 Boot 后、装 App 前写入一次性产品配置（PRODUCT_CONFIG_SET 0x04）。
+- 主机侧先校验格式；设备已配置且值一致时输出 `already provisioned` 并返回成功，值不同则报错（Boot 只允许写一次）。
+- USBHost 板（Release Boot、UART）实测：写入、重跑、冲突、复位后保持、无 `--skip-provision-check` 安装均通过。
