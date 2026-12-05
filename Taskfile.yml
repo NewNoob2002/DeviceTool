@@ -1,0 +1,13 @@
+version: '3'
+
+tasks:
+  build:
+    cmds:
+      - task: bindings
+      - npm --prefix frontend ci --no-audit --no-fund
+      - npm --prefix frontend run build
+      - go build -tags 'production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -o bin/devicetool-desktop ./cmd/devicetool-desktop
+
+  bindings:
+    cmds:
+      - wails3 generate bindings -ts -i ./cmd/devicetool-desktop

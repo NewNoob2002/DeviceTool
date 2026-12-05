@@ -1,0 +1,327 @@
+// Package app 将 core 会话编排成桌面界面的操作与状态。
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/hc32-proj/devicetool/core"
+	"github.com/hc32-proj/devicetool/core/product"
+	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+const changedEvent = "devicetool:changed"
+
+func init() { application.RegisterEvent[bool](changedEvent) }
+
+type Device struct {
+	core.Device
+	Key       string
+	CanReboot bool
+	Features  []product.Feature
+	Available []product.Feature
+}
+
+type State struct {
+	Device       *Device
+	Info         *fwup.DeviceInfoResponse
+	Config       *fwup.ProductConfig
+	InfoError    string
+	ConfigError  string
+	Busy         string
+	CanCancel    bool
+	ReceiveError string
+	LogStreaming bool
+	Image        *ImagePreview
+	Upgrade      UpgradeState
+}
+
+type Candidate struct {
+	core.Candidate
+	Key string
+}
+
+type Discovery struct {
+	Devices []Candidate
+	Warning string
+}
+
+type Service struct {
+	client   *core.Client
+	guardDir string
+
+	mu              sync.Mutex
+	ctx             context.Context
+	stop            context.CancelFunc
+	cancelUpgrade   context.CancelFunc
+	closing         bool
+	operations      sync.WaitGroup
+	dirty           bool
+	state           State
+	candidates      []Candidate
+	conn            *core.Connection
+	reconnectFrom   *core.Device
+	preferredBaud   int
+	prepared        *firmware
+	noPendingSerial string
+
+	logs          []LogEntry
+	logSequence   int
+	sourceDropped int
+}
+
+func New() (*Service, error) {
+	client, err := core.NewLocal()
+	if err != nil {
+		return nil, err
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	return &Service{client: client, guardDir: filepath.Join(configDir, "DeviceTool", "upgrade")}, nil
+}
+
+func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	s.ctx, s.stop = context.WithCancel(ctx)
+	go func() {
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-ticker.C:
+				s.mu.Lock()
+				dirty := s.dirty
+				s.dirty = false
+				s.mu.Unlock()
+				if dirty {
+					application.Get().Event.Emit(changedEvent, true)
+				}
+			}
+		}
+	}()
+	return nil
+}
+
+func (s *Service) ServiceShutdown() error {
+	s.mu.Lock()
+	s.closing = true
+	s.stop()
+	s.mu.Unlock()
+	s.operations.Wait()
+	return errors.Join(s.stopLogs(), s.detach())
+}
+
+func (s *Service) Snapshot() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state
+}
+
+func key(c core.Candidate) string {
+	if c.Product == product.USBHost {
+		return "serial:" + c.Port
+	}
+	if c.SerialNumber != "" {
+		return "usb:" + c.SerialNumber
+	}
+	return fmt.Sprintf("usb:%d:%d", c.Bus, c.Address)
+}
+
+// Scan 只枚举候选项，串口只在用户选择连接后打开。
+func (s *Service) Scan() Discovery {
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	candidates, err := s.client.Discover(ctx)
+	result := Discovery{Devices: make([]Candidate, 0, len(candidates)), Warning: message(err)}
+	for _, c := range candidates {
+		result.Devices = append(result.Devices, Candidate{Candidate: c, Key: key(c)})
+	}
+	s.mu.Lock()
+	s.candidates = result.Devices
+	s.mu.Unlock()
+	return result
+}
+
+func (s *Service) begin(action string) (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return nil, errors.New("DeviceTool 正在退出")
+	}
+	if s.state.Busy != "" {
+		return nil, core.ErrBusy
+	}
+	s.operations.Add(1)
+	s.state.Busy = action
+	s.dirty = true
+	return func() {
+		s.mu.Lock()
+		s.state.Busy = ""
+		s.state.CanCancel = false
+		s.cancelUpgrade = nil
+		s.dirty = true
+		s.mu.Unlock()
+		s.operations.Done()
+	}, nil
+}
+
+func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
+	end, err := s.begin("正在连接设备")
+	if err != nil {
+		return err
+	}
+	defer end()
+	s.mu.Lock()
+	var candidate core.Candidate
+	for _, item := range s.candidates {
+		if item.Key == candidateKey {
+			candidate = item.Candidate
+			break
+		}
+	}
+	s.mu.Unlock()
+	if candidate.Product == "" {
+		return errors.New("设备已不在扫描结果中，请重新扫描")
+	}
+	if s.conn != nil {
+		return errors.New("请先断开当前连接")
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+	defer cancel()
+	conn, err := s.client.Connect(ctx, candidate, core.ConnectOptions{BaudRate: baud, CatchBootWindow: catchBoot})
+	if err != nil {
+		s.note("ERROR", "连接失败："+err.Error())
+		return err
+	}
+	s.preferredBaud = baud
+	s.prepared = nil
+	s.noPendingSerial = ""
+	s.attach(conn)
+	s.loadUpgradeGuard(conn.Device())
+	s.refreshInfo(ctx, conn)
+	s.enableLogs(conn)
+	return nil
+}
+
+func (s *Service) Disconnect() error {
+	end, err := s.begin("正在断开设备")
+	if err != nil {
+		return err
+	}
+	defer end()
+	return errors.Join(s.stopLogs(), s.detach())
+}
+
+func (s *Service) RefreshInfo() error {
+	end, err := s.begin("正在读取设备信息")
+	if err != nil {
+		return err
+	}
+	defer end()
+	if s.conn == nil {
+		return errors.New("请先连接设备")
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
+	defer cancel()
+	s.refreshInfo(ctx, s.conn)
+	return nil
+}
+
+func (s *Service) ResumeReceive() error {
+	end, err := s.begin("正在恢复日志接收")
+	if err != nil {
+		return err
+	}
+	defer end()
+	if s.conn == nil {
+		return errors.New("请先连接设备")
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	if err := s.conn.SetPassiveReceive(ctx, true); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.state.ReceiveError = ""
+	s.dirty = true
+	s.mu.Unlock()
+	s.enableLogs(s.conn)
+	return nil
+}
+
+func (s *Service) attach(conn *core.Connection) {
+	d := conn.Device()
+	descriptor, _ := product.Lookup(d.Candidate.Product)
+	sub := conn.Subscribe(s.ctx, 256)
+	s.mu.Lock()
+	s.conn = conn
+	s.reconnectFrom = &d
+	s.state.Device = &Device{Device: d, Key: key(d.Candidate), CanReboot: d.FWUP.HasCapability(fwup.CapReboot),
+		Features: descriptor.Features, Available: d.VisibleFeatures()}
+	s.state.ReceiveError = ""
+	s.state.LogStreaming = false
+	s.appendLog("INFO", "DeviceTool", fmt.Sprintf("已连接 %s · %s · %s", descriptor.Name, d.Mode, d.SerialNumber))
+	if d.DebugError != "" {
+		s.appendLog("WARN", "DeviceTool", "DBG1 未连接："+d.DebugError)
+	}
+	if d.BaudCacheError != "" {
+		s.appendLog("WARN", "DeviceTool", "波特率缓存："+d.BaudCacheError)
+	}
+	s.mu.Unlock()
+	go s.consume(conn, sub)
+}
+
+func (s *Service) detach() error {
+	s.mu.Lock()
+	conn := s.conn
+	s.conn = nil
+	s.state.Device, s.state.Info, s.state.Config = nil, nil, nil
+	s.state.InfoError, s.state.ConfigError, s.state.ReceiveError = "", "", ""
+	s.state.LogStreaming = false
+	s.dirty = true
+	s.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	err := conn.Close()
+	s.note("INFO", "已断开设备连接")
+	return err
+}
+
+func (s *Service) refreshInfo(ctx context.Context, conn *core.Connection) {
+	info, infoErr := conn.DeviceInfo(ctx)
+	var config *fwup.ProductConfig
+	var configErr error
+	if conn.Device().FWUP.HasCapability(fwup.CapProductConfig) {
+		value, err := conn.ProductConfig(ctx)
+		configErr = err
+		if err == nil {
+			config = &value
+		}
+	}
+	s.mu.Lock()
+	s.state.Info = nil
+	if infoErr == nil {
+		s.state.Info = &info
+	}
+	s.state.Config = config
+	s.state.InfoError, s.state.ConfigError = message(infoErr), message(configErr)
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+func message(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

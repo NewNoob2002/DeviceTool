@@ -10,7 +10,7 @@
 - `DeviceTool/core/core.go`、`DeviceTool/core/connection.go`、`DeviceTool/core/product/catalog.json`
 - `HC32F460xE_MCUBoot_SLAM/docs/protocol/PROTOCOL_V1.md` & `DEBUG_LINK_V1.md`
 
-> **当前已确认/待定边界**：窗口三栏布局不变；模式不匹配页签保留并引导一键切换；系统枚举的未知串口默认不自动打开；产线连续扫码模式列为**待定**；正式 `frontend/` 前端框架选型列为**待用户确定**。
+> **已确认的实现范围**：采用三栏布局。模式不匹配的页签保留，并提供一键切换引导。未知串口默认不自动打开。本期暂不实现产线连续扫码模式。正式 `frontend/` 采用 Svelte 5 + TypeScript，由 Vite 构建。
 
 ---
 
@@ -537,7 +537,7 @@ Debug 仅存在于 **App 运行态**（Boot Recovery 无 DBG1 接口；若当前
 ## 8. 前端与 Go 后端的事件/绑定接口映射（基于 `core.Client` / `core.Connection`）
 
 > **状态说明**：本节已与 `DeviceTool/docs/notes_p3_core.md`、`core/core.go`、`core/connection.go` 的实际 Go 门面接口对齐。Wails v3 `app/` 服务层持有 `*core.Client`（通过 `core.NewLocal()` 创建，波特率本地缓存位于 `os.UserConfigDir()/DeviceTool/rs232-baud.json`）及按设备管理的活动 `*core.Connection`，由 Go 消费 `Connection.Subscribe` 并做节流聚合后向前端发事件。  
-> **前端框架选型**：待用户确定（Wails v3 生成的 TypeScript Binding 与具体框架无关）。
+> **前端框架选型**：`frontend/` 采用 Svelte 5 + TypeScript，由 Vite 构建，并使用 Wails v3 生成的 TypeScript bindings。
 
 ### 8.1 `core` 门面与 Wails `app/` 服务层映射
 
