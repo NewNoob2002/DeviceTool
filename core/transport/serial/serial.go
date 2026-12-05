@@ -46,6 +46,10 @@ func ListPorts() ([]string, error) {
 
 // Open 打开指定串口并配置模式。
 func Open(cfg Config) (*Transport, error) {
+	return open(cfg, goserial.Open)
+}
+
+func open(cfg Config, openPort func(string, *goserial.Mode) (goserial.Port, error)) (*Transport, error) {
 	if cfg.PortName == "" {
 		return nil, errors.New("serial: port name is required")
 	}
@@ -63,9 +67,12 @@ func Open(cfg Config) (*Transport, error) {
 		Parity:   cfg.Parity,
 		StopBits: cfg.StopBits,
 	}
-	port, err := goserial.Open(cfg.PortName, &mode)
+	port, err := openPort(cfg.PortName, &mode)
 	if err != nil {
 		return nil, fmt.Errorf("serial: open %s: %w", cfg.PortName, err)
+	}
+	if err := port.ResetInputBuffer(); err != nil {
+		return nil, errors.Join(fmt.Errorf("serial: clear input on open %s: %w", cfg.PortName, err), port.Close())
 	}
 	return NewWithPort(cfg.PortName, port, mode, cfg.ReadSlice), nil
 }
@@ -111,6 +118,10 @@ func (t *Transport) SetBaudRate(baud int) error {
 	}
 	t.mode = newMode
 	t.info.BaudRate = baud
+	// 前一档波特率下缓存的字节不能用来验证当前档位。
+	if err := t.port.ResetInputBuffer(); err != nil {
+		return fmt.Errorf("serial: clear input after changing baud: %w", err)
+	}
 	return nil
 }
 

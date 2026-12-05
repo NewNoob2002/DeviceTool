@@ -84,6 +84,11 @@ func (d *FakeBootDevice) HandleRequest(tx []byte) []byte {
 	if err != nil {
 		return nil
 	}
+	if !d.SessionOpen && req.Command != fwup.CmdHello {
+		resp, _ := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusInvalidState, nil)
+		b, _ := resp.Encode()
+		return b
+	}
 	if req.Command == fwup.CmdHello && d.SessionOpen {
 		resp, _ := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusBadSequence, nil)
 		b, _ := resp.Encode()
@@ -171,7 +176,7 @@ func (d *FakeBootDevice) HandleRequest(tx []byte) []byte {
 
 	respFrame, _ := fwup.NewResponse(req.Command, req.Sequence, status, body)
 	encoded, _ := respFrame.Encode()
-	if status.AdvancesSequence() && req.Command != fwup.CmdCommit && req.Command != fwup.CmdAbort {
+	if d.SessionOpen && (status.AdvancesSequence() || status == fwup.StatusInvalidState) {
 		d.ExpectedSeq++
 	}
 	d.LastReqBytes = append([]byte(nil), tx...)
@@ -366,6 +371,48 @@ func TestSessionDBG1FiltersAsyncEventsAndSerializesConcurrency(t *testing.T) {
 	evMu.Unlock()
 	if evCount != 4 {
 		t.Fatalf("expected 4 async events delivered, got %d", evCount)
+	}
+}
+
+func TestDBG1ResponseMustMatchCurrentRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		command  dbg1.Command
+		seqDelta int32
+		wantErr  bool
+	}{
+		{"old response", dbg1.CmdStats, -1, false},
+		{"wrong command", dbg1.CmdStats, 0, true},
+		{"future response", dbg1.CmdHello, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := fake.New(transport.Info{})
+			tr.SetResponder(func(raw []byte) []fake.Step {
+				req, err := dbg1.DecodeFrame(raw)
+				if err != nil {
+					return []fake.Step{{Err: err}}
+				}
+				first := dbg1.Frame{Command: tc.command, Flags: dbg1.FlagResponse, Sequence: req.Sequence + uint32(tc.seqDelta),
+					Payload: []byte{0, 0}}
+				firstWire, _ := first.Encode()
+				correct := dbg1.Frame{Command: req.Command, Flags: dbg1.FlagResponse, Sequence: req.Sequence,
+					Payload: []byte{0, 0, 1, 0, 0, 1, 63, 0, 0, 0, 1, 0}}
+				correctWire, _ := correct.Encode()
+				return []fake.Step{{Data: firstWire}, {Data: correctWire}}
+			})
+			s := New(tr, Options{})
+			defer s.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			body, err := s.RequestDBG1(ctx, dbg1.CmdHello, nil)
+			if tc.wantErr {
+				if !errors.Is(err, dbg1.ErrInvalidFrame) {
+					t.Fatalf("response error = %v, want protocol error", err)
+				}
+			} else if _, decodeErr := dbg1.DecodeHelloInfo(body); err != nil || decodeErr != nil {
+				t.Fatalf("HELLO after stale response: request=%v decode=%v", err, decodeErr)
+			}
+		})
 	}
 }
 

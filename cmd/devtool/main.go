@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hc32-proj/devicetool/core/image"
 	"github.com/hc32-proj/devicetool/core/protocol/fwup"
 	"github.com/hc32-proj/devicetool/core/session"
 	"github.com/hc32-proj/devicetool/core/transport"
@@ -315,7 +316,7 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 		return errors.New("install requires <signed-image.bin> (or omit path only with --transport fake)")
 	}
 
-	img, err := parseMCUbootImage(rawImg)
+	img, err := image.Parse(rawImg)
 	if err != nil {
 		return err
 	}
@@ -340,7 +341,6 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 		},
 	})
 	if err != nil {
-		_ = sess.Abort(ctx)
 		return err
 	}
 	fmt.Fprintf(stdout, "installed version=%s hardware=0x%08x bytes=%d\n", img.Meta.Version, info.HardwareID, len(img.Bytes))

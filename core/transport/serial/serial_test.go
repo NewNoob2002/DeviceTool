@@ -17,6 +17,8 @@ type mockPort struct {
 	rxChunks    [][]byte
 	txBuf       []byte
 	closed      bool
+	resetErr    error
+	resets      int
 }
 
 func (m *mockPort) SetMode(mode *goserial.Mode) error {
@@ -50,8 +52,15 @@ func (m *mockPort) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (m *mockPort) Drain() error             { return nil }
-func (m *mockPort) ResetInputBuffer() error  { return nil }
+func (m *mockPort) Drain() error { return nil }
+func (m *mockPort) ResetInputBuffer() error {
+	m.resets++
+	if m.resetErr != nil {
+		return m.resetErr
+	}
+	m.rxChunks = nil
+	return nil
+}
 func (m *mockPort) ResetOutputBuffer() error { return nil }
 func (m *mockPort) SetDTR(bool) error        { return nil }
 func (m *mockPort) SetRTS(bool) error        { return nil }
@@ -122,5 +131,65 @@ func TestSerialTransportMockPort(t *testing.T) {
 	}
 	if !mp.closed {
 		t.Fatalf("expected underlying port closed")
+	}
+}
+
+func TestSerialOpenClearsInputAndClosesOnResetFailure(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		mp := &mockPort{rxChunks: [][]byte{[]byte("stale")}}
+		if fail {
+			mp.resetErr = errors.New("cannot flush")
+		}
+		tr, err := open(Config{PortName: "fake", BaudRate: 115200},
+			func(_ string, mode *goserial.Mode) (goserial.Port, error) {
+				mp.mode = *mode
+				return mp, nil
+			})
+		if mp.resets != 1 {
+			t.Fatalf("open cleared input %d times", mp.resets)
+		}
+		if fail {
+			if tr != nil || !errors.Is(err, mp.resetErr) || !mp.closed {
+				t.Fatalf("flush error did not close port: %+v %v", tr, err)
+			}
+			continue
+		}
+		if err != nil || len(mp.rxChunks) != 0 {
+			t.Fatalf("open retained stale serial input: %v, %q", err, mp.rxChunks)
+		}
+		_ = tr.Close()
+	}
+}
+
+type blockingWritePort struct {
+	*mockPort
+	writing, resume chan struct{}
+}
+
+func (m *blockingWritePort) Write(p []byte) (int, error) {
+	close(m.writing)
+	<-m.resume
+	return m.mockPort.Write(p)
+}
+
+func TestSerialWriteCannotBeInterruptedInsidePortWrite(t *testing.T) {
+	port := &blockingWritePort{mockPort: &mockPort{}, writing: make(chan struct{}), resume: make(chan struct{})}
+	tr := NewWithPort("blocked", port, goserial.Mode{}, time.Millisecond)
+	defer tr.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- tr.Send(ctx, []byte("hello")) }()
+	<-port.writing
+	cancel()
+	select {
+	case err := <-done:
+		close(port.resume)
+		t.Fatalf("write returned before the port was released: %v", err)
+	case <-time.After(10 * time.Millisecond):
+	}
+	close(port.resume)
+	if err := <-done; err != nil {
+		t.Fatalf("completed write: %v", err)
 	}
 }

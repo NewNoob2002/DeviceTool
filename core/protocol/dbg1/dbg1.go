@@ -1,6 +1,7 @@
 // Package dbg1 实现 Debug Link Protocol V1 的帧、命令载荷、配置项与遥测 TLV 编解码。
 //
 // 权威来源为 HC32F460xE_MCUBoot_SLAM/docs/protocol/DEBUG_LINK_V1.md 与 Tools/updater/src/debug_link.rs。
+// USBHost 扩展以 USBHost/Vendor/HC32/Main/debug_link.cpp 为准。
 package dbg1
 
 import (
@@ -38,6 +39,9 @@ const (
 	CmdRegRead      Command = 0x30
 	CmdReboot       Command = 0x40
 	CmdStats        Command = 0x41
+	CmdClearStats   Command = 0x42
+	CmdDriverList   Command = 0x43
+	CmdReprobe      Command = 0x44
 	CmdEvtTelemetry Command = 0x80
 	CmdEvtLog       Command = 0x81
 )
@@ -48,9 +52,14 @@ func (c Command) IsEvent() bool {
 }
 
 // Idempotent 判断该命令在传输超时时是否可安全重发。
-// 按 DEBUG_LINK_V1.md，CONFIG_SET / CONFIG_RESET / REBOOT 非幂等，不可盲目重发。
+// 写配置、复位、统计清零和重探测不得因超时自动重发。
 func (c Command) Idempotent() bool {
-	return c != CmdConfigSet && c != CmdConfigReset && c != CmdReboot
+	switch c {
+	case CmdConfigSet, CmdConfigReset, CmdReboot, CmdClearStats, CmdReprobe:
+		return false
+	default:
+		return true
+	}
 }
 
 // String 返回命令可读名称。
@@ -78,6 +87,12 @@ func (c Command) String() string {
 		return "REBOOT"
 	case CmdStats:
 		return "STATS"
+	case CmdClearStats:
+		return "CLEAR_STATS"
+	case CmdDriverList:
+		return "DRIVER_LIST"
+	case CmdReprobe:
+		return "REPROBE"
 	case CmdEvtTelemetry:
 		return "EVT_TELEMETRY"
 	case CmdEvtLog:
@@ -97,12 +112,15 @@ const (
 
 // 能力位定义（HELLO 响应）。
 const (
-	CapTelemetry uint32 = 1 << 0
-	CapLogs      uint32 = 1 << 1
-	CapConfig    uint32 = 1 << 2
-	CapRegRead   uint32 = 1 << 3
-	CapReboot    uint32 = 1 << 4
-	CapStats     uint32 = 1 << 5
+	CapTelemetry  uint32 = 1 << 0
+	CapLogs       uint32 = 1 << 1
+	CapConfig     uint32 = 1 << 2
+	CapRegRead    uint32 = 1 << 3
+	CapReboot     uint32 = 1 << 4
+	CapStats      uint32 = 1 << 5
+	CapDriverList uint32 = 1 << 6
+	CapClearStats uint32 = 1 << 7
+	CapReprobe    uint32 = 1 << 8
 )
 
 // Status 表示 Debug Link V1 响应状态码。
@@ -216,8 +234,8 @@ func (f Frame) Validate() error {
 		if (status != StatusOK) != (f.Flags == FlagErrorResponse) {
 			return fmt.Errorf("%w: status/flags mismatch", ErrInvalidPayload)
 		}
-		if status != StatusOK && len(f.Payload) != 2 {
-			return fmt.Errorf("%w: error response must have 2-byte payload", ErrInvalidPayload)
+		if len(f.Payload) != 2 && (status != StatusOK || f.Command == CmdClearStats || f.Command == CmdReprobe) {
+			return fmt.Errorf("%w: %s response must have status only", ErrInvalidPayload, f.Command)
 		}
 	}
 	return nil
@@ -225,13 +243,13 @@ func (f Frame) Validate() error {
 
 func validateRequestPayload(cmd Command, b []byte) error {
 	switch cmd {
-	case CmdHello, CmdTelemetryGet, CmdConfigReset, CmdStats:
+	case CmdHello, CmdTelemetryGet, CmdConfigReset, CmdStats, CmdClearStats, CmdReprobe:
 		if len(b) != 0 {
 			return fmt.Errorf("%w: expected empty payload", ErrInvalidPayload)
 		}
-	case CmdConfigList:
+	case CmdConfigList, CmdDriverList:
 		if len(b) != 1 {
-			return fmt.Errorf("%w: CONFIG_LIST payload len %d", ErrInvalidPayload, len(b))
+			return fmt.Errorf("%w: %s payload len %d", ErrInvalidPayload, cmd, len(b))
 		}
 	case CmdConfigGet:
 		if len(b) != 2 {
@@ -632,7 +650,7 @@ type PdStatus struct {
 type TLV struct {
 	Tag   uint8
 	Raw   []byte
-	Value any // uint8 / uint32 / BqIdentity / BatteryStatus / ChargerStatus / ChargerConfig / ChargeControl / PdStatus / []byte
+	Value any // 已知 tag 的类型化值，或未知 tag 的原始 []byte
 }
 
 // Name 返回已知 TLV Tag 的字段名。
@@ -674,6 +692,22 @@ func (t TLV) Name() string {
 		return "battery_0x0b"
 	case 0x51:
 		return "battery_0x0c"
+	case 0x60:
+		return "usb_port"
+	case 0x61:
+		return "usb_baud_probe"
+	case 0x62:
+		return "rtcm_rx_bytes"
+	case 0x63:
+		return "rtcm_tx_bytes"
+	case 0x64:
+		return "rtcm_drop_bytes"
+	case 0x65:
+		return "rtcm_overflow_count"
+	case 0x66:
+		return "usb_errors"
+	case TagBaudWarning:
+		return "baud_warning"
 	default:
 		return fmt.Sprintf("tag_0x%02x", t.Tag)
 	}
@@ -681,6 +715,10 @@ func (t TLV) Name() string {
 
 // DecodeTLVs 解码 TLV 序列，未知 tag 会原样保留在 Raw 与 Value([]byte) 中。
 func DecodeTLVs(b []byte) ([]TLV, error) {
+	return decodeTLVs(b, decodeTLVValue)
+}
+
+func decodeTLVs(b []byte, decode func(uint8, []byte) (any, error)) ([]TLV, error) {
 	var fields []TLV
 	for len(b) > 0 {
 		if len(b) < 2 || len(b) < 2+int(b[1]) {
@@ -692,7 +730,7 @@ func DecodeTLVs(b []byte) ([]TLV, error) {
 		rawCopy := make([]byte, length)
 		copy(rawCopy, valBytes)
 
-		val, err := decodeTLVValue(tag, valBytes)
+		val, err := decode(tag, valBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -708,7 +746,7 @@ func DecodeTLVs(b []byte) ([]TLV, error) {
 
 func decodeTLVValue(tag uint8, v []byte) (any, error) {
 	switch tag {
-	case 0x01, 0x02, 0x22, 0x31, 0x40, 0x41, 0x42:
+	case 0x01, 0x02, 0x22, 0x31, 0x40, 0x41, 0x42, 0x62, 0x63, 0x64, 0x65, 0x66:
 		if len(v) != 4 {
 			return nil, fmt.Errorf("%w: tag 0x%02x len %d", ErrInvalidPayload, tag, len(v))
 		}
@@ -794,10 +832,14 @@ func decodeTLVValue(tag uint8, v []byte) (any, error) {
 			BatteryStatus:      binary.LittleEndian.Uint16(v[18:20]),
 			CycleCount:         binary.LittleEndian.Uint16(v[20:22]),
 		}, nil
+	case 0x60:
+		return decodeUSBPort(v)
+	case 0x61:
+		return decodeBaudProbe(v)
+	case TagBaudWarning:
+		return decodeWarning(tag, v)
 	default:
-		out := make([]byte, len(v))
-		copy(out, v)
-		return out, nil
+		return append([]byte{}, v...), nil
 	}
 }
 
@@ -805,7 +847,7 @@ func isKnownCommand(c Command) bool {
 	switch c {
 	case CmdHello, CmdTelemetryGet, CmdStreamSet,
 		CmdConfigList, CmdConfigGet, CmdConfigSet, CmdConfigReset,
-		CmdUnlock, CmdRegRead, CmdReboot, CmdStats,
+		CmdUnlock, CmdRegRead, CmdReboot, CmdStats, CmdClearStats, CmdDriverList, CmdReprobe,
 		CmdEvtTelemetry, CmdEvtLog:
 		return true
 	default:

@@ -65,3 +65,44 @@ func TestFakeTransportTimeoutAndClose(t *testing.T) {
 		t.Fatalf("expected ErrClosed, got %v", err)
 	}
 }
+
+func TestCanceledReadKeepsDelayedBytes(t *testing.T) {
+	tr := New(transport.Info{}, Step{Delay: 25 * time.Millisecond, Data: []byte("late")})
+	defer tr.Close()
+	short, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	var buf [4]byte
+	if _, err := tr.Recv(short, buf[:]); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first Recv: %v", err)
+	}
+	long, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if n, err := tr.Recv(long, buf[:]); err != nil || string(buf[:n]) != "late" {
+		t.Fatalf("read after cancellation: %q, %v", buf[:n], err)
+	}
+}
+
+func TestFakeInputResetAndRateChangeDiscardOldBytes(t *testing.T) {
+	for _, switchBaud := range []bool{false, true} {
+		tr := New(transport.Info{BaudRate: 115200}, Step{Data: []byte("old")}, Step{Data: []byte("queued")})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		buf := make([]byte, 1)
+		if n, err := tr.Recv(ctx, buf); err != nil || n != 1 || string(buf) != "o" {
+			t.Fatalf("read before reset = %q, %v", buf, err)
+		}
+		if switchBaud {
+			if err := tr.SetBaudRate(230400); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := tr.ResetInputBuffer(); err != nil {
+			t.Fatal(err)
+		}
+		tr.Enqueue(Step{Data: []byte("fresh")})
+		buf = make([]byte, 5)
+		if n, err := tr.Recv(ctx, buf); err != nil || string(buf[:n]) != "fresh" {
+			t.Fatalf("read after reset = %q, %v", buf[:n], err)
+		}
+		_ = tr.Close()
+		cancel()
+	}
+}

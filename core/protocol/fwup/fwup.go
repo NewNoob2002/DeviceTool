@@ -126,10 +126,10 @@ const (
 	StatusInternalError       Status = 13
 )
 
-// AdvancesSequence 指示收到该状态码时会话 sequence 是否应递增。
-// 根据 PROTOCOL_V1.md：BadFrame / IncompatibleVersion / BadSequence 不递增序号。
+// AdvancesSequence 指示该状态码是否足以确认对端已推进会话序号。
+// INVALID_STATE 既可能来自活动会话内的命令拒绝，也可能来自未推进序号的会话外拒绝。
 func (s Status) AdvancesSequence() bool {
-	return s != StatusBadFrame && s != StatusIncompatibleVersion && s != StatusBadSequence
+	return s != StatusBadFrame && s != StatusIncompatibleVersion && s != StatusBadSequence && s != StatusInvalidState
 }
 
 // String 返回状态码名称。

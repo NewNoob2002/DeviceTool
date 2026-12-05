@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -21,39 +22,13 @@ func (s *Session) Hello(ctx context.Context) (fwup.HelloResponse, error) {
 
 // CatchBootWindow 以 115200 波特率周期性发送 sequence=0 的 HELLO，直到捕获 Boot 300ms 上电监听窗口应答或上下文超时。
 func (s *Session) CatchBootWindow(ctx context.Context, probeInterval time.Duration) (fwup.HelloResponse, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
+	body, err := s.enqueue(requestOp{
+		ctx: ctx, kind: framing.KindFWUP, processing: probeInterval, catchWin: true,
+	})
+	if err != nil {
 		return fwup.HelloResponse{}, err
 	}
-	if probeInterval <= 0 {
-		probeInterval = DefaultCatchWindowInterval
-	}
-	op := requestOp{
-		ctx:        ctx,
-		kind:       framing.KindFWUP,
-		cmd:        uint8(fwup.CmdHello),
-		processing: probeInterval,
-		catchWin:   true,
-		respCh:     make(chan requestResult, 1),
-	}
-	select {
-	case <-s.closeCh:
-		return fwup.HelloResponse{}, ErrClosed
-	case <-s.doneCh:
-		return fwup.HelloResponse{}, ErrClosed
-	case s.reqCh <- op:
-	}
-	select {
-	case <-s.doneCh:
-		return fwup.HelloResponse{}, ErrClosed
-	case res := <-op.respCh:
-		if res.err != nil {
-			return fwup.HelloResponse{}, res.err
-		}
-		return fwup.DecodeHelloResponse(res.body)
-	}
+	return fwup.DecodeHelloResponse(body)
 }
 
 // DeviceInfo 读取设备硬件标识、Flash 几何信息与 App/Bootloader 版本。
@@ -139,10 +114,58 @@ func (s *Session) Abort(ctx context.Context) error {
 	return err
 }
 
-// Install 执行完整的 Boot Recovery 固件安装流程：
-// HELLO -> (PRODUCT_CONFIG_GET) -> DEVICE_INFO -> BEGIN -> DATA... -> END -> COMMIT。
+type installRequest struct {
+	image []byte
+	meta  fwup.BeginRequest
+	opts  InstallOptions
+}
+
+// Install 在同一个设备工作 goroutine 中执行完整升级。进度回调应迅速返回且不能同步调用该会话。
 func (s *Session) Install(ctx context.Context, image []byte, meta fwup.BeginRequest, opts InstallOptions) (fwup.DeviceInfoResponse, error) {
-	hello, err := s.Hello(ctx)
+	res := s.enqueueResult(requestOp{ctx: ctx, install: &installRequest{image, meta, opts}})
+	return res.device, res.err
+}
+
+func (s *Session) execInstall(ctx context.Context, req installRequest) (info fwup.DeviceInfoResponse, err error) {
+	defer func() {
+		if err == nil || errors.Is(err, ErrCommitOutcomeUnknown) || s.ctx.Err() != nil {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		// 关闭时由工作 goroutine 用关闭方的期限接管清理。
+		stop := context.AfterFunc(s.ctx, cancel)
+		defer stop()
+		_ = s.execAbort(cleanup)
+	}()
+	info, err = s.installOnce(ctx, req)
+	devErr := fwupSyncError(err)
+	if ctx.Err() != nil || devErr == nil {
+		return info, err
+	}
+	switch devErr.Command {
+	case fwup.CmdBegin, fwup.CmdData, fwup.CmdEnd:
+		if _, syncErr := s.reopenFWUP(ctx); syncErr != nil {
+			return info, errors.Join(err, syncErr)
+		}
+		// 新会话没有之前的 DATA 偏移，也没有待验证镜像，必须从 BEGIN 开始。
+		return s.installOnce(ctx, req)
+	default:
+		return info, err
+	}
+}
+
+func (s *Session) installOnce(ctx context.Context, req installRequest) (fwup.DeviceInfoResponse, error) {
+	image, meta, opts := req.image, req.meta, req.opts
+	exchange := func(cmd fwup.Command, payload []byte, processing time.Duration, responseBodyBytes int) ([]byte, error) {
+		return s.execFWUP(requestOp{ctx: ctx, cmd: uint8(cmd), payload: payload, processing: processing,
+			expectedRx: fwup.HeaderSize + 2 + responseBodyBytes + fwup.CRCSize})
+	}
+	body, err := exchange(fwup.CmdHello, nil, 0, 10)
+	if err != nil {
+		return fwup.DeviceInfoResponse{}, err
+	}
+	hello, err := fwup.DecodeHelloResponse(body)
 	if err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
@@ -150,7 +173,14 @@ func (s *Session) Install(ctx context.Context, image []byte, meta fwup.BeginRequ
 		return fwup.DeviceInfoResponse{}, fmt.Errorf("%w: boot install capabilities missing (0x%08x)", ErrCapability, hello.Capabilities)
 	}
 	if !opts.SkipProvisionCheck {
-		cfg, err := s.ProductConfigGet(ctx)
+		if !hello.HasCapability(fwup.CapProductConfig) {
+			return fwup.DeviceInfoResponse{}, fmt.Errorf("%w: PRODUCT_CONFIG (0x%08x)", ErrCapability, hello.Capabilities)
+		}
+		body, err := exchange(fwup.CmdProductConfigGet, nil, 0, 62)
+		if err != nil {
+			return fwup.DeviceInfoResponse{}, err
+		}
+		cfg, err := fwup.DecodeProductConfig(body)
 		if err != nil {
 			return fwup.DeviceInfoResponse{}, err
 		}
@@ -159,7 +189,11 @@ func (s *Session) Install(ctx context.Context, image []byte, meta fwup.BeginRequ
 		}
 	}
 
-	info, err := s.DeviceInfo(ctx)
+	body, err = exchange(fwup.CmdDeviceInfo, nil, 0, 38)
+	if err != nil {
+		return fwup.DeviceInfoResponse{}, err
+	}
+	info, err := fwup.DecodeDeviceInfoResponse(body)
 	if err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
@@ -178,7 +212,7 @@ func (s *Session) Install(ctx context.Context, image []byte, meta fwup.BeginRequ
 	meta.ImageCRC32 = framing.CRC32(image)
 
 	emitProgress(opts.OnProgress, InstallProgress{Stage: StageErasing, TotalBytes: len(image), DeviceInfo: &info})
-	if _, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdBegin), meta.Encode(), DefaultBeginProcessingTime, fwup.HeaderSize+2+fwup.CRCSize); err != nil {
+	if _, err := exchange(fwup.CmdBegin, meta.Encode(), DefaultBeginProcessingTime, 0); err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
 
@@ -195,7 +229,7 @@ func (s *Session) Install(ctx context.Context, image []byte, meta fwup.BeginRequ
 		if err != nil {
 			return fwup.DeviceInfoResponse{}, err
 		}
-		body, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdData), payload, s.opts.ProcessingTime, fwup.HeaderSize+6+fwup.CRCSize)
+		body, err := exchange(fwup.CmdData, payload, 0, 4)
 		if err != nil {
 			return fwup.DeviceInfoResponse{}, err
 		}
@@ -216,7 +250,7 @@ func (s *Session) Install(ctx context.Context, image []byte, meta fwup.BeginRequ
 	}
 
 	emitProgress(opts.OnProgress, InstallProgress{Stage: StageVerifying, SentBytes: len(image), TotalBytes: len(image), DeviceInfo: &info})
-	endBody, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdEnd), nil, DefaultEndProcessingTime, fwup.HeaderSize+10+fwup.CRCSize)
+	endBody, err := exchange(fwup.CmdEnd, nil, DefaultEndProcessingTime, 8)
 	if err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
@@ -230,7 +264,7 @@ func (s *Session) Install(ctx context.Context, image []byte, meta fwup.BeginRequ
 	}
 
 	emitProgress(opts.OnProgress, InstallProgress{Stage: StageCommitting, SentBytes: len(image), TotalBytes: len(image), DeviceInfo: &info})
-	if _, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdCommit), nil, s.opts.ProcessingTime, fwup.HeaderSize+2+fwup.CRCSize); err != nil {
+	if _, err := exchange(fwup.CmdCommit, nil, 0, 0); err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
 	return info, nil

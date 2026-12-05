@@ -48,6 +48,8 @@ var (
 	ErrNotProvisioned = errors.New("session: product config is not provisioned")
 	// ErrCompatMismatch 表示固件镜像兼容性信息与设备不匹配。
 	ErrCompatMismatch = errors.New("session: image compatibility mismatch")
+	// ErrCommitOutcomeUnknown 表示发出 COMMIT 后没有收到可确认结果的应答。
+	ErrCommitOutcomeUnknown = errors.New("session: COMMIT outcome unknown")
 )
 
 // SerialTimeout 按“帧字节 × 10 / 波特率 + 处理时间”计算串口传输超时。
@@ -78,14 +80,19 @@ func ComputeTimeout(txBytes int, expectedRxBytes int, baudRate int, processing t
 }
 
 // Options 配置设备会话行为与旁路/事件回调。
+// 回调在会话 goroutine 内执行，应迅速返回且不能同步调用该会话。
 type Options struct {
-	Attempts           int
-	NonSerialTimeout   time.Duration
-	ProcessingTime     time.Duration
-	ForeignSessionWait time.Duration
-	OnBypass           func([]byte)
-	OnDBG1Event        func(dbg1.Event)
-	OnFramingError     func(error)
+	Attempts                int
+	NonSerialTimeout        time.Duration
+	ProcessingTime          time.Duration
+	ForeignSessionWait      time.Duration
+	OnBypass                func([]byte)
+	OnDBG1Event             func(dbg1.Event)
+	OnFramingError          func(error)
+	PassiveReceive          bool                          // 空闲时持续分发事件和旁路数据，默认关闭
+	OnReceiveError          func(error)                   // 空闲读取出错并停用被动模式时通知
+	OnIdle                  func()                        // 空闲读超时且分帧残余已交给旁路
+	OnPassiveReceiveChanged func(enabled bool, err error) // err 非空表示空闲读失败导致停用
 }
 
 // Stats 记录会话运行期间的分帧与重试统计。
@@ -129,12 +136,15 @@ type requestOp struct {
 	processing time.Duration
 	expectedRx int
 	catchWin   bool
+	passive    *bool
+	install    *installRequest
 	respCh     chan requestResult
 }
 
 type requestResult struct {
-	body []byte
-	err  error
+	body   []byte
+	device fwup.DeviceInfoResponse
+	err    error
 }
 
 // Session 管理单个设备的通信，内部维护唯一工作 goroutine 串行化全部请求。
@@ -142,16 +152,22 @@ type Session struct {
 	tr   transport.Transport
 	opts Options
 
-	parser    *framing.Parser
-	fwupSeq   uint32
-	dbg1Seq   uint32
-	hello     *fwup.HelloResponse
-	committed bool
+	parser        *framing.Parser
+	fwupSeq       uint32
+	dbg1Seq       uint32
+	hello         *fwup.HelloResponse
+	fwupNeedsSync bool
 
 	reqCh     chan requestOp
+	ctx       context.Context
+	cancel    context.CancelFunc
 	closeOnce sync.Once
-	closeCh   chan struct{}
+	closeErr  error
+	closeCtx  context.Context // 关闭方在取消 s.ctx 前设置，工作 goroutine 在取消后读取
 	doneCh    chan struct{}
+
+	idleMu     sync.Mutex
+	idleCancel context.CancelFunc
 
 	framingErrors atomic.Uint64
 	bypassBytes   atomic.Uint64
@@ -173,12 +189,14 @@ func New(tr transport.Transport, opts Options) *Session {
 		opts.ForeignSessionWait = DefaultForeignSessionWait
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
-		tr:      tr,
-		opts:    opts,
-		reqCh:   make(chan requestOp),
-		closeCh: make(chan struct{}),
-		doneCh:  make(chan struct{}),
+		tr:     tr,
+		opts:   opts,
+		reqCh:  make(chan requestOp, 1),
+		ctx:    ctx,
+		cancel: cancel,
+		doneCh: make(chan struct{}),
 	}
 
 	s.parser = framing.NewParser(framing.Options{
@@ -219,73 +237,204 @@ func (s *Session) TransportInfo() transport.Info {
 
 // Close 停止会话 goroutine 并关闭底层传输。
 func (s *Session) Close() error {
-	var err error
-	s.closeOnce.Do(func() {
-		close(s.closeCh)
-		<-s.doneCh
-		err = s.tr.Close()
-	})
-	return err
+	return s.close(nil)
 }
 
-// CloseGracefully 在关闭前尽力发送 ABORT 结束未提交的 FWUP 会话，避免设备端等待 5 秒不活动超时。
+func (s *Session) close(ctx context.Context) error {
+	s.closeOnce.Do(func() {
+		s.closeCtx = ctx
+		s.cancel()
+		<-s.doneCh
+		s.closeErr = s.tr.Close()
+	})
+	return s.closeErr
+}
+
+// CloseGracefully 取消在途请求，由工作 goroutine 在 ctx 到期前尽力清理 FWUP 会话。
 func (s *Session) CloseGracefully(ctx context.Context) error {
-	_ = s.Abort(ctx)
-	return s.Close()
+	return s.close(ctx)
+}
+
+// SetPassiveReceive 等待唯一读者切换空闲接收模式。请求在途期间照常分流。
+func (s *Session) SetPassiveReceive(ctx context.Context, enabled bool) error {
+	_, err := s.enqueue(requestOp{ctx: ctx, passive: &enabled})
+	return err
 }
 
 func (s *Session) run() {
 	defer close(s.doneCh)
-	for {
-		select {
-		case <-s.closeCh:
-			return
-		case op := <-s.reqCh:
-			var body []byte
-			var err error
-			switch op.kind {
-			case framing.KindFWUP:
-				body, err = s.execFWUP(op)
-			case framing.KindDBG1:
-				body, err = s.execDBG1(op)
+	passive := s.opts.PassiveReceive
+	if passive && s.opts.OnPassiveReceiveChanged != nil {
+		s.opts.OnPassiveReceiveChanged(true, nil)
+	}
+	readBuf := make([]byte, 1024)
+	for s.ctx.Err() == nil {
+		if passive {
+			select {
+			case op := <-s.reqCh:
+				s.execute(op, &passive)
 			default:
-				err = fmt.Errorf("session: unsupported protocol kind %v", op.kind)
+				passive = s.receiveIdle(readBuf)
 			}
-			op.respCh <- requestResult{body: body, err: err}
+		} else {
+			select {
+			case <-s.ctx.Done():
+				continue
+			case op := <-s.reqCh:
+				s.execute(op, &passive)
+			}
 		}
+	}
+	<-s.ctx.Done()
+	if s.closeCtx != nil {
+		_ = s.execAbort(s.closeCtx)
 	}
 }
 
+func (s *Session) receiveIdle(buf []byte) bool {
+	s.idleMu.Lock()
+	// 入队方先放入请求，再在同一把锁下取消已开始的空闲读。
+	if len(s.reqCh) != 0 {
+		s.idleMu.Unlock()
+		return true
+	}
+	// 线路空闲后释放伪魔数留在分帧器中的尾部。正常帧可跨多次读取。
+	ctx, cancel := context.WithTimeout(s.ctx, 650*time.Millisecond)
+	s.idleCancel = cancel
+	s.idleMu.Unlock()
+
+	n, err := s.tr.Recv(ctx, buf)
+	s.idleMu.Lock()
+	s.idleCancel = nil
+	s.idleMu.Unlock()
+	interrupted := errors.Is(ctx.Err(), context.Canceled)
+	cancel()
+
+	if n > 0 {
+		s.dispatchEvents(s.parser.Feed(buf[:n]))
+	}
+	if err == nil || (interrupted && errors.Is(err, context.Canceled)) {
+		return true
+	}
+	s.dispatchEvents(s.parser.Flush())
+	if errors.Is(err, context.DeadlineExceeded) {
+		if s.opts.OnIdle != nil {
+			s.opts.OnIdle()
+		}
+		return true
+	}
+	if s.opts.OnReceiveError != nil {
+		s.opts.OnReceiveError(err)
+	}
+	if s.opts.OnPassiveReceiveChanged != nil {
+		s.opts.OnPassiveReceiveChanged(false, err)
+	}
+	return false
+}
+
+func (s *Session) execute(op requestOp, passive *bool) {
+	if s.ctx.Err() != nil {
+		op.respCh <- requestResult{err: ErrClosed}
+		return
+	}
+	ctx, cancel := context.WithCancel(op.ctx)
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	defer cancel()
+	if ctx.Err() != nil {
+		op.respCh <- requestResult{err: ctx.Err()}
+		return
+	}
+	op.ctx = ctx
+	var result requestResult
+	switch {
+	case op.passive != nil:
+		if *passive != *op.passive {
+			*passive = *op.passive
+			if s.opts.OnPassiveReceiveChanged != nil {
+				s.opts.OnPassiveReceiveChanged(*passive, nil)
+			}
+		}
+	case op.install != nil:
+		result.device, result.err = s.execInstall(ctx, *op.install)
+	case op.kind == framing.KindFWUP:
+		result.body, result.err = s.execFWUP(op)
+	case op.kind == framing.KindDBG1:
+		result.body, result.err = s.execDBG1(op)
+	default:
+		result.err = fmt.Errorf("session: unsupported protocol kind %v", op.kind)
+	}
+	op.respCh <- result
+}
+
 func (s *Session) submit(ctx context.Context, kind framing.Kind, cmd uint8, payload []byte, processing time.Duration, expectedRx int) ([]byte, error) {
-	if ctx == nil {
-		ctx = context.Background()
+	return s.enqueue(requestOp{
+		ctx: ctx, kind: kind, cmd: cmd, payload: payload,
+		processing: processing, expectedRx: expectedRx,
+	})
+}
+
+func (s *Session) enqueue(op requestOp) ([]byte, error) {
+	res := s.enqueueResult(op)
+	return res.body, res.err
+}
+
+func (s *Session) enqueueResult(op requestOp) requestResult {
+	if op.ctx == nil {
+		op.ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if err := op.ctx.Err(); err != nil {
+		return requestResult{err: err}
 	}
-	op := requestOp{
-		ctx:        ctx,
-		kind:       kind,
-		cmd:        cmd,
-		payload:    payload,
-		processing: processing,
-		expectedRx: expectedRx,
-		respCh:     make(chan requestResult, 1),
-	}
+	op.respCh = make(chan requestResult, 1)
+	op.payload = append([]byte(nil), op.payload...)
 	select {
-	case <-s.closeCh:
-		return nil, ErrClosed
-	case <-s.doneCh:
-		return nil, ErrClosed
+	case <-s.ctx.Done():
+		return requestResult{err: ErrClosed}
+	case <-op.ctx.Done():
+		return requestResult{err: op.ctx.Err()}
 	case s.reqCh <- op:
 	}
 
+	s.idleMu.Lock()
+	if s.idleCancel != nil {
+		s.idleCancel()
+	}
+	s.idleMu.Unlock()
+
+	waitCtx := op.ctx.Done()
+	if op.install != nil {
+		// 让安装完成清理后再返回，期间调用方仍持有镜像字节。
+		waitCtx = nil
+	}
 	select {
 	case <-s.doneCh:
-		return nil, ErrClosed
+		select {
+		case res := <-op.respCh:
+			return res
+		default:
+			return requestResult{err: ErrClosed}
+		}
+	case <-waitCtx:
+		return requestResult{err: op.ctx.Err()}
 	case res := <-op.respCh:
-		return res.body, res.err
+		return res
 	}
+}
+
+// dispatchEvents 在寻找请求应答之前遍历整批帧，确保同批应答之后的事件也能交付。
+func (s *Session) dispatchEvents(frames []framing.Frame) []framing.Frame {
+	for _, ff := range frames {
+		if ff.Kind != framing.KindDBG1 || ff.Flags != dbg1.FlagEvent || s.opts.OnDBG1Event == nil {
+			continue
+		}
+		if df, err := dbg1.FromFraming(ff); err == nil {
+			if ev, err := dbg1.DecodeEvent(df); err == nil {
+				s.opts.OnDBG1Event(ev)
+			}
+		}
+	}
+	return frames
 }
 
 func (s *Session) execFWUP(op requestOp) ([]byte, error) {
@@ -293,10 +442,82 @@ func (s *Session) execFWUP(op requestOp) ([]byte, error) {
 		return s.execCatchBootWindow(op.ctx, op.processing)
 	}
 	cmd := fwup.Command(op.cmd)
-	if cmd == fwup.CmdHello {
+	switch cmd {
+	case fwup.CmdHello:
+		if s.fwupNeedsSync && s.hello != nil {
+			return s.reopenFWUP(op.ctx)
+		}
 		return s.execFWUPHello(op)
+	case fwup.CmdAbort:
+		return nil, s.execAbort(op.ctx)
+	case fwup.CmdDeviceInfo, fwup.CmdProductConfigGet, fwup.CmdSlotInfo:
+		if s.fwupNeedsSync {
+			if _, err := s.reopenFWUP(op.ctx); err != nil {
+				return nil, err
+			}
+			return s.execFWUPAttempted(op.ctx, cmd, op.payload, op.processing, op.expectedRx)
+		}
+		body, err := s.execFWUPAttempted(op.ctx, cmd, op.payload, op.processing, op.expectedRx)
+		if fwupSyncError(err) == nil {
+			return body, err
+		}
+		if _, syncErr := s.reopenFWUP(op.ctx); syncErr != nil {
+			return nil, errors.Join(err, syncErr)
+		}
 	}
 	return s.execFWUPAttempted(op.ctx, cmd, op.payload, op.processing, op.expectedRx)
+}
+
+func hasStatus(err error, status fwup.Status) bool {
+	var devErr *fwup.DeviceError
+	return errors.As(err, &devErr) && devErr.Status == status
+}
+
+func fwupSyncError(err error) *fwup.DeviceError {
+	var devErr *fwup.DeviceError
+	if errors.As(err, &devErr) && (devErr.Status == fwup.StatusBadSequence || devErr.Status == fwup.StatusInvalidState) {
+		return devErr
+	}
+	return nil
+}
+
+func (s *Session) execAbort(ctx context.Context) error {
+	if s.hello == nil {
+		return nil
+	}
+	seq := s.fwupSeq
+	const replySize = fwup.HeaderSize + 2 + fwup.CRCSize
+	_, err := s.execFWUPAttempted(ctx, fwup.CmdAbort, nil, s.opts.ProcessingTime, replySize)
+	if hasStatus(err, fwup.StatusBadSequence) {
+		// 对端可能已处理上一请求并将序号推进一位，应答却没有到达。
+		s.fwupSeq = seq + 1
+		_, err = s.execFWUPAttempted(ctx, fwup.CmdAbort, nil, s.opts.ProcessingTime, replySize)
+		if hasStatus(err, fwup.StatusBadSequence) {
+			s.fwupSeq = seq
+		}
+	}
+	if hasStatus(err, fwup.StatusInvalidState) {
+		// Boot 已回到 IDLE 或已接受 COMMIT，旧会话无法再清理。
+		s.hello, s.fwupSeq, s.fwupNeedsSync = nil, 0, false
+	}
+	return err
+}
+
+func (s *Session) reopenFWUP(ctx context.Context) ([]byte, error) {
+	err := s.execAbort(ctx)
+	if err != nil && !hasStatus(err, fwup.StatusBadSequence) &&
+		!hasStatus(err, fwup.StatusInvalidState) && !hasStatus(err, fwup.StatusUnsupportedCommand) {
+		return nil, err
+	}
+	// Boot 只在 IDLE 接受 HELLO，USBHost App 的 HELLO(0) 可以重置会话。
+	previousHello, previousSeq := s.hello, s.fwupSeq
+	s.hello = nil
+	body, err := s.execFWUPHello(requestOp{ctx: ctx, expectedRx: fwup.HeaderSize + 12 + fwup.CRCSize})
+	if err != nil && previousHello != nil {
+		// ABORT 未获确认。保留上次的序号，供安装失败时再尝试清理。
+		s.hello, s.fwupSeq, s.fwupNeedsSync = previousHello, previousSeq, true
+	}
+	return body, err
 }
 
 func (s *Session) execCatchBootWindow(ctx context.Context, probeInterval time.Duration) ([]byte, error) {
@@ -330,6 +551,10 @@ func (s *Session) execCatchBootWindow(ctx context.Context, probeInterval time.Du
 		sliceCtx, cancel := context.WithTimeout(ctx, probeInterval)
 		for {
 			n, err := s.tr.Recv(sliceCtx, readBuf)
+			if body, ok := s.matchBootWindowHello(s.parser.Feed(readBuf[:n])); ok {
+				cancel()
+				return body, nil
+			}
 			if err != nil {
 				cancel()
 				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
@@ -345,27 +570,12 @@ func (s *Session) execCatchBootWindow(ctx context.Context, probeInterval time.Du
 				}
 				return nil, err
 			}
-			if n == 0 {
-				continue
-			}
-			if body, ok := s.matchBootWindowHello(s.parser.Feed(readBuf[:n])); ok {
-				cancel()
-				return body, nil
-			}
 		}
 	}
 }
 
 func (s *Session) matchBootWindowHello(frames []framing.Frame) ([]byte, bool) {
-	for _, ff := range frames {
-		if ff.Kind == framing.KindDBG1 {
-			if df, err := dbg1.FromFraming(ff); err == nil && df.Flags == dbg1.FlagEvent {
-				if ev, err := dbg1.DecodeEvent(df); err == nil && s.opts.OnDBG1Event != nil {
-					s.opts.OnDBG1Event(ev)
-				}
-			}
-			continue
-		}
+	for _, ff := range s.dispatchEvents(frames) {
 		if ff.Kind != framing.KindFWUP {
 			continue
 		}
@@ -386,7 +596,7 @@ func (s *Session) matchBootWindowHello(frames []framing.Frame) ([]byte, bool) {
 		}
 		s.hello = &info
 		s.fwupSeq = 1
-		s.committed = false
+		s.fwupNeedsSync = false
 		return body, true
 	}
 	return nil, false
@@ -407,7 +617,7 @@ func (s *Session) execFWUPHello(op requestOp) ([]byte, error) {
 				return nil, decErr
 			}
 			s.hello = &info
-			s.committed = false
+			s.fwupNeedsSync = false
 			return body, nil
 		}
 		var devErr *fwup.DeviceError
@@ -418,7 +628,7 @@ func (s *Session) execFWUPHello(op requestOp) ([]byte, error) {
 			}
 			timer := time.NewTimer(wait)
 			select {
-			case <-s.closeCh:
+			case <-s.ctx.Done():
 				timer.Stop()
 				return nil, ErrClosed
 			case <-op.ctx.Done():
@@ -448,9 +658,15 @@ func (s *Session) execFWUPAttempted(ctx context.Context, cmd fwup.Command, paylo
 
 	baud := s.tr.Info().BaudRate
 	attemptTimeout := ComputeTimeout(len(reqBytes), expectedRx, baud, processing, s.opts.NonSerialTimeout)
+	attempts := s.opts.Attempts
+	switch cmd {
+	case fwup.CmdCommit, fwup.CmdReboot, fwup.CmdFactoryErase, fwup.CmdProductConfigSet,
+		fwup.CmdAdminChallenge, fwup.CmdAdminAuth:
+		attempts = 1
+	}
 
 	var lastErr error
-	for attempt := 0; attempt < s.opts.Attempts; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -465,13 +681,16 @@ func (s *Session) execFWUPAttempted(ctx context.Context, cmd fwup.Command, paylo
 			return body, nil
 		}
 
-		if errors.Is(err, context.Canceled) || errors.Is(err, transport.ErrClosed) {
-			return nil, err
-		}
 		var devErr *fwup.DeviceError
 		if errors.As(err, &devErr) {
 			return nil, err
 		}
+		if cmd == fwup.CmdCommit {
+			// 发送出错也可能已写出完整请求。设备接受后会重启，不能再清理旧会话。
+			s.hello, s.fwupSeq, s.fwupNeedsSync = nil, 0, false
+			return nil, fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, err)
+		}
+		s.fwupNeedsSync = true
 		// 仅在超时时重发同一帧字节。
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
@@ -492,41 +711,24 @@ func (s *Session) sendAndAwaitFWUP(ctx context.Context, reqBytes []byte, cmd fwu
 	readBuf := make([]byte, 1024)
 	for {
 		n, err := s.tr.Recv(ctx, readBuf)
-		if err != nil {
-			// 超时前如流式缓冲里残留了未收全前缀后的完整帧，尝试 Flush 挽救。
-			if frames := s.parser.Flush(); len(frames) > 0 {
-				if body, matched, matchErr := s.consumeParsedFWUP(frames, cmd, seq); matched {
-					if matchErr != nil {
-						return nil, matchErr
-					}
-					return body, nil
-				}
-			}
-			return nil, err
-		}
-		if n == 0 {
-			continue
-		}
 		frames := s.parser.Feed(readBuf[:n])
+		if err != nil {
+			frames = append(frames, s.parser.Flush()...)
+		}
 		if body, matched, matchErr := s.consumeParsedFWUP(frames, cmd, seq); matched {
 			if matchErr != nil {
 				return nil, matchErr
 			}
 			return body, nil
 		}
+		if err != nil {
+			return nil, err
+		}
 	}
 }
 
 func (s *Session) consumeParsedFWUP(frames []framing.Frame, cmd fwup.Command, seq uint32) ([]byte, bool, error) {
-	for _, ff := range frames {
-		if ff.Kind == framing.KindDBG1 {
-			if df, err := dbg1.FromFraming(ff); err == nil && df.Flags == dbg1.FlagEvent {
-				if ev, err := dbg1.DecodeEvent(df); err == nil && s.opts.OnDBG1Event != nil {
-					s.opts.OnDBG1Event(ev)
-				}
-			}
-			continue
-		}
+	for _, ff := range s.dispatchEvents(frames) {
 		if ff.Kind != framing.KindFWUP {
 			continue
 		}
@@ -542,21 +744,16 @@ func (s *Session) consumeParsedFWUP(frames []framing.Frame, cmd fwup.Command, se
 			if decErr != nil {
 				return nil, true, decErr
 			}
+			s.fwupNeedsSync = status == fwup.StatusBadSequence || status == fwup.StatusInvalidState
 			if status.AdvancesSequence() {
 				s.fwupSeq++
 			}
-			if cmd == fwup.CmdAbort && status == fwup.StatusOK {
-				s.hello = nil
-				s.fwupSeq = 0
-				s.committed = false
-			}
-			if (cmd == fwup.CmdCommit || cmd == fwup.CmdReboot || cmd == fwup.CmdFactoryErase) && status == fwup.StatusOK {
-				s.committed = true
-				s.hello = nil
-				s.fwupSeq = 0
-			}
 			if status != fwup.StatusOK {
 				return nil, true, &fwup.DeviceError{Command: cmd, Status: status}
+			}
+			switch cmd {
+			case fwup.CmdAbort, fwup.CmdCommit, fwup.CmdReboot, fwup.CmdFactoryErase:
+				s.hello, s.fwupSeq = nil, 0
 			}
 			return body, true, nil
 		}
@@ -619,32 +816,25 @@ func (s *Session) sendAndAwaitDBG1(ctx context.Context, reqBytes []byte, cmd dbg
 	}
 	readBuf := make([]byte, 1024)
 	for {
-		n, err := s.tr.Recv(ctx, readBuf)
-		if err != nil {
-			return nil, err
+		n, readErr := s.tr.Recv(ctx, readBuf)
+		frames := s.parser.Feed(readBuf[:n])
+		if readErr != nil {
+			frames = append(frames, s.parser.Flush()...)
 		}
-		if n == 0 {
-			continue
-		}
-		for _, ff := range s.parser.Feed(readBuf[:n]) {
-			if ff.Kind != framing.KindDBG1 {
+		for _, ff := range s.dispatchEvents(frames) {
+			if ff.Kind != framing.KindDBG1 || (ff.Flags != dbg1.FlagResponse && ff.Flags != dbg1.FlagErrorResponse) {
 				continue
+			}
+			if int32(ff.Sequence-seq) < 0 {
+				continue
+			}
+			if ff.Sequence != seq || dbg1.Command(ff.Command) != cmd {
+				return nil, fmt.Errorf("%w: got %s sequence %d, want %s sequence %d",
+					dbg1.ErrInvalidFrame, dbg1.Command(ff.Command), ff.Sequence, cmd, seq)
 			}
 			df, err := dbg1.FromFraming(ff)
 			if err != nil {
-				continue
-			}
-			if df.Flags == dbg1.FlagEvent {
-				if ev, err := dbg1.DecodeEvent(df); err == nil && s.opts.OnDBG1Event != nil {
-					s.opts.OnDBG1Event(ev)
-				}
-				continue
-			}
-			if df.Sequence < seq {
-				continue
-			}
-			if df.Sequence != seq || df.Command != cmd {
-				return nil, fmt.Errorf("session: dbg1 response mismatch cmd=%s seq=%d", df.Command, df.Sequence)
+				return nil, err
 			}
 			status, body, err := dbg1.DecodeResponse(df)
 			if err != nil {
@@ -654,6 +844,9 @@ func (s *Session) sendAndAwaitDBG1(ctx context.Context, reqBytes []byte, cmd dbg
 				return nil, &dbg1.DeviceError{Command: cmd, Status: status}
 			}
 			return body, nil
+		}
+		if readErr != nil {
+			return nil, readErr
 		}
 	}
 }

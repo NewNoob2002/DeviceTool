@@ -92,6 +92,11 @@ func (d *fakeDeviceState) handle(tx []byte) []byte {
 	if err != nil {
 		return nil
 	}
+	if !d.sessionOpen && req.Command != fwup.CmdHello {
+		resp, _ := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusInvalidState, nil)
+		b, _ := resp.Encode()
+		return b
+	}
 	if (req.Command == fwup.CmdHello && d.sessionOpen) || req.Sequence != d.expectedSeq {
 		resp, _ := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusBadSequence, nil)
 		b, _ := resp.Encode()
@@ -192,7 +197,7 @@ func (d *fakeDeviceState) handle(tx []byte) []byte {
 
 	respFrame, _ := fwup.NewResponse(req.Command, req.Sequence, status, body)
 	encoded, _ := respFrame.Encode()
-	if status.AdvancesSequence() && req.Command != fwup.CmdCommit && req.Command != fwup.CmdAbort {
+	if d.sessionOpen && (status.AdvancesSequence() || status == fwup.StatusInvalidState) {
 		d.expectedSeq++
 	}
 	d.lastReq = append([]byte(nil), tx...)

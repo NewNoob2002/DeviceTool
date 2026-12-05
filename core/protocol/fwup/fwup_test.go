@@ -199,7 +199,8 @@ func TestDecodeResponseErrors(t *testing.T) {
 	if status != StatusImageTooLarge || len(body) != 0 {
 		t.Fatalf("unexpected status=%s body=%x", status, body)
 	}
-	if StatusBadSequence.AdvancesSequence() || StatusBadFrame.AdvancesSequence() || StatusIncompatibleVersion.AdvancesSequence() {
+	if StatusBadSequence.AdvancesSequence() || StatusBadFrame.AdvancesSequence() ||
+		StatusIncompatibleVersion.AdvancesSequence() || StatusInvalidState.AdvancesSequence() {
 		t.Fatalf("protocol/sequence errors must not advance sequence")
 	}
 	if !StatusImageTooLarge.AdvancesSequence() || !StatusOK.AdvancesSequence() {

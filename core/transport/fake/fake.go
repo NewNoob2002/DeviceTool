@@ -26,6 +26,7 @@ type Transport struct {
 	info      transport.Info
 	closed    bool
 	steps     []Step
+	readyAt   time.Time
 	pending   []byte
 	sent      [][]byte
 	responder Responder
@@ -116,7 +117,26 @@ func (t *Transport) SetBaudRate(baud int) error {
 		return errors.New("fake: invalid baud rate")
 	}
 	t.info.BaudRate = baud
+	t.clearInput()
 	return nil
+}
+
+// ResetInputBuffer 丢弃已排队的输入，模拟串口打开时清理旧字节。
+func (t *Transport) ResetInputBuffer() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return transport.ErrClosed
+	}
+	t.clearInput()
+	return nil
+}
+
+func (t *Transport) clearInput() {
+	t.steps = nil
+	t.pending = nil
+	t.readyAt = time.Time{}
+	t.signal()
 }
 
 // Send 记录发送字节并触发可选的发送钩子或动态应答。
@@ -171,30 +191,38 @@ func (t *Transport) Recv(ctx context.Context, buf []byte) (int, error) {
 		}
 		if len(t.steps) > 0 {
 			step := t.steps[0]
-			t.steps = t.steps[1:]
-			t.mu.Unlock()
-
 			if step.Delay > 0 {
-				timer := time.NewTimer(step.Delay)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return 0, ctx.Err()
-				case <-timer.C:
+				if t.readyAt.IsZero() {
+					t.readyAt = time.Now().Add(step.Delay)
+				}
+				if remaining := time.Until(t.readyAt); remaining > 0 {
+					t.mu.Unlock()
+					timer := time.NewTimer(remaining)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return 0, ctx.Err()
+					case <-t.notifyCh:
+						timer.Stop()
+					case <-timer.C:
+					}
+					continue
 				}
 			}
+			// 读取消不消耗尚未送达的数据，也不重新计时。
+			t.readyAt = time.Time{}
+			t.steps = t.steps[1:]
 			if step.Err != nil {
+				t.mu.Unlock()
 				return 0, step.Err
 			}
 			if len(step.Data) == 0 {
+				t.mu.Unlock()
 				continue
 			}
 			n := copy(buf, step.Data)
-			if n < len(step.Data) {
-				t.mu.Lock()
-				t.pending = append(append([]byte(nil), step.Data[n:]...), t.pending...)
-				t.mu.Unlock()
-			}
+			t.pending = step.Data[n:]
+			t.mu.Unlock()
 			return n, nil
 		}
 		ch := t.notifyCh

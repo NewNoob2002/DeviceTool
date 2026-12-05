@@ -83,13 +83,20 @@ type DeviceDesc struct {
 	Mode         Mode
 }
 
+// Location 标识当前枚举周期中的一个 USB 实例。
+type Location struct {
+	Bus     int
+	Address int
+}
+
 // OpenConfig 指定打开 USB 传输的过滤与接口选择条件。
 type OpenConfig struct {
-	VID          uint16 // 默认 0xCAFE
-	PID          uint16 // 非零时精确匹配 PID；为 0 时按 Mode 匹配
-	Mode         Mode   // ModeAny / ModeBoot / ModeApp
-	SerialNumber string // 可选 USB 序列号；多设备时必须指定
-	Interface    int    // InterfaceFWUP (0) 或 InterfaceDBG1 (1)
+	Location     *Location // 可选，本次 USB 枚举的总线与地址
+	VID          uint16    // 默认 0xCAFE
+	PID          uint16    // 非零时精确匹配 PID；为 0 时按 Mode 匹配
+	Mode         Mode      // ModeAny / ModeBoot / ModeApp
+	SerialNumber string    // 可选 USB 序列号；多设备时必须指定
+	Interface    int       // InterfaceFWUP (0) 或 InterfaceDBG1 (1)
 }
 
 // ModeForPID 根据 PID 判定设备处于 Boot Recovery 还是 Application 模式。
@@ -134,7 +141,7 @@ func SelectDevice(candidates []DeviceDesc, cfg OpenConfig) (DeviceDesc, error) {
 	}
 	var matches []DeviceDesc
 	for _, d := range candidates {
-		if d.VID != vid {
+		if d.VID != vid || (cfg.Location != nil && *cfg.Location != (Location{d.Bus, d.Address})) {
 			continue
 		}
 		if cfg.PID != 0 && d.PID != cfg.PID {
@@ -242,7 +249,7 @@ func Open(cfg OpenConfig) (*Transport, error) {
 	}()
 
 	devs, err := usbCtx.OpenDevices(func(desc *gousb.DeviceDesc) bool {
-		if uint16(desc.Vendor) != vid {
+		if uint16(desc.Vendor) != vid || (cfg.Location != nil && *cfg.Location != (Location{desc.Bus, desc.Address})) {
 			return false
 		}
 		if cfg.PID != 0 && uint16(desc.Product) != cfg.PID {
