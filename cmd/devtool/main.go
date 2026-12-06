@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hc32-proj/devicetool/core"
 	"github.com/hc32-proj/devicetool/core/image"
 	"github.com/hc32-proj/devicetool/core/protocol/fwup"
 	"github.com/hc32-proj/devicetool/core/session"
@@ -47,6 +49,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	rest := args[1:]
 
 	switch subcmd {
+	case "scan":
+		return runScan(context.Background(), core.New(nil, nil), rest, stdout, stderr)
+	case "dbg":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return runDBG(ctx, core.New(nil, nil), rest, stdout, stderr)
 	case "hello":
 		return runHello(rest, stdout, stderr)
 	case "info":
@@ -66,8 +74,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "devtool - DeviceTool CLI (P1)")
+	fmt.Fprintln(w, "devtool - DeviceTool CLI")
 	fmt.Fprintln(w, "用法:")
+	fmt.Fprintln(w, "  devtool scan [--json] [--probe] [--port <path>] [--baud <rate>] [--timeout <sec>]")
+	fmt.Fprintln(w, "  devtool dbg [--json] [--watch <间隔如 1s>] [flags]")
 	fmt.Fprintln(w, "  devtool hello [--catch-window] [flags]")
 	fmt.Fprintln(w, "  devtool info [flags]")
 	fmt.Fprintln(w, "  devtool slot-info [flags]")
@@ -82,6 +92,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --mode any|boot|app          USB 设备模式过滤（默认 any）")
 	fmt.Fprintln(w, "  --pid <hex>                  USB PID 十六进制过滤")
 	fmt.Fprintln(w, "  --timeout <sec>              命令总超时秒数（默认 15）")
+	fmt.Fprintln(w, "scan 的 --timeout 对每个候选单独计时（默认 3 秒）。dbg --watch 每次读取单独计时，按 Ctrl-C 停止。")
 }
 
 func registerConnFlags(fs *flag.FlagSet, cf *connFlags) {

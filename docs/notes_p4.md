@@ -55,3 +55,4 @@ tar -tzf devicetool-0.1.0-linux-amd64.tar.gz
 
 长跑在自动波特率锁定后开始计时，预热数据单独保存。用 `strace` 采集桌面进程在维护口的读写记录，剥离 FWUP/DBG1 后重新计算 CRC24Q，并按序列号匹配每条心跳请求与成功应答。固件事件/日志丢弃计数在长跑前后均为 1，本轮增量为 0。详细记录见 [转发比对](../../USBHost/hil_runs/2026-12-06/p4-linux/forwarding/comparison.json)和 [心跳与转发判定](../../USBHost/hil_runs/2026-12-06/p4-linux/forwarding/verdict.json)。
 
+CLI 已补齐 `scan` 与 `dbg`，台架复测证据见 [cli-scan-dbg](../../USBHost/hil_runs/2026-12-06/cli-scan-dbg/)。

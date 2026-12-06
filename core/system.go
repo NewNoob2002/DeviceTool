@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/hc32-proj/devicetool/core/framing"
 	"github.com/hc32-proj/devicetool/core/product"
@@ -42,18 +43,23 @@ func (systemBackend) Discover(ctx context.Context) ([]Candidate, error) {
 	}
 	ports, serialErr := serial.ListPorts()
 	if serialErr == nil && len(ports) != 0 {
-		usbSerials := map[string]string{}
+		usbPorts := make(map[string]*enumerator.PortDetails, len(ports))
 		details, _ := enumerator.GetDetailedPortsList()
 		for _, p := range details {
 			if p.IsUSB {
-				usbSerials[p.Name] = p.SerialNumber
+				usbPorts[p.Name] = p
 			}
 		}
 		sort.Strings(ports)
 		for _, port := range ports {
-			results = append(results, Candidate{
-				Product: product.USBHost, Name: port, Port: port, SerialNumber: usbSerials[port],
-			})
+			candidate := Candidate{Product: product.USBHost, Name: port, Port: port}
+			if detail := usbPorts[port]; detail != nil {
+				candidate.SerialNumber = detail.SerialNumber
+				vid, _ := strconv.ParseUint(detail.VID, 16, 16)
+				pid, _ := strconv.ParseUint(detail.PID, 16, 16)
+				candidate.VID, candidate.PID = uint16(vid), uint16(pid)
+			}
+			results = append(results, candidate)
 		}
 	}
 	return results, errors.Join(usbErr, serialErr, ctx.Err())

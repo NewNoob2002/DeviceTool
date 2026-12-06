@@ -74,6 +74,8 @@ type ConnectOptions struct {
 	BaudRate int
 	// CatchBootWindow 以 115200 重复发送 HELLO，直至捕获 Boot 或 ctx 结束。
 	CatchBootWindow bool
+	// SkipDBG1 仅建立 FWUP 会话，供只需读取设备身份和版本的调用方使用。
+	SkipDBG1 bool
 	// ExpectedDeviceSerial 用于跨复位连接时核对同一设备。
 	ExpectedDeviceSerial string
 }
@@ -182,7 +184,7 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	if opts.ExpectedDeviceSerial != "" && opts.ExpectedDeviceSerial != d.SerialNumber {
 		return nil, fmt.Errorf("%w: expected %q, got %q", ErrIdentityMismatch, opts.ExpectedDeviceSerial, d.SerialNumber)
 	}
-	if d.Mode == product.ModeApp {
+	if d.Mode == product.ModeApp && !opts.SkipDBG1 {
 		d.DBG1, err = conn.openDebug(ctx, c.backend, candidate, serialLink)
 		if err != nil {
 			d.DebugError = err.Error()

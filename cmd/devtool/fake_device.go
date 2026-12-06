@@ -2,14 +2,27 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"sync"
 
+	"github.com/hc32-proj/devicetool/core"
 	"github.com/hc32-proj/devicetool/core/framing"
+	"github.com/hc32-proj/devicetool/core/product"
 	"github.com/hc32-proj/devicetool/core/protocol/fwup"
 	"github.com/hc32-proj/devicetool/core/transport"
 	"github.com/hc32-proj/devicetool/core/transport/fake"
 )
+
+type fakeBootBackend struct{}
+
+func (fakeBootBackend) Discover(context.Context) ([]core.Candidate, error) {
+	return []core.Candidate{{Product: product.SLAM, Mode: product.ModeBoot}}, nil
+}
+
+func (fakeBootBackend) Open(context.Context, core.Candidate, framing.Kind, int) (transport.Transport, error) {
+	return newFakeBootTransport(), nil
+}
 
 // newFakeBootTransport 构建内建的模拟 Boot Recovery 传输，供 CLI `--transport fake` 联调与单测使用。
 func newFakeBootTransport() *fake.Transport {

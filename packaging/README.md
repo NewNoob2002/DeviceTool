@@ -31,3 +31,16 @@ sudo udevadm control --reload-rules
 ```
 
 规则通过 `uaccess` 向活动本地席位授予权限。SSH、系统服务和无本地席位的环境需由管理员另行配置设备权限。
+
+## 命令行发现与遥测
+
+`devtool scan` 列出候选设备和可用的端口、产品、VID/PID、序列号。加 `--json` 输出 JSON 数组。`--probe` 向候选设备发送 HELLO 并读取运行模式和固件版本，每个候选的失败单独显示。串口探测可用 `--port` 限定目标，默认波特率为 115200。
+
+```sh
+./devtool scan --json
+./devtool scan --probe --port /dev/ttyACM0
+./devtool dbg --transport serial --port /dev/ttyACM0 --baud 115200
+./devtool dbg --transport serial --port /dev/ttyACM0 --watch 1s --json
+```
+
+`devtool dbg` 默认读取一次 App 的 DBG1 遥测，包含设备运行时间，以及固件提供的 USB、桥接和事件丢弃计数。`--watch` 立即读取一次，再按指定间隔读取，按 Ctrl-C 退出。`--json` 每个样本输出一行 JSON。Boot 模式或固件缺少 DBG1 遥测支持时返回错误。Linux 使用 `/dev/ttyACM0` 等串口路径，Windows 使用 `COM3` 等端口名。原生 USB 设备使用默认的 `--transport usb`，可用 `--serial` 选定设备。
