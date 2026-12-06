@@ -127,7 +127,12 @@
     {#if !isBoot}
       <p class="muted" style="margin-top: 8px;">产品参数仅可在 Boot Recovery 中写入。当前处于 {modeName(device.Mode)}，表单已锁定为只读。</p>
       <div class="actions">
-        <button class="primary" disabled={busy || !device.CanReboot || !device.SerialNumber} onclick={ontoBoot}>进入 Boot Recovery</button>
+        <button
+          class="primary"
+          disabled={busy || !device.CanReboot || !device.SerialNumber}
+          title={!device.CanReboot ? '当前固件未声明 REBOOT 能力' : !device.SerialNumber ? '未配置序列号的设备请手动复位进入 Boot Recovery' : undefined}
+          onclick={ontoBoot}
+        >进入 Boot Recovery</button>
         {#if !device.SerialNumber}
           <span class="subtle">未配置序列号的设备请手动复位进入 Boot Recovery。</span>
         {/if}
@@ -237,6 +242,7 @@
         <button
           class="primary"
           disabled={!canSubmit}
+          title={!isBoot ? '产品参数仅可在 Boot Recovery 中写入' : hasConflict ? '设备已配置且输入参数与当前值冲突，禁止覆盖' : (!serialValid || !hwValid || !pidValid) ? '请先修正标红的非法字段' : undefined}
           onclick={() => {
             if (exactMatch) {
               void executeWrite();

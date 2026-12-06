@@ -53,7 +53,12 @@
     <h3>管理员功能仅在 Boot Recovery 可用</h3>
     <p class="muted">挑战签名认证与出厂擦除由 Bootloader 执行（需 FWUP 能力位 5）。</p>
     <div class="actions">
-      <button class="primary" disabled={busy || !device.CanReboot || !device.SerialNumber} onclick={ontoBoot}>进入 Boot Recovery</button>
+      <button
+        class="primary"
+        disabled={busy || !device.CanReboot || !device.SerialNumber}
+        title={!device.CanReboot ? '当前固件未声明 REBOOT 能力' : !device.SerialNumber ? '缺少设备序列号，请手动复位进入 Boot Recovery' : undefined}
+        onclick={ontoBoot}
+      >进入 Boot Recovery</button>
     </div>
   </section>
 {:else if !supported}
@@ -98,8 +103,8 @@
 
     <div class="actions" style="margin-top: 12px;">
       <div class="segmented" role="tablist" aria-label="签名方式">
-        <button class:active={authMode === 'key'} onclick={() => { authMode = 'key'; }}>本地 ECDSA-P256 私钥文件</button>
-        <button class:active={authMode === 'signature'} onclick={() => { authMode = 'signature'; }}>外部 64 字节 r||s 签名</button>
+        <button role="tab" aria-selected={authMode === 'key'} class:active={authMode === 'key'} onclick={() => { authMode = 'key'; }}>本地 ECDSA-P256 私钥文件</button>
+        <button role="tab" aria-selected={authMode === 'signature'} class:active={authMode === 'signature'} onclick={() => { authMode = 'signature'; }}>外部 64 字节 r||s 签名</button>
       </div>
     </div>
 
@@ -109,7 +114,7 @@
           私钥仅在本地进程内存中签名 <code>SHA-256("HC32-FWUP-ADMIN-V1" || challenge)</code>，绝不发送给设备或落盘保存。
         </p>
         <div class="actions">
-          <button onclick={onchooseKey} disabled={busy}>选择私钥 PEM…</button>
+          <button class="small-btn" onclick={onchooseKey} disabled={busy}>选择私钥 PEM…</button>
           {#if admin.KeyFileName}
             <span class="badge badge-info">{admin.KeyFileName} · fp:{admin.KeyFingerprint}</span>
             <button class="small-btn" onclick={onclearKey} disabled={busy}>卸载私钥</button>
@@ -121,6 +126,7 @@
           <button
             class="primary"
             disabled={busy || !admin.ChallengeHex || !admin.KeyFileName}
+            title={!admin.ChallengeHex ? '请先获取 TRNG 挑战' : !admin.KeyFileName ? '请先选择本地私钥 PEM 文件' : undefined}
             onclick={onauthKey}
           >使用私钥签名并认证 (0x21)</button>
         </div>
@@ -140,6 +146,7 @@
           <button
             class="primary"
             disabled={busy || !admin.ChallengeHex || sigHex.trim().length < 128}
+            title={!admin.ChallengeHex ? '请先获取 TRNG 挑战' : sigHex.trim().length < 128 ? '请输入完整 128 位十六进制 r||s 签名' : undefined}
             onclick={() => { onauthSig(sigHex); sigHex = ''; }}
           >提交外部签名认证 (0x21)</button>
         </div>
@@ -171,6 +178,7 @@
       <button
         class="danger-solid"
         disabled={busy || !admin.Authenticated || confirmSerial.trim() !== expectedSerial}
+        title={!admin.Authenticated ? '请先完成步骤 1 的管理员签名认证' : confirmSerial.trim() !== expectedSerial ? `请准确输入设备序列号 ${expectedSerial}` : undefined}
         onclick={() => { onerase(confirmSerial.trim()); confirmSerial = ''; }}
       >确认执行出厂擦除</button>
     </div>

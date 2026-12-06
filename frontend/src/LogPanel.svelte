@@ -67,12 +67,12 @@
   </div>
   <div class="log-actions">
     <button onclick={pauseOrResume} aria-pressed={!!frozen}>{frozen ? '继续滚动' : '暂停'}</button>
-    <button onclick={onclear} disabled={entries.length === 0}>清空</button>
-    <button onclick={onexport} disabled={exporting || entries.length === 0}>{exporting ? '导出…' : '导出 .log'}</button>
+    <button onclick={onclear} disabled={entries.length === 0} title={entries.length === 0 ? '当前没有可清空的日志' : undefined}>清空</button>
+    <button onclick={onexport} disabled={exporting || entries.length === 0} title={entries.length === 0 ? '当前没有可导出的日志' : undefined}>{exporting ? '导出中…' : '导出 .log'}</button>
   </div>
   <div class="log-filter-bar">
     <input type="search" placeholder="筛选关键字…" bind:value={keyword} aria-label="日志关键字过滤" />
-    <select bind:value={minLevel} aria-label="日志级别过滤" style="min-height: 25px; padding: 1px 5px; font-size: 11px;">
+    <select bind:value={minLevel} aria-label="日志级别过滤">
       <option value="ALL">全部</option>
       <option value="WARN">W+</option>
       <option value="ERROR">E+</option>

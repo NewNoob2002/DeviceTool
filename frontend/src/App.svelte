@@ -62,6 +62,7 @@
   let refreshJob: Promise<void> | undefined;
   let refreshAgain = false;
   let mounted = false;
+  let bodyScroll: HTMLDivElement | undefined;
 
   const device = $derived(snapshot.Device);
   const filteredDevices = $derived(
@@ -82,6 +83,12 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = effectiveTheme;
+  });
+
+  // 切换主功能页签时将内容区滚动条复位到顶部，避免沿用上一页的滚动位置。
+  $effect(() => {
+    void tab.id;
+    if (bodyScroll) bodyScroll.scrollTop = 0;
   });
 
   function refresh(): Promise<void> {
@@ -293,9 +300,9 @@
       <button onclick={scan} disabled={scanning || busy} title="扫描 USB 与串口（F5）">{scanning ? '扫描中…' : '扫描'}</button>
     </div>
     <div class="rail-filter" role="group" aria-label="按传输类型筛选">
-      <button class:active={filterKind === 'all'} onclick={() => { filterKind = 'all'; }}>全部 ({devices.length})</button>
-      <button class:active={filterKind === 'slam'} onclick={() => { filterKind = 'slam'; }}>USB</button>
-      <button class:active={filterKind === 'usbhost'} onclick={() => { filterKind = 'usbhost'; }}>串口</button>
+      <button class:active={filterKind === 'all'} aria-pressed={filterKind === 'all'} onclick={() => { filterKind = 'all'; }}>全部 ({devices.length})</button>
+      <button class:active={filterKind === 'slam'} aria-pressed={filterKind === 'slam'} onclick={() => { filterKind = 'slam'; }}>USB</button>
+      <button class:active={filterKind === 'usbhost'} aria-pressed={filterKind === 'usbhost'} onclick={() => { filterKind = 'usbhost'; }}>串口</button>
     </div>
     <div class="device-list">
       {#if filteredDevices.length === 0}
@@ -309,6 +316,7 @@
           class:selected={item.Key === selectedKey}
           aria-pressed={item.Key === selectedKey}
           disabled={!!device || busy}
+          title={device && !active ? '请先断开当前连接再切换设备' : undefined}
           onclick={() => { selectedKey = item.Key; baud = 0; }}
         >
           <span class="device-label">
@@ -338,6 +346,7 @@
           class="primary"
           onclick={() => connect(false)}
           disabled={!selected || busy || scanning || (!!selected.Port && (!Number.isInteger(baud) || (baud ?? 0) < 0 || (baud ?? 0) > 2147483647))}
+          title={!selected ? '请先在左侧列表选择设备或串口' : (selected.Port && (!Number.isInteger(baud) || (baud ?? 0) < 0 || (baud ?? 0) > 2147483647)) ? '波特率必须为 0 或有效正整数' : undefined}
         >连接设备</button>
         {#if selected?.Port}
           <button onclick={() => connect(true)} disabled={busy || scanning}>捕获 Boot 窗口 (115200)</button>
@@ -367,7 +376,7 @@
       {/each}
     </nav>
 
-    <div class="body-scroll">
+    <div class="body-scroll" bind:this={bodyScroll}>
       {#if error}
         <div role="alert" class="notice error-panel">
           <span>{error}</span>
@@ -507,7 +516,7 @@
       <div class="statusbar-group">
         {#if snapshot.Debug.HasFirmwareDropped}
           <span class:warn={snapshot.Debug.FirmwareEventsDropped > 0} class="mono">
-            固件丢弃(0x40): {snapshot.Debug.FirmwareEventsDropped}
+            固件丢弃 (0x40): {snapshot.Debug.FirmwareEventsDropped}
           </span>
         {/if}
         {#if snapshot.Debug.Unlocked}

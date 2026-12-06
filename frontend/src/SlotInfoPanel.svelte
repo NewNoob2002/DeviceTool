@@ -69,6 +69,7 @@
       <button
         class="primary"
         disabled={busy || !device.CanReboot || !device.SerialNumber}
+        title={!device.CanReboot ? '当前固件未声明 REBOOT 能力' : !device.SerialNumber ? '缺少设备序列号，无法重连核对' : undefined}
         onclick={ontoBootAndRead}
       >重启进入 Boot Recovery 并读取槽信息</button>
     </div>
@@ -147,13 +148,13 @@
 
           <div class="chip-row">
             <span class="badge" class:badge-ok={hdrOk} class:badge-err={s.State === 1 && !hdrOk}>
-              {hdrOk ? '✓' : '×'} 头部有效 (bit0)
+              {s.State === 0 ? '— 头部 (bit0)' : hdrOk ? '✓ 头部有效 (bit0)' : '× 头部无效 (bit0)'}
             </span>
             <span class="badge" class:badge-ok={sigOk} class:badge-err={s.State === 1 && !sigOk}>
-              {sigOk ? '✓' : '×'} 签名有效 (bit1)
+              {s.State === 0 ? '— 签名 (bit1)' : sigOk ? '✓ 签名有效 (bit1)' : '× 签名无效 (bit1)'}
             </span>
             <span class="badge" class:badge-ok={compatOk} class:badge-warn={s.State === 1 && !compatOk}>
-              {compatOk ? '✓' : '!'} 兼容 TLV 匹配 (bit2)
+              {s.State === 0 ? '— 兼容 TLV (bit2)' : compatOk ? '✓ 兼容 TLV 匹配 (bit2)' : '! 兼容 TLV 不匹配 (bit2)'}
             </span>
           </div>
 

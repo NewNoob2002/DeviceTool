@@ -96,9 +96,10 @@
     }
   }
 
+  const sparklineMax = $derived(Math.max(100, ...rateHistory));
   const sparklinePath = $derived.by(() => {
     if (rateHistory.length < 2) return '';
-    const maxVal = Math.max(100, ...rateHistory);
+    const maxVal = sparklineMax;
     const w = 600;
     const h = 86;
     return rateHistory
@@ -124,7 +125,12 @@
     <h3>RTCM 监视仅在 App 模式下可用</h3>
     <p class="muted">Boot Recovery 不转发下游 USB 串口的 RTCM 数据流。</p>
     <div class="actions">
-      <button class="primary" disabled={busy || !device.CanReboot || !device.SerialNumber} onclick={ontoApp}>重启至 App</button>
+      <button
+        class="primary"
+        disabled={busy || !device.CanReboot || !device.SerialNumber}
+        title={!device.CanReboot ? '当前固件未声明 REBOOT 能力' : !device.SerialNumber ? '缺少设备序列号，请手动复位重启至 App' : undefined}
+        onclick={ontoApp}
+      >重启至 App</button>
     </div>
   </section>
 {:else}
@@ -136,7 +142,7 @@
         </button>
         <div class="segmented" role="group" aria-label="统计滑窗">
           {#each [1, 5, 10] as w (w)}
-            <button class:active={windowSec === w} onclick={() => { windowSec = w; void poll(); }}>{w} s</button>
+            <button class:active={windowSec === w} aria-pressed={windowSec === w} onclick={() => { windowSec = w; void poll(); }}>{w} s</button>
           {/each}
         </div>
         <button onclick={resetStats} disabled={busy}>清零统计</button>
@@ -177,8 +183,8 @@
     </div>
     <div class="kpi-card" class:warning={uartUtilization > 70}>
       <div class="kpi-label">净数据吞吐</div>
-      <div class="kpi-value mono">{rtcm.TotalBytesPerSec.toFixed(0)} <span class="subtle">B/s</span></div>
-      <div class="kpi-sub mono">{(rtcm.TotalBytesPerSec * 10).toFixed(0)} bps · 占串口 {uartUtilization.toFixed(1)}%</div>
+      <div class="kpi-value mono">{Math.round(rtcm.TotalBytesPerSec).toLocaleString()} <span class="subtle">B/s</span></div>
+      <div class="kpi-sub mono">{Math.round(rtcm.TotalBytesPerSec * 10).toLocaleString()} bps · 占串口 {uartUtilization.toFixed(1)}%</div>
       <div class="bar-track"><div class="bar-fill" class:warn={uartUtilization > 70} style="width:{uartUtilization}%"></div></div>
     </div>
     <div class="kpi-card">
@@ -189,7 +195,7 @@
     <div class="kpi-card" class:alert={rtcm.CRCErrorCount > 0}>
       <div class="kpi-label">CRC24Q 通过率</div>
       <div class="kpi-value mono">{crcPassRate.toFixed(2)}%</div>
-      <div class="kpi-sub">错误 {rtcm.CRCErrorCount} 帧</div>
+      <div class="kpi-sub">错误 {rtcm.CRCErrorCount.toLocaleString()} 帧</div>
     </div>
   </div>
 
@@ -220,10 +226,10 @@
               <th>消息类型</th>
               <th>语义说明</th>
               <th>实时频率</th>
-              <th>字节速率</th>
-              <th>最新帧长</th>
-              <th>累计帧数</th>
-              <th>最近到达</th>
+              <th class="num-col">字节速率</th>
+              <th class="num-col">最新帧长</th>
+              <th class="num-col">累计帧数</th>
+              <th class="num-col">最近到达</th>
             </tr>
           </thead>
           <tbody>
@@ -234,18 +240,26 @@
                 class="clickable"
                 class:selected-row={selectedType === row.Type}
                 class:dimmed={stale}
+                tabindex="0"
+                aria-expanded={selectedType === row.Type}
                 onclick={() => { selectedType = selectedType === row.Type ? null : row.Type; }}
+                onkeydown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    selectedType = selectedType === row.Type ? null : row.Type;
+                  }
+                }}
               >
-                <td class="mono"><strong>{row.Type}</strong></td>
+                <td class="mono nowrap"><strong>{row.Type}</strong></td>
                 <td>{rtcmMessageName(row.Type)}</td>
-                <td class="mono">
+                <td class="mono nowrap">
                   {row.Hz.toFixed(2)} Hz
                   <div class="bar-track" style="width: 72px;"><div class="bar-fill ok" style="width:{Math.min(100, (row.Hz / maxTypeHz) * 100)}%"></div></div>
                 </td>
-                <td class="mono">{row.BytesPerSec.toFixed(0)} B/s <span class="subtle">({share.toFixed(1)}%)</span></td>
-                <td class="mono">{row.LastBytes} B</td>
-                <td class="mono">{row.Count.toLocaleString()}</td>
-                <td class="mono">{stale ? `超时 (${(row.AgeMs / 1000).toFixed(1)} s)` : `${row.AgeMs} ms 前`}</td>
+                <td class="mono num-col">{Math.round(row.BytesPerSec).toLocaleString()} B/s <span class="subtle">({share.toFixed(1)}%)</span></td>
+                <td class="mono num-col">{row.LastBytes} B</td>
+                <td class="mono num-col">{row.Count.toLocaleString()}</td>
+                <td class="mono num-col">{stale ? `超时 (${(row.AgeMs / 1000).toFixed(1)} s)` : `${row.AgeMs} ms 前`}</td>
               </tr>
             {/each}
           </tbody>
@@ -266,17 +280,25 @@
 
   <section class="panel">
     <div class="panel-header">
-      <h3>实时总吞吐趋势（近 60 采样 · B/s）</h3>
-      <span class="mono subtle">当前 {rtcm.TotalBytesPerSec.toFixed(0)} B/s</span>
+      <h3>实时总吞吐趋势 (近 60 采样 · B/s)</h3>
+      <span class="mono subtle">当前 {Math.round(rtcm.TotalBytesPerSec).toLocaleString()} B/s</span>
     </div>
     <div class="sparkline-wrap">
       <svg class="sparkline-svg" viewBox="0 0 600 86" preserveAspectRatio="none" role="img" aria-label="RTCM 实时总速率折线图">
         {#if sparklinePath}
+          <line x1="0" y1="82" x2="600" y2="82" stroke="var(--border-subtle)" stroke-width="1" />
+          <line x1="0" y1="4" x2="600" y2="4" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="4 4" />
           <path d={sparklinePath} fill="none" stroke="var(--accent-fg)" stroke-width="2" />
         {:else}
           <text x="12" y="48" fill="var(--text-muted)" font-size="12">等待采样数据…</text>
         {/if}
       </svg>
+      {#if sparklinePath}
+        <div class="log-footer" style="padding: 4px 2px 0;">
+          <span class="mono">0 B/s</span>
+          <span class="mono">峰值刻度 {Math.round(sparklineMax).toLocaleString()} B/s</span>
+        </div>
+      {/if}
     </div>
   </section>
 {/if}

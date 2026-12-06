@@ -40,7 +40,7 @@
       <dl>
         {#if device.Candidate.Port}
           <dt>端口</dt><dd>{device.Candidate.Port}</dd>
-          <dt>当前波特率</dt><dd>{device.BaudRate}</dd>
+          <dt>当前波特率</dt><dd>{device.BaudRate.toLocaleString()} bps</dd>
           {#if device.BaudEvidence}<dt>波特率匹配依据</dt><dd>{device.BaudEvidence}</dd>{/if}
         {:else}
           <dt>VID : PID</dt><dd>{hex(device.Candidate.VID, 4)} : {hex(device.Candidate.PID, 4)}</dd>

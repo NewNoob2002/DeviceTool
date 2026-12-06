@@ -272,16 +272,17 @@
     return ((903 - code) / 2.578).toFixed(1);
   }
 
+  const statsMaxRate = $derived(Math.max(100, ...rateSeries.flatMap(p => [p.rx, p.tx])));
   const statsPathRx = $derived.by(() => {
     if (rateSeries.length < 2) return '';
-    const maxV = Math.max(100, ...rateSeries.flatMap(p => [p.rx, p.tx]));
+    const maxV = statsMaxRate;
     return rateSeries
       .map((p, i) => `${i === 0 ? 'M' : 'L'}${((i / (rateSeries.length - 1)) * 600).toFixed(1)},${(82 - (p.rx / maxV) * 74).toFixed(1)}`)
       .join(' ');
   });
   const statsPathTx = $derived.by(() => {
     if (rateSeries.length < 2) return '';
-    const maxV = Math.max(100, ...rateSeries.flatMap(p => [p.rx, p.tx]));
+    const maxV = statsMaxRate;
     return rateSeries
       .map((p, i) => `${i === 0 ? 'M' : 'L'}${((i / (rateSeries.length - 1)) * 600).toFixed(1)},${(82 - (p.tx / maxV) * 74).toFixed(1)}`)
       .join(' ');
@@ -318,7 +319,12 @@
     <h3>Debug 功能仅在 App 运行态可用</h3>
     <p class="muted">Boot Recovery 不暴露 DBG1 调试接口。</p>
     <div class="actions">
-      <button class="primary" disabled={busy || !device.CanReboot || !device.SerialNumber} onclick={ontoApp}>重启至 App</button>
+      <button
+        class="primary"
+        disabled={busy || !device.CanReboot || !device.SerialNumber}
+        title={!device.CanReboot ? '当前固件未声明 REBOOT 能力' : !device.SerialNumber ? '缺少设备序列号，请手动复位重启至 App' : undefined}
+        onclick={ontoApp}
+      >重启至 App</button>
     </div>
   </section>
 {:else if device.DebugError}
@@ -351,6 +357,7 @@
           <span>日志流 (bit1)</span>
         </label>
         <select
+          class="small-btn"
           aria-label="遥测推送周期"
           value={String(periodMs)}
           disabled={busy || !canTelemetry}
@@ -379,7 +386,12 @@
 
         {#if canDebugReboot}
           {#if !confirmingReboot}
-            <button class="danger small-btn" disabled={busy || !effectivelyUnlocked} onclick={() => { confirmingReboot = true; }}>DBG1 重启…</button>
+            <button
+              class="danger small-btn"
+              disabled={busy || !effectivelyUnlocked}
+              title={!effectivelyUnlocked ? '需先解锁维护模式后方可执行 DBG1 重启' : '发送 DBG1 REBOOT(0) 正常重启'}
+              onclick={() => { confirmingReboot = true; }}
+            >DBG1 重启…</button>
           {:else}
             <span class="inline-confirm">
               <span>确认正常重启？</span>
@@ -412,8 +424,11 @@
         aria-selected={activeSubtab === t.id}
         class:active={activeSubtab === t.id}
         disabled={!t.enabled}
-        onclick={() => {
+        title={!t.enabled ? '当前固件未声明该子页对应的 DBG1 能力位' : undefined}
+        onclick={e => {
           activeSubtab = t.id;
+          const scroller = e.currentTarget.closest('.body-scroll');
+          if (scroller && scroller.scrollTop > 0) scroller.scrollTop = 0;
           if (busy) return;
           if (t.id === 'config' && configEntries.length === 0) void loadConfig();
           if (t.id === 'link' && isUSBHost && canDrivers && drivers.length === 0) void loadDrivers();
@@ -427,7 +442,7 @@
     <div class="two-col">
       <section class="panel">
         <div class="panel-header">
-          <h3>下游 USB 串口设备（TLV 0x60）</h3>
+          <h3>下游 USB 串口设备 (TLV 0x60)</h3>
           <span class="badge" class:badge-ok={!!tel?.USBPort} class:badge-warn={!tel?.USBPort}>
             {tel?.USBPort ? '已连接' : '无下游设备'}
           </span>
@@ -454,7 +469,7 @@
 
       <section class="panel">
         <div class="panel-header">
-          <h3>USB 侧波特率自适应（TLV 0x61）</h3>
+          <h3>USB 侧波特率自适应 (TLV 0x61)</h3>
           {#if tel?.BaudProbe}
             <span
               class="badge"
@@ -485,7 +500,7 @@
                 <button
                   class="small-btn"
                   disabled={busy || !canSetFixedNow}
-                  title="将当前锁定波特率写入 usb.baud 并切换为 fixed（下次 USB 会话生效）"
+                  title={canSetFixedNow ? '将当前锁定波特率写入 usb.baud 并切换为 fixed（下次 USB 会话生效）' : '需要维护模式解锁且下游波特率处于已锁定 (locked) 状态'}
                   onclick={() => { confirmingSetFixed = true; }}
                 >设为固定值…</button>
               {:else}
@@ -523,7 +538,7 @@
     {#if canDrivers}
       <section class="panel" style="margin-top: 10px;">
         <div class="panel-header">
-          <h3>固件已编入下游驱动列表（0x43 DRIVER_LIST · 只读）</h3>
+          <h3>固件已编入下游驱动列表 (0x43 DRIVER_LIST · 只读)</h3>
           <button class="small-btn" onclick={loadDrivers} disabled={busy || loadingDrivers}>{loadingDrivers ? '读取中…' : '刷新驱动表'}</button>
         </div>
         {#if drivers.length === 0}
@@ -594,7 +609,12 @@
         <h3>系统运行态与复位原因</h3>
         {#if canClearStats}
           {#if !confirmingClearStats}
-            <button class="danger small-btn" disabled={busy || !effectivelyUnlocked} onclick={() => { confirmingClearStats = true; }}>
+            <button
+              class="danger small-btn"
+              disabled={busy || !effectivelyUnlocked}
+              title={!effectivelyUnlocked ? '需先解锁维护模式后方可清零统计' : '清零转发/USB 错误/日志溢出计数'}
+              onclick={() => { confirmingClearStats = true; }}
+            >
               清零统计 (0x42)…
             </button>
           {:else}
@@ -608,7 +628,7 @@
       </div>
       <dl>
         <dt>设备运行时间 (uptime_ms · 0x01)</dt>
-        <dd>{dbg.HasDeviceUptime ? `${formatUptime(dbg.DeviceUptimeMs)}（${dbg.DeviceUptimeMs.toLocaleString()} ms）` : '—'}</dd>
+        <dd>{dbg.HasDeviceUptime ? `${formatUptime(dbg.DeviceUptimeMs)} (${dbg.DeviceUptimeMs.toLocaleString()} ms)` : '—'}</dd>
         <dt>上次复位原因 (RMU_RSTF0 · 0x41)</dt>
         <dd>
           {#if tel?.HasLastResetCause}
@@ -633,6 +653,8 @@
       <div class="sparkline-wrap">
         <svg class="sparkline-svg" viewBox="0 0 600 86" preserveAspectRatio="none" role="img" aria-label="转发速率趋势图">
           {#if statsPathRx}
+            <line x1="0" y1="82" x2="600" y2="82" stroke="var(--border-subtle)" stroke-width="1" />
+            <line x1="0" y1="8" x2="600" y2="8" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="4 4" />
             {#each rateSeries as p, i (i)}
               {#if p.overflowed}
                 <line x1={(i / Math.max(1, rateSeries.length - 1)) * 600} y1="0" x2={(i / Math.max(1, rateSeries.length - 1)) * 600} y2="86" stroke="var(--status-err)" stroke-width="1.5" stroke-dasharray="3 2" />
@@ -644,6 +666,12 @@
             <text x="12" y="48" fill="var(--text-muted)" font-size="12">开启遥测流或连续拉取遥测后绘制转发速率曲线…</text>
           {/if}
         </svg>
+        {#if statsPathRx}
+          <div class="log-footer" style="padding: 4px 2px 0;">
+            <span class="mono">0 B/s</span>
+            <span class="mono">峰值刻度 {Math.round(statsMaxRate).toLocaleString()} B/s</span>
+          </div>
+        {/if}
       </div>
     </section>
 
@@ -651,7 +679,7 @@
   {:else if !isUSBHost && activeSubtab === 'telemetry'}
     <section class="panel">
       <div class="panel-header">
-        <h3>电源总线探测状态（TLV 0x10）</h3>
+        <h3>电源总线探测状态 (TLV 0x10)</h3>
         <span class="subtle mono">{tel?.HasPowerProbeMask ? hex(tel.PowerProbeMask, 2) : '未拉取'}</span>
       </div>
       <div class="chip-row">
@@ -699,7 +727,7 @@
     <div class="two-col" style="margin-top: 10px;">
       <section class="panel">
         <div class="panel-header">
-          <h3>MP2762A 充电器（TLV 0x12 / 0x13）</h3>
+          <h3>MP2762A 充电器 (TLV 0x12 / 0x13)</h3>
           {#if tel?.Charger}
             <span class="badge badge-info">{chargeStageName(tel.Charger.Status)}</span>
           {/if}
@@ -724,7 +752,7 @@
       </section>
 
       <section class="panel">
-        <h3>充电控制决策（0x14）与 HUSB238 PD（0x15）</h3>
+        <h3>充电控制决策 (0x14) 与 HUSB238 PD (0x15)</h3>
         {#if tel?.ChargeControl}
           {@const cc = tel.ChargeControl}
           <dl>
@@ -776,7 +804,7 @@
   {:else if !isUSBHost && activeSubtab === 'registers'}
     <section class="panel">
       <div class="panel-header">
-        <h3>电源芯片只读寄存器检查器（DBG1 0x30）</h3>
+        <h3>电源芯片只读寄存器检查器 (DBG1 0x30)</h3>
         <span class="badge badge-info">白名单只读 · 无写入接口</span>
       </div>
       <div class="toolbar-group" style="margin-top: 10px;">

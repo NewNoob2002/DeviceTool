@@ -60,7 +60,7 @@
       {/if}
       <div class="actions">
         <button class="primary" onclick={verify} disabled={busy}>重连并核对</button>
-        {#if device?.Mode === 'boot' && device.CanReboot && device.SerialNumber}<button onclick={toApp} disabled={busy}>切换至 App</button>{/if}
+        {#if device?.Mode === 'boot' && device.CanReboot && device.SerialNumber}<button onclick={toApp} disabled={busy}>重启至 App</button>{/if}
         {#if canClearGuard}
           <button onclick={() => { serialConfirmation = ''; clearing = true; }} disabled={busy || clearing}>清除核对记录…</button>
         {/if}
@@ -71,7 +71,7 @@
           <label><span>设备序列号</span><input type="text" class="mono" bind:value={serialConfirmation} autocomplete="off" spellcheck="false" disabled={busy} /></label>
           <div class="actions">
             <button type="button" onclick={() => { clearing = false; }} disabled={busy}>取消</button>
-            <button type="submit" class="warn" disabled={busy || serialConfirmation !== upgrade.Serial}>确认清除并解除阻断</button>
+            <button type="submit" class="warn" disabled={busy || serialConfirmation !== upgrade.Serial} title={serialConfirmation !== upgrade.Serial ? '请先准确输入原设备序列号' : undefined}>确认清除并解除阻断</button>
           </div>
         </form>
       {/if}
@@ -81,7 +81,7 @@
 
 {#if device || upgrade.Status === 'installing'}
   <section class="panel upgrade-image">
-    <div class="panel-header"><h3>镜像与兼容性</h3><button onclick={() => { accepted = false; choose(); }} disabled={busy || blocked || !supported || !info?.ImageCapacity}>选择固件…</button></div>
+    <div class="panel-header"><h3>镜像与兼容性</h3><button onclick={() => { accepted = false; choose(); }} disabled={busy || blocked || !supported || !info?.ImageCapacity} title={blocked ? '请先完成升级结果核对' : !supported ? '当前固件未声明此模式升级能力' : !info?.ImageCapacity ? '尚未读取到设备镜像容量' : undefined}>选择固件…</button></div>
     {#if image}
       <div class="image-name"><strong>{image.Name}</strong><span class="mono muted">{image.Size.toLocaleString()} B</span></div>
       <dl>
@@ -109,8 +109,18 @@
       <label class="confirm"><input type="checkbox" bind:checked={accepted} /> 我已核对设备序列号与目标固件版本</label>
     {/if}
     <div class="actions">
-      <button class="primary" disabled={busy || blocked || !ready || !accepted} onclick={() => { accepted = false; install(); }}>{device?.Mode === 'app' ? '进入 Boot 并升级' : '开始升级'}</button>
-      {#if upgrade.Status === 'installing'}<button disabled={!snapshot.CanCancel} onclick={cancel}>取消升级</button>{/if}
+      <button
+        class="primary"
+        disabled={busy || blocked || !ready || !accepted}
+        title={blocked ? '请先完成升级结果核对' : !ready ? '需要兼容镜像、已产测序列号及对应升级能力' : !accepted ? '请先勾选核对确认框' : undefined}
+        onclick={() => { accepted = false; install(); }}
+      >{device?.Mode === 'app' ? '进入 Boot 并升级' : '开始升级'}</button>
+      {#if upgrade.Status === 'installing'}
+        <button disabled={!snapshot.CanCancel} title={!snapshot.CanCancel ? '镜像已进入提交阶段，不可中止' : undefined} onclick={cancel}>取消升级</button>
+        {#if !snapshot.CanCancel}
+          <span class="subtle">镜像已标记待升级，不可中止</span>
+        {/if}
+      {/if}
     </div>
   </section>
 {/if}

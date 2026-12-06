@@ -83,13 +83,8 @@
         class:badge-warn={snapshot.Debug.HasFirmwareDropped && snapshot.Debug.FirmwareEventsDropped > 0}
         title="来自遥测 TLV 0x40：EasyLogger IN 事件丢弃与日志环形缓冲溢出之和"
       >
-        固件事件/日志丢弃 (0x40)：{snapshot.Debug.HasFirmwareDropped ? snapshot.Debug.FirmwareEventsDropped : '未拉取'}
+        固件丢弃 (TLV 0x40)：{snapshot.Debug.HasFirmwareDropped ? snapshot.Debug.FirmwareEventsDropped : '未拉取'}
       </span>
-      {#if snapshot.Debug.HasDeviceUptime}
-        <span class="badge badge-info" title={`原始 ${snapshot.Debug.DeviceUptimeMs} ms`}>
-          设备 Uptime：{formatUptime(snapshot.Debug.DeviceUptimeMs)}
-        </span>
-      {/if}
     </div>
   </div>
 
@@ -97,6 +92,7 @@
     <div class="toolbar-group" style="flex: 1;">
       <input
         type="search"
+        aria-label="Debug 日志关键字过滤"
         placeholder="关键字过滤（正文 / 来源）…"
         bind:value={keyword}
         style="flex: 1; min-width: 180px;"
@@ -111,8 +107,8 @@
       <button onclick={pauseOrResume} aria-pressed={!!frozen}>
         {frozen ? `恢复滚动 (+${pending})` : '暂停滚动'}
       </button>
-      <button onclick={onclear} disabled={entries.length === 0}>清空视图</button>
-      <button onclick={onexport} disabled={exporting || entries.length === 0}>
+      <button onclick={onclear} disabled={entries.length === 0} title={entries.length === 0 ? '当前没有可清空的日志' : undefined}>清空视图</button>
+      <button onclick={onexport} disabled={exporting || entries.length === 0} title={entries.length === 0 ? '当前没有可导出的日志' : undefined}>
         {exporting ? '导出中…' : '导出 .log'}
       </button>
     </div>

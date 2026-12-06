@@ -53,12 +53,7 @@
     return map;
   });
 
-  $effect(() => {
-    // 仅在加载到新配置表时初始化草稿。
-    const next: Record<number, number> = {};
-    for (const e of entries) next[e.Key] = e.Current;
-    draft = next;
-    const ps = next[9] ?? 0;
+  function initPortSelectFromValue(ps: number) {
     if (ps === 0) {
       portMode = 'first';
     } else if (ps >= 1 && ps <= 4) {
@@ -70,6 +65,14 @@
       portVidHex = ((u >>> 16) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
       portPidHex = (u & 0xffff).toString(16).toUpperCase().padStart(4, '0');
     }
+  }
+
+  $effect(() => {
+    // 仅在加载到新配置表时初始化草稿。
+    const next: Record<number, number> = {};
+    for (const e of entries) next[e.Key] = e.Current;
+    draft = next;
+    initPortSelectFromValue(next[9] ?? 0);
   });
 
   function setDraft(key: number, value: number) {
@@ -112,6 +115,7 @@
     const next: Record<number, number> = {};
     for (const e of entries) next[e.Key] = e.Current;
     draft = next;
+    initPortSelectFromValue(next[9] ?? 0);
     saveMessage = '';
   }
 
@@ -181,22 +185,24 @@
 <section class="panel">
   <div class="panel-header">
     <div>
-      <h3>{isUSBHost ? 'USBHost 运行时配置（Key 1–12）' : 'SLAM 运行时配置'}</h3>
-      <span class="subtle">{unlocked ? '维护模式已解锁，可提交非幂等写操作。' : '只读查看中，请在上方点击「解锁维护模式」后修改。'}</span>
+      <h3>{isUSBHost ? 'USBHost 运行时配置 (Key 1–12)' : 'SLAM 运行时配置'}</h3>
+      {#if unlocked}
+        <span class="subtle">维护模式已解锁，可提交非幂等写操作。</span>
+      {/if}
     </div>
     <div class="actions" style="margin-top: 0;">
       <button class="small-btn" onclick={onreload} disabled={busy || loading}>{loading ? '读取中…' : '重新读取'}</button>
-      <button class="small-btn" onclick={discard} disabled={busy || dirtyChanges.length === 0}>放弃修改</button>
-      <button class="primary small-btn" onclick={saveAll} disabled={busy || !unlocked || dirtyChanges.length === 0}>
+      <button class="small-btn" onclick={discard} disabled={busy || dirtyChanges.length === 0} title={dirtyChanges.length === 0 ? '当前没有未保存修改' : undefined}>放弃修改</button>
+      <button class="primary small-btn" onclick={saveAll} disabled={busy || !unlocked || dirtyChanges.length === 0} title={!unlocked ? '请先在上方解锁维护模式' : dirtyChanges.length === 0 ? '当前没有未保存修改' : undefined}>
         保存修改{dirtyChanges.length ? ` (${dirtyChanges.length})` : ''}
       </button>
-      <button class="danger small-btn" onclick={() => { confirmingReset = true; }} disabled={busy || !unlocked}>恢复默认…</button>
+      <button class="danger small-btn" onclick={() => { confirmingReset = true; }} disabled={busy || !unlocked} title={!unlocked ? '请先在上方解锁维护模式' : undefined}>恢复默认…</button>
     </div>
   </div>
 
   {#if !unlocked}
     <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
-      <span>当前维护模式处于锁定态，所有配置控件保持只读。</span>
+      <span>当前维护模式处于锁定态，所有配置控件保持只读；请在上方点击「解锁维护模式」后修改。</span>
     </div>
   {/if}
 
@@ -271,15 +277,16 @@
 
             <div>
               {#if k === 1}
-                <div class="segmented">
-                  <button class:active={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(1, 0)}>auto (0)</button>
-                  <button class:active={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(1, 1)}>fixed (1)</button>
+                <div class="segmented" role="group" aria-label={entry.Name}>
+                  <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(1, 0)}>auto (0)</button>
+                  <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(1, 1)}>fixed (1)</button>
                 </div>
               {:else if k === 2 || k === 10}
                 <div class="toolbar-group">
                   <input
                     class="mono"
                     type="number"
+                    aria-label={entry.Name}
                     min={entry.Min}
                     max={entry.Max}
                     value={val}
@@ -287,7 +294,9 @@
                     oninput={e => setDraft(k, Number((e.currentTarget as HTMLInputElement).value))}
                     style="width: 112px;"
                   />
+                  <span class="subtle mono">bps</span>
                   <select
+                    aria-label={`${entry.Name} 快捷档位`}
                     disabled={!unlocked || busy}
                     value={(k === 2 ? usbBaudPresets : uartBaudPresets).includes(val) ? String(val) : ''}
                     onchange={e => { const v = Number((e.currentTarget as HTMLSelectElement).value); if (v) setDraft(k, v); }}
@@ -299,26 +308,26 @@
                   </select>
                 </div>
               {:else if k === 3}
-                <div class="segmented">
+                <div class="segmented" role="group" aria-label={entry.Name}>
                   {#each [5, 6, 7, 8] as bits (bits)}
-                    <button class:active={val === bits} disabled={!unlocked || busy} onclick={() => setDraft(3, bits)}>{bits}</button>
+                    <button class:active={val === bits} aria-pressed={val === bits} disabled={!unlocked || busy} onclick={() => setDraft(3, bits)}>{bits}</button>
                   {/each}
                 </div>
               {:else if k === 4}
-                <div class="segmented">
+                <div class="segmented" role="group" aria-label={entry.Name}>
                   {#each [[0, 'none'], [1, 'odd'], [2, 'even']] as [pv, pl] (pv)}
-                    <button class:active={val === pv} disabled={!unlocked || busy} onclick={() => setDraft(4, Number(pv))}>{pl}</button>
+                    <button class:active={val === pv} aria-pressed={val === pv} disabled={!unlocked || busy} onclick={() => setDraft(4, Number(pv))}>{pl}</button>
                   {/each}
                 </div>
               {:else if k === 5}
-                <div class="segmented">
-                  <button class:active={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(5, 1)}>1</button>
-                  <button class:active={val === 2} disabled={!unlocked || busy} onclick={() => setDraft(5, 2)}>2</button>
+                <div class="segmented" role="group" aria-label={entry.Name}>
+                  <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(5, 1)}>1</button>
+                  <button class:active={val === 2} aria-pressed={val === 2} disabled={!unlocked || busy} onclick={() => setDraft(5, 2)}>2</button>
                 </div>
               {:else if k === 6 || k === 7}
-                <div class="segmented">
-                  <button class:active={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(k, 0)}>off (0)</button>
-                  <button class:active={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(k, 1)}>on (1)</button>
+                <div class="segmented" role="group" aria-label={entry.Name}>
+                  <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(k, 0)}>off (0)</button>
+                  <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(k, 1)}>on (1)</button>
                 </div>
               {:else if k === 8}
                 <div class="chip-row" style="margin-top: 0;">
@@ -340,6 +349,7 @@
               {:else if k === 9}
                 <div class="toolbar-group">
                   <select
+                    aria-label="usb.port_select 模式"
                     disabled={!unlocked || busy}
                     value={portMode}
                     onchange={e => syncPortSelect((e.currentTarget as HTMLSelectElement).value as 'first' | 'hub' | 'vidpid', portHubNum, portVidHex, portPidHex)}
@@ -350,6 +360,7 @@
                   </select>
                   {#if portMode === 'hub'}
                     <select
+                      aria-label="usb.port_select Hub 端口号"
                       disabled={!unlocked || busy}
                       value={String(portHubNum)}
                       onchange={e => syncPortSelect('hub', Number((e.currentTarget as HTMLSelectElement).value), portVidHex, portPidHex)}
@@ -357,28 +368,32 @@
                       {#each [1, 2, 3, 4] as p (p)}<option value={String(p)}>Port {p}</option>{/each}
                     </select>
                   {:else if portMode === 'vidpid'}
-                    <input class="mono" style="width: 68px;" maxlength="4" value={portVidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, (e.currentTarget as HTMLInputElement).value, portPidHex)} placeholder="VID" />
+                    <input class="mono" aria-label="usb.port_select VID" style="width: 68px;" maxlength="4" value={portVidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, (e.currentTarget as HTMLInputElement).value, portPidHex)} placeholder="VID" />
                     <span>:</span>
-                    <input class="mono" style="width: 68px;" maxlength="4" value={portPidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, portVidHex, (e.currentTarget as HTMLInputElement).value)} placeholder="PID" />
+                    <input class="mono" aria-label="usb.port_select PID" style="width: 68px;" maxlength="4" value={portPidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, portVidHex, (e.currentTarget as HTMLInputElement).value)} placeholder="PID" />
                   {/if}
                 </div>
               {:else if k === 11}
-                <div class="segmented">
+                <div class="segmented" role="group" aria-label={entry.Name}>
                   {#each [[1, 'error'], [2, 'warn'], [3, 'info'], [4, 'debug']] as [lv, ll] (lv)}
-                    <button class:active={val === lv} disabled={!unlocked || busy} onclick={() => setDraft(11, Number(lv))}>{ll}</button>
+                    <button class:active={val === lv} aria-pressed={val === lv} disabled={!unlocked || busy} onclick={() => setDraft(11, Number(lv))}>{ll}</button>
                   {/each}
                 </div>
               {:else}
-                <input
-                  class="mono"
-                  type="number"
-                  min={entry.Min}
-                  max={entry.Max}
-                  value={val}
-                  disabled={!unlocked || busy}
-                  oninput={e => setDraft(k, Number((e.currentTarget as HTMLInputElement).value))}
-                  style="width: 120px;"
-                />
+                <div class="toolbar-group">
+                  <input
+                    class="mono"
+                    type="number"
+                    aria-label={entry.Name}
+                    min={entry.Min}
+                    max={entry.Max}
+                    value={val}
+                    disabled={!unlocked || busy}
+                    oninput={e => setDraft(k, Number((e.currentTarget as HTMLInputElement).value))}
+                    style="width: 120px;"
+                  />
+                  {#if unitLabel(entry.Unit) || k === 12}<span class="subtle mono">{unitLabel(entry.Unit) || 'ms'}</span>{/if}
+                </div>
               {/if}
             </div>
 
@@ -411,14 +426,14 @@
         </div>
         <div>
           {#if entry.ValueType === 1}
-            <div class="segmented">
-              <button class:active={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 0)}>禁用 (0)</button>
-              <button class:active={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 1)}>启用 (1)</button>
+            <div class="segmented" role="group" aria-label={entry.Name}>
+              <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 0)}>禁用 (0)</button>
+              <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 1)}>启用 (1)</button>
             </div>
           {:else if entry.Name === 'led_override'}
-            <div class="segmented">
+            <div class="segmented" role="group" aria-label={entry.Name}>
               {#each [[0, '正常'], [1, '熄灭'], [2, '红'], [3, '蓝'], [4, '红+蓝']] as [lv, ll] (lv)}
-                <button class:active={val === lv} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, Number(lv))}>{ll}</button>
+                <button class:active={val === lv} aria-pressed={val === lv} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, Number(lv))}>{ll}</button>
               {/each}
             </div>
           {:else}
@@ -426,6 +441,7 @@
               <input
                 class="mono"
                 type="number"
+                aria-label={entry.Name}
                 min={entry.Min}
                 max={entry.Max}
                 value={val}
