@@ -14,6 +14,7 @@ import (
 	"github.com/hc32-proj/devicetool/core/protocol/fwup"
 	"github.com/hc32-proj/devicetool/core/rtcm"
 	"github.com/hc32-proj/devicetool/core/session"
+	"github.com/hc32-proj/devicetool/core/transport"
 )
 
 var (
@@ -62,11 +63,12 @@ func (s *Subscription) Close()          { s.cancel() }
 
 // Connection 持有活跃设备会话、事件订阅、遥测摘要及 RTCM 统计与录制状态。
 type Connection struct {
-	device  Device
-	fw      *session.Session
-	debug   *session.Session
-	rtcm    rtcm.Monitor
-	passive atomic.Bool
+	device     Device
+	descriptor product.Descriptor
+	fw         *session.Session
+	debug      *session.Session
+	rtcm       rtcm.Monitor
+	passive    atomic.Bool
 
 	recMu        sync.Mutex
 	recWriter    io.Writer
@@ -164,7 +166,12 @@ func (c *Connection) recordLogUptime(uptimeMs uint32) {
 	c.tel.UpdatedAt = time.Now()
 }
 
-func (c *Connection) Device() Device              { return c.device }
+func (c *Connection) Device() Device {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.device
+}
+
 func (c *Connection) RTCMStats() []rtcm.TypeStats { return c.rtcm.Snapshot() }
 
 // RTCMSummary 返回指定滑窗秒数（1..10，默认 5）的 RTCM 详细汇总统计。
@@ -386,6 +393,34 @@ func (c *Connection) DeviceInfo(ctx context.Context) (fwup.DeviceInfoResponse, e
 	return c.fw.DeviceInfo(ctx)
 }
 
+// ProbeDevice 读取设备状态。USB 串口的模式和产品序列号可以在端口仍打开时变化。
+func (c *Connection) ProbeDevice(ctx context.Context) (Device, error) {
+	if err := c.begin(); err != nil {
+		return Device{}, err
+	}
+	defer c.end()
+	if _, err := c.fw.DeviceInfo(ctx); err != nil {
+		return Device{}, err
+	}
+	d := c.device
+	if c.descriptor.ModeSource == product.ModeFromHELLO {
+		hello, err := c.fw.Hello(ctx)
+		if err != nil {
+			return Device{}, err
+		}
+		d.FWUP = hello
+		d.Mode = c.descriptor.ModeFor(transport.Info{}, hello)
+	}
+	if c.descriptor.IdentitySource == product.IdentityFromProductConfig && d.FWUP.HasCapability(fwup.CapProductConfig) {
+		cfg, err := c.fw.ProductConfigGet(ctx)
+		if err != nil {
+			return Device{}, err
+		}
+		d.SerialNumber = cfg.DeviceSerial
+	}
+	return d, nil
+}
+
 func (c *Connection) ProductConfig(ctx context.Context) (fwup.ProductConfig, error) {
 	if err := c.begin(); err != nil {
 		return fwup.ProductConfig{}, err
@@ -403,7 +438,13 @@ func (c *Connection) Provision(ctx context.Context, config fwup.ProductConfig) (
 	if c.device.Mode != product.ModeBoot {
 		return fwup.ProductConfig{}, session.ErrCapability
 	}
-	return c.fw.ProductConfigSet(ctx, config)
+	result, err := c.fw.ProductConfigSet(ctx, config)
+	if err == nil && c.descriptor.IdentitySource == product.IdentityFromProductConfig {
+		c.mu.Lock()
+		c.device.SerialNumber = result.DeviceSerial
+		c.mu.Unlock()
+	}
+	return result, err
 }
 
 func (c *Connection) SlotInfo(ctx context.Context) (fwup.SlotInfoResponse, error) {

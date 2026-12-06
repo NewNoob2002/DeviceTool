@@ -458,6 +458,12 @@ func (s *Session) execFWUP(op requestOp) ([]byte, error) {
 		return s.execFWUPHello(op)
 	case fwup.CmdAbort:
 		return nil, s.execAbort(op.ctx)
+	case fwup.CmdReboot:
+		return s.execFreshFWUP(op, fwup.CapReboot)
+	case fwup.CmdProductConfigSet:
+		return s.execFreshFWUP(op, fwup.CapProductConfig)
+	case fwup.CmdAdminChallenge:
+		return s.execFreshFWUP(op, fwup.CapAdmin)
 	case fwup.CmdDeviceInfo, fwup.CmdProductConfigGet, fwup.CmdSlotInfo:
 		if s.fwupNeedsSync {
 			if _, err := s.reopenFWUP(op.ctx); err != nil {
@@ -472,6 +478,18 @@ func (s *Session) execFWUP(op requestOp) ([]byte, error) {
 		if _, syncErr := s.reopenFWUP(op.ctx); syncErr != nil {
 			return nil, errors.Join(err, syncErr)
 		}
+	}
+	return s.execFWUPAttempted(op.ctx, cmd, op.payload, op.processing, op.expectedRx)
+}
+
+// 在一个工作项内重开会话并发送命令，避免其他请求插在 HELLO 与命令之间。
+func (s *Session) execFreshFWUP(op requestOp, capability uint32) ([]byte, error) {
+	if _, err := s.reopenFWUP(op.ctx); err != nil {
+		return nil, err
+	}
+	cmd := fwup.Command(op.cmd)
+	if !s.hello.HasCapability(capability) {
+		return nil, fmt.Errorf("%w: %s (0x%08x)", ErrCapability, cmd, s.hello.Capabilities)
 	}
 	return s.execFWUPAttempted(op.ctx, cmd, op.payload, op.processing, op.expectedRx)
 }

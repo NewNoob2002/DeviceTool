@@ -60,6 +60,16 @@ Wails 生产构建启动成功。GUI 从 `/dev/ttyACM0` 自动识别 115200 8N1�
 
 证据在 [USBHost 台架记录](../../USBHost/hil_runs/2026-12-06/p3-smoke/)，包含 GUI 截图、回归日志、[COMMIT 串口记录](../../USBHost/hil_runs/2026-12-06/p3-smoke/upgrade-fixed-wire.log)、槽信息、RTCM 原始录制和[最终转发比对](../../USBHost/hil_runs/2026-12-06/p3-smoke/forward-final/comparison.json)。本轮验证通过生产构建、Svelte 类型检查，以及 app、core、session 和 CLI 的相关 Go 竞态测试。
 
+### FWUP 会话与连接心跳（2026-12-06）
+
+- 固件会在 5 s 无 FWUP 请求后释放会话。DeviceTool 在 `REBOOT`、安装 `BEGIN`、`PRODUCT_CONFIG_SET` 和 `ADMIN_CHALLENGE` 前，在同一个会话操作内实际发出 `HELLO(0)`，再发送命令。`ADMIN_AUTH` 与 `FACTORY_ERASE` 沿用挑战会话。`REBOOT` 单次发送，`COMMIT` 继续使用上文的升级核对规则。
+- 桌面端在 App 和 Boot 每 2.5 s 通过 `DEVICE_INFO` 探测连接。USBHost 同时通过 `PRODUCT_CONFIG_GET` 核对设备序列号。心跳与用户操作共用设备访问锁，安装、切换与重连期间暂停。连续 3 次失败后通过现有状态事件通知前端并尝试重连。模式或序列号变化时重新读取设备状态，关闭应用时取消心跳并等待退出。
+- USBHost 切换回 App 时，重连首次探测延迟 1 s，让固件完成镜像检查并越过 Boot 的 300 ms 监听窗口。台架首轮发现过早发送 `HELLO(0)` 会让设备进入 Boot Recovery，延迟后四次切换通过。
+- 台架在两次 App→Boot 和两次 Boot→App 前分别空闲至少 7.200 s，四次均成功。另一次实际 `REBOOT` 后在主机屏蔽旧连接读回，心跳连续 3 次失败后服务状态变为断开，随后自动重连至 App。
+- App 1.0.1 运行时从 `/dev/ttyUSB0` 注入，在 `/dev/ttyACM0` 录制转发。121.115 s 内完成 49 轮心跳，605 帧 RTCM3、112,530 B 逐字节一致，CRC、丢弃、溢出和 USB 错误均为 0。测试结束后设备保持 App 1.0.1。
+
+`go test -race ./...`、`npm --prefix frontend test`、`npm --prefix frontend run check` 和 `wails3 build` 均通过。会话过期后的 `BEGIN` 由假设备验证。本次台架未执行固件写入、物理拔线或 SLAM 测试。串口时序、原始转发数据和比对结果见 [心跳台架证据](../../USBHost/hil_runs/2026-12-06/heartbeat/README.md)。
+
 ## 已知边界与后续项
 
 - 产线连续扫码模式按 `docs/ui_design.md` 约定暂不实现。

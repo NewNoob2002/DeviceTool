@@ -68,6 +68,8 @@ type Service struct {
 	cancelUpgrade   context.CancelFunc
 	closing         bool
 	operations      sync.WaitGroup
+	heartbeatDone   chan struct{}
+	heartbeatProbe  chan struct{}
 	dirty           bool
 	state           State
 	candidates      []Candidate
@@ -103,6 +105,7 @@ func New() (*Service, error) {
 
 func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	s.ctx, s.stop = context.WithCancel(ctx)
+	s.startHeartbeat(heartbeatInterval)
 	go func() {
 		ticker := time.NewTicker(150 * time.Millisecond)
 		defer ticker.Stop()
@@ -131,6 +134,9 @@ func (s *Service) ServiceShutdown() error {
 	s.stop()
 	s.mu.Unlock()
 	s.operations.Wait()
+	if s.heartbeatDone != nil {
+		<-s.heartbeatDone
+	}
 	return errors.Join(s.closeRTCMRecording(), s.stopLogs(), s.detach())
 }
 
@@ -167,13 +173,25 @@ func (s *Service) Scan() Discovery {
 
 func (s *Service) begin(action string) (func(), error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closing {
+		s.mu.Unlock()
 		return nil, errors.New("DeviceTool 正在退出")
 	}
 	if s.state.Busy != "" {
+		s.mu.Unlock()
 		return nil, core.ErrBusy
 	}
+	end := s.startOperationLocked(action)
+	probe := s.heartbeatProbe
+	s.mu.Unlock()
+	if probe != nil {
+		// 先占用操作入口，让当前探测收尾，避免下一次心跳抢占用户操作。
+		<-probe
+	}
+	return end, nil
+}
+
+func (s *Service) startOperationLocked(action string) func() {
 	s.operations.Add(1)
 	s.state.Busy = action
 	s.dirty = true
@@ -185,7 +203,7 @@ func (s *Service) begin(action string) (func(), error) {
 		s.dirty = true
 		s.mu.Unlock()
 		s.operations.Done()
-	}, nil
+	}
 }
 
 func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {

@@ -167,6 +167,13 @@ func (d *FakeBootDevice) HandleRequest(tx []byte) []byte {
 			d.SessionOpen = false
 			d.ExpectedSeq = 0
 		}
+	case fwup.CmdReboot:
+		if len(req.Payload) != 1 {
+			status = fwup.StatusBadFrame
+		} else {
+			d.SessionOpen = false
+			d.ExpectedSeq = 0
+		}
 	case fwup.CmdAbort:
 		d.SessionOpen = false
 		d.ExpectedSeq = 0

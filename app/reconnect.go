@@ -12,6 +12,9 @@ import (
 	"github.com/hc32-proj/devicetool/core/session"
 )
 
+// USBHost 在 boot_go 之后监听 300 ms。为镜像检查和监听窗口留出时间，避免主动 HELLO 把正常启动留在 Recovery。
+const usbhostAppReconnectDelay = time.Second
+
 func (s *Service) SwitchMode(mode product.Mode) error {
 	end, err := s.begin("正在切换设备模式")
 	if err != nil {
@@ -69,8 +72,17 @@ func (s *Service) switchMode(ctx context.Context, mode product.Mode) error {
 func (s *Service) reconnect(ctx context.Context, old core.Device, target product.Mode) error {
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
-	if old.SerialNumber == "" {
+	if old.SerialNumber == "" && (old.Candidate.Product != product.USBHost || target != product.ModeUnknown) {
 		return errors.New("设备没有可核对的序列号")
+	}
+	if old.Candidate.Product == product.USBHost && target == product.ModeApp {
+		wait := time.NewTimer(usbhostAppReconnectDelay)
+		defer wait.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-wait.C:
+		}
 	}
 	var lastErr error
 	for attempt := 0; ; attempt++ {
@@ -89,6 +101,8 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 					options.CatchBootWindow = true
 				case attempt == 0 && target == product.ModeApp:
 					options.BaudRate = s.preferredBaud
+				case attempt == 0 && target == product.ModeUnknown:
+					options.BaudRate = old.BaudRate
 				}
 			}
 			probeTimeout := 4 * time.Second

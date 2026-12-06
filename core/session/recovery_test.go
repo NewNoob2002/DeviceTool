@@ -37,7 +37,8 @@ func TestInstallRecoversLostResponseAndBadSequence(t *testing.T) {
 			var lostRequest []byte
 			var abortSequences []uint32
 			var badRetry, completedRetry bool
-			var hellos, begins int
+			var hellos, begins uint32
+			var beginSession uint32
 			tr.SetResponder(func(raw []byte) []fake.Step {
 				req, err := fwup.DecodeFrame(raw)
 				if err != nil {
@@ -47,7 +48,8 @@ func TestInstallRecoversLostResponseAndBadSequence(t *testing.T) {
 				case fwup.CmdHello:
 					hellos++
 				case fwup.CmdBegin:
-					if begins < hellos {
+					if beginSession != hellos {
+						beginSession = hellos
 						begins++
 					}
 				case fwup.CmdAbort:
@@ -85,8 +87,8 @@ func TestInstallRecoversLostResponseAndBadSequence(t *testing.T) {
 				t.Fatal(err)
 			}
 			lost, _ := fwup.DecodeFrame(lostRequest)
-			if !badRetry || !completedRetry || hellos != 2 || begins != 2 || len(abortSequences) != 2 ||
-				abortSequences[0] != lost.Sequence || abortSequences[1] != lost.Sequence+1 {
+			if !badRetry || !completedRetry || hellos != 3 || begins != 2 || len(abortSequences) != 3 ||
+				abortSequences[1] != lost.Sequence || abortSequences[2] != lost.Sequence+1 {
 				t.Fatalf("recovery hello=%d begin=%d lost=%d abort=%v badRetry=%v", hellos, begins, lost.Sequence, abortSequences, badRetry)
 			}
 			if !dev.Committed || !bytes.Equal(image, dev.Received) {
@@ -186,7 +188,7 @@ func TestFailedInstallLeavesSessionReadyForAnotherHello(t *testing.T) {
 			if command == fwup.CmdCommit {
 				wantStatus, wantFailures = fwup.StatusBootControlError, 1
 			}
-			if !hasStatus(err, wantStatus) || dev.SessionOpen || failures != wantFailures || aborts != wantFailures {
+			if !hasStatus(err, wantStatus) || dev.SessionOpen || failures != wantFailures || aborts != wantFailures+1 {
 				t.Fatalf("failed install err=%v sessionOpen=%v aborts=%d failures=%d", err, dev.SessionOpen, aborts, failures)
 			}
 			if command == fwup.CmdCommit && commits != 1 {
@@ -279,7 +281,7 @@ func TestInstallCanAbortWhenResynchronizingHelloFails(t *testing.T) {
 			return []fake.Step{{Data: recoveryResponse(t, req, fwup.StatusBadSequence)}}
 		case fwup.CmdAbort:
 			aborts++
-			if aborts <= 2 {
+			if aborts == 2 || aborts == 3 {
 				return []fake.Step{{Data: recoveryResponse(t, req, fwup.StatusBadSequence)}}
 			}
 		case fwup.CmdHello:
@@ -297,7 +299,7 @@ func TestInstallCanAbortWhenResynchronizingHelloFails(t *testing.T) {
 	if _, err := s.Install(ctx, []byte("image"), meta, InstallOptions{}); !hasStatus(err, fwup.StatusBadSequence) {
 		t.Fatalf("Install: %v", err)
 	}
-	if dev.SessionOpen || aborts != 4 {
+	if dev.SessionOpen || aborts != 5 {
 		t.Fatalf("cleanup lost old sequence after HELLO: session=%v ABORTs=%d", dev.SessionOpen, aborts)
 	}
 }
@@ -316,13 +318,15 @@ func TestFWUPRecoversInvalidState(t *testing.T) {
 			dev := NewFakeBootDevice()
 			tr := fake.New(transport.Info{})
 			var wantAbort, gotAbort []uint32
+			var injected bool
 			tr.SetResponder(func(raw []byte) []fake.Step {
 				req, err := fwup.DecodeFrame(raw)
 				if err != nil {
 					return []fake.Step{{Err: err}}
 				}
-				if req.Command == tc.command && wantAbort == nil {
-					wantAbort = []uint32{req.Sequence}
+				if req.Command == tc.command && !injected {
+					injected = true
+					wantAbort = append(wantAbort, req.Sequence)
 					if tc.active {
 						// 活动会话中的状态错误已消耗当前序号。
 						dev.ExpectedSeq++
@@ -345,6 +349,8 @@ func TestFWUPRecoversInvalidState(t *testing.T) {
 					t.Fatalf("DeviceInfo after recovery = %+v, %v", info, err)
 				}
 			} else {
+				// 安装在读完设备信息后先结束旧会话，再为 BEGIN 握手。
+				wantAbort = []uint32{3}
 				meta := fwup.BeginRequest{HardwareID: dev.HardwareID, BoardID: dev.BoardID, BoardRevision: dev.BoardRev}
 				if _, err := s.Install(ctx, []byte("image"), meta, InstallOptions{}); err != nil || !dev.Committed {
 					t.Fatalf("Install after recovery: committed=%v, err=%v", dev.Committed, err)
@@ -362,7 +368,23 @@ func TestNonIdempotentFWUPCommandsNotRetriedOnTimeout(t *testing.T) {
 		fwup.CmdAdminChallenge, fwup.CmdAdminAuth} {
 		t.Run(cmd.String(), func(t *testing.T) {
 			tr := fake.New(transport.Info{})
-			tr.SetResponder(func([]byte) []fake.Step { return []fake.Step{{Err: context.DeadlineExceeded}} })
+			tr.SetResponder(func(raw []byte) []fake.Step {
+				req, err := fwup.DecodeFrame(raw)
+				if err != nil {
+					return []fake.Step{{Err: err}}
+				}
+				if req.Command == fwup.CmdHello {
+					body := fwup.EncodeHelloResponse(fwup.HelloResponse{MaxPayload: fwup.MaxPayload,
+						Capabilities: fwup.CapProductConfig | fwup.CapReboot | fwup.CapAdmin})
+					resp, _ := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusOK, body)
+					wire, _ := resp.Encode()
+					return []fake.Step{{Data: wire}}
+				}
+				if req.Command != cmd {
+					t.Errorf("unexpected %s", req.Command)
+				}
+				return []fake.Step{{Err: context.DeadlineExceeded}}
+			})
 			s := New(tr, Options{})
 			defer s.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -370,7 +392,14 @@ func TestNonIdempotentFWUPCommandsNotRetriedOnTimeout(t *testing.T) {
 			if _, err := s.submit(ctx, framing.KindFWUP, uint8(cmd), nil, 0, 0); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("%s error = %v", cmd, err)
 			}
-			if sends := len(tr.Sent()); sends != 1 {
+			var sends int
+			for _, raw := range tr.Sent() {
+				req, _ := fwup.DecodeFrame(raw)
+				if req.Command == cmd {
+					sends++
+				}
+			}
+			if sends != 1 {
 				t.Fatalf("%s sent %d times", cmd, sends)
 			}
 		})

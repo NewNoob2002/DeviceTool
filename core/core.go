@@ -135,6 +135,7 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 		return nil, err
 	}
 	conn := newConnection()
+	conn.descriptor = descriptor
 	success := false
 	defer func() {
 		if !success {

@@ -61,13 +61,6 @@ func (s *Session) ProductConfigGet(ctx context.Context) (fwup.ProductConfig, err
 
 // ProductConfigSet 写入产品参数（仅未配置设备允许写入一次）。
 func (s *Session) ProductConfigSet(ctx context.Context, cfg fwup.ProductConfig) (fwup.ProductConfig, error) {
-	hello, err := s.Hello(ctx)
-	if err != nil {
-		return fwup.ProductConfig{}, err
-	}
-	if !hello.HasCapability(fwup.CapProductConfig) {
-		return fwup.ProductConfig{}, fmt.Errorf("%w: PRODUCT_CONFIG (0x%08x)", ErrCapability, hello.Capabilities)
-	}
 	payload, err := fwup.EncodeProductConfigSetRequest(cfg)
 	if err != nil {
 		return fwup.ProductConfig{}, err
@@ -97,14 +90,7 @@ func (s *Session) SlotInfo(ctx context.Context) (fwup.SlotInfoResponse, error) {
 
 // Reboot 请求设备重启到 Application 或 Boot Recovery。
 func (s *Session) Reboot(ctx context.Context, target fwup.RebootTarget) error {
-	hello, err := s.Hello(ctx)
-	if err != nil {
-		return err
-	}
-	if !hello.HasCapability(fwup.CapReboot) {
-		return fmt.Errorf("%w: REBOOT (0x%08x)", ErrCapability, hello.Capabilities)
-	}
-	_, err = s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdReboot), []byte{uint8(target)}, s.opts.ProcessingTime, fwup.HeaderSize+2+fwup.CRCSize)
+	_, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdReboot), []byte{uint8(target)}, s.opts.ProcessingTime, fwup.HeaderSize+2+fwup.CRCSize)
 	return err
 }
 
@@ -117,13 +103,6 @@ func (s *Session) Abort(ctx context.Context) error {
 // AdminChallenge 获取 32 字节 TRNG 管理员挑战（需要能力位 5）。每次调用仅尝试一次。
 func (s *Session) AdminChallenge(ctx context.Context) ([fwup.AdminChallengeSize]byte, error) {
 	var zero [fwup.AdminChallengeSize]byte
-	hello, err := s.Hello(ctx)
-	if err != nil {
-		return zero, err
-	}
-	if !hello.HasCapability(fwup.CapAdmin) {
-		return zero, fmt.Errorf("%w: ADMIN (0x%08x)", ErrCapability, hello.Capabilities)
-	}
 	body, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdAdminChallenge), nil, s.opts.ProcessingTime, fwup.HeaderSize+2+fwup.AdminChallengeSize+fwup.CRCSize)
 	if err != nil {
 		return zero, err
@@ -167,21 +146,7 @@ func (s *Session) execInstall(ctx context.Context, req installRequest) (info fwu
 		defer stop()
 		_ = s.execAbort(cleanup)
 	}()
-	info, err = s.installOnce(ctx, req)
-	devErr := fwupSyncError(err)
-	if ctx.Err() != nil || devErr == nil {
-		return info, err
-	}
-	switch devErr.Command {
-	case fwup.CmdBegin, fwup.CmdData, fwup.CmdEnd:
-		if _, syncErr := s.reopenFWUP(ctx); syncErr != nil {
-			return info, errors.Join(err, syncErr)
-		}
-		// 新会话没有之前的 DATA 偏移，也没有待验证镜像，必须从 BEGIN 开始。
-		return s.installOnce(ctx, req)
-	default:
-		return info, err
-	}
+	return s.installOnce(ctx, req)
 }
 
 func (s *Session) installOnce(ctx context.Context, req installRequest) (fwup.DeviceInfoResponse, error) {
@@ -240,12 +205,45 @@ func (s *Session) installOnce(ctx context.Context, req installRequest) (fwup.Dev
 	meta.ImageSize = uint32(len(image))
 	meta.ImageCRC32 = framing.CRC32(image)
 
-	emitProgress(opts.OnProgress, InstallProgress{Stage: StageErasing, TotalBytes: len(image), DeviceInfo: &info})
-	if _, err := exchange(fwup.CmdBegin, meta.Encode(), DefaultBeginProcessingTime, 0); err != nil {
+	// BEGIN 之前重建会话。发生同步错误时，设备不再保留旧的 DATA 偏移。
+	start := func() error {
+		emitProgress(opts.OnProgress, InstallProgress{Stage: StageErasing, TotalBytes: len(image), DeviceInfo: &info})
+		if _, err := s.reopenFWUP(ctx); err != nil {
+			return err
+		}
+		if !s.hello.IsBootRecovery() {
+			return fmt.Errorf("%w: boot install capabilities missing (0x%08x)", ErrCapability, s.hello.Capabilities)
+		}
+		return nil
+	}
+	if err := start(); err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
+	err = s.installTransfer(ctx, image, meta, opts, &info)
+	if devErr := fwupSyncError(err); ctx.Err() == nil && devErr != nil {
+		switch devErr.Command {
+		case fwup.CmdBegin, fwup.CmdData, fwup.CmdEnd:
+			if syncErr := start(); syncErr != nil {
+				return fwup.DeviceInfoResponse{}, errors.Join(err, syncErr)
+			}
+			err = s.installTransfer(ctx, image, meta, opts, &info)
+		}
+	}
+	if err != nil {
+		return fwup.DeviceInfoResponse{}, err
+	}
+	return info, nil
+}
 
-	chunkSize := int(hello.MaxPayload) - 4
+func (s *Session) installTransfer(ctx context.Context, image []byte, meta fwup.BeginRequest, opts InstallOptions, info *fwup.DeviceInfoResponse) error {
+	exchange := func(cmd fwup.Command, payload []byte, processing time.Duration, responseBodyBytes int) ([]byte, error) {
+		return s.execFWUPAttempted(ctx, cmd, payload, processing, fwup.HeaderSize+2+responseBodyBytes+fwup.CRCSize)
+	}
+	if _, err := exchange(fwup.CmdBegin, meta.Encode(), DefaultBeginProcessingTime, 0); err != nil {
+		return err
+	}
+
+	chunkSize := int(s.hello.MaxPayload) - 4
 	if chunkSize <= 0 || chunkSize > fwup.MaxPayload-4 {
 		chunkSize = fwup.MaxPayload - 4
 	}
@@ -256,47 +254,47 @@ func (s *Session) installOnce(ctx context.Context, req installRequest) (fwup.Dev
 		}
 		payload, err := fwup.EncodeDataRequest(uint32(offset), image[offset:end])
 		if err != nil {
-			return fwup.DeviceInfoResponse{}, err
+			return err
 		}
 		body, err := exchange(fwup.CmdData, payload, 0, 4)
 		if err != nil {
-			return fwup.DeviceInfoResponse{}, err
+			return err
 		}
 		nextOff, err := fwup.DecodeDataResponse(body)
 		if err != nil {
-			return fwup.DeviceInfoResponse{}, err
+			return err
 		}
 		if int(nextOff) != end {
-			return fwup.DeviceInfoResponse{}, fmt.Errorf("session: device next_offset=%d, want %d", nextOff, end)
+			return fmt.Errorf("session: device next_offset=%d, want %d", nextOff, end)
 		}
 		offset = end
 		emitProgress(opts.OnProgress, InstallProgress{
 			Stage:      StageTransferring,
 			SentBytes:  offset,
 			TotalBytes: len(image),
-			DeviceInfo: &info,
+			DeviceInfo: info,
 		})
 	}
 
-	emitProgress(opts.OnProgress, InstallProgress{Stage: StageVerifying, SentBytes: len(image), TotalBytes: len(image), DeviceInfo: &info})
+	emitProgress(opts.OnProgress, InstallProgress{Stage: StageVerifying, SentBytes: len(image), TotalBytes: len(image), DeviceInfo: info})
 	endBody, err := exchange(fwup.CmdEnd, nil, DefaultEndProcessingTime, 8)
 	if err != nil {
-		return fwup.DeviceInfoResponse{}, err
+		return err
 	}
 	endResp, err := fwup.DecodeEndResponse(endBody)
 	if err != nil {
-		return fwup.DeviceInfoResponse{}, err
+		return err
 	}
 	if endResp.VerifiedSize != meta.ImageSize || endResp.ImageCRC32 != meta.ImageCRC32 {
-		return fwup.DeviceInfoResponse{}, fmt.Errorf("session: verify mismatch size=%d/%d crc=0x%08x/0x%08x",
+		return fmt.Errorf("session: verify mismatch size=%d/%d crc=0x%08x/0x%08x",
 			endResp.VerifiedSize, meta.ImageSize, endResp.ImageCRC32, meta.ImageCRC32)
 	}
 
-	emitProgress(opts.OnProgress, InstallProgress{Stage: StageCommitting, SentBytes: len(image), TotalBytes: len(image), DeviceInfo: &info})
+	emitProgress(opts.OnProgress, InstallProgress{Stage: StageCommitting, SentBytes: len(image), TotalBytes: len(image), DeviceInfo: info})
 	if _, err := exchange(fwup.CmdCommit, nil, commitProcessingTime, 0); err != nil {
-		return fwup.DeviceInfoResponse{}, err
+		return err
 	}
-	return info, nil
+	return nil
 }
 
 // RequestDBG1 在同一设备会话 goroutine 中串行发送 Debug Link V1 请求。

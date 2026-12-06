@@ -330,6 +330,7 @@ func TestBootRecoveryInstallEmitsProgressAndSerializesOperations(t *testing.T) {
 			body = fwup.EncodeDeviceInfoResponse(fwup.DeviceInfoResponse{
 				HardwareID: 0x4600, BoardID: 1, BoardRevision: 2, ImageCapacity: 196608,
 			})
+		case fwup.CmdAbort:
 		case fwup.CmdBegin:
 			meta, err := fwup.DecodeBeginRequest(req.Payload)
 			if err != nil || meta.ImageSize != uint32(len(data)) || meta.ImageCRC32 != framing.CRC32(data) {
@@ -481,6 +482,7 @@ func TestConnectionInstallLostCommitOrConcurrentClose(t *testing.T) {
 			tr := fake.New(transport.Info{})
 			atBegin := make(chan struct{}, 1)
 			abortDeadline := make(chan time.Time, session.DefaultAttempts+1)
+			var abortsSent int
 			tr.SetOnSend(func(ctx context.Context, raw []byte) error {
 				req, err := fwup.DecodeFrame(raw)
 				if err != nil {
@@ -492,6 +494,10 @@ func TestConnectionInstallLostCommitOrConcurrentClose(t *testing.T) {
 					return ctx.Err()
 				}
 				if req.Command == fwup.CmdAbort {
+					abortsSent++
+					if abortsSent == 1 {
+						return nil
+					}
 					deadline, _ := ctx.Deadline()
 					abortDeadline <- deadline
 				}
@@ -521,7 +527,9 @@ func TestConnectionInstallLostCommitOrConcurrentClose(t *testing.T) {
 				case fwup.CmdCommit:
 					return []fake.Step{{Err: context.DeadlineExceeded}}
 				case fwup.CmdAbort:
-					return nil
+					if abortsSent > 1 {
+						return nil
+					}
 				}
 				return []fake.Step{{Data: fwResponse(t, req, body)}}
 			})
@@ -573,7 +581,7 @@ func TestConnectionInstallLostCommitOrConcurrentClose(t *testing.T) {
 					aborts++
 				}
 			}
-			if tc.closing && (commits != 0 || aborts != 1) || !tc.closing && (commits != 1 || aborts != 0) {
+			if tc.closing && (commits != 0 || aborts != 2) || !tc.closing && (commits != 1 || aborts != 1) {
 				t.Fatalf("COMMIT sent %d times, ABORT sent %d times", commits, aborts)
 			}
 		})
@@ -692,8 +700,16 @@ XcpRWtCmw7QDX0U2vjpQ8xj7+aVHWQKiIVAr7w1X4IxTsswKVvF9n5NU
 	if err := conn.FactoryErase(ctx); err != nil {
 		t.Fatalf("FactoryErase failed: %v", err)
 	}
-	if !erased || helloCount != 1 {
-		t.Fatalf("erased=%v helloCount=%d (want true, 1)", erased, helloCount)
+	if !erased || helloCount != 3 {
+		t.Fatalf("erased=%v helloCount=%d (want true, 3)", erased, helloCount)
+	}
+	var previous fwup.Frame
+	for _, raw := range tr.Sent() {
+		req, _ := fwup.DecodeFrame(raw)
+		if req.Command == fwup.CmdAdminChallenge && (previous.Command != fwup.CmdHello || previous.Sequence != 0 || req.Sequence != 1) {
+			t.Fatalf("admin challenge was not preceded by a fresh HELLO: %+v, %+v", previous, req)
+		}
+		previous = req
 	}
 }
 
