@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+
+if [ "$(go env GOHOSTOS)" != linux ]; then
+    printf '%s\n' '请在 Linux 上运行打包任务。' >&2
+    exit 1
+fi
+
+case "${1:-}" in
+    windows) target=windows arch=amd64 extension=zip ;;
+    linux) target=linux arch=$(go env GOHOSTARCH) extension=tar.gz ;;
+    *) printf '%s\n' '用法: sh packaging/package.sh windows|linux' >&2; exit 2 ;;
+esac
+
+version=$(cat VERSION)
+name="devicetool-${version}-${target}-${arch}"
+archive="$name.$extension"
+mkdir -p dist
+work=$(mktemp -d "$PWD/dist/.package.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+package="$work/$name"
+mkdir "$package"
+cp VERSION packaging/README.md core/product/catalog.json "$package/"
+
+fetch_libusb() {
+    asset=$1
+    checksum=$2
+    cached="$PWD/dist/.cache/$asset"
+    if ! printf '%s  %s\n' "$checksum" "$cached" | sha256sum --status -c 2>/dev/null; then
+        curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/libusb/libusb/releases/download/v1.0.30/$asset" \
+            -o "$work/$asset"
+        printf '%s  %s\n' "$checksum" "$work/$asset" | sha256sum -c
+        mv -- "$work/$asset" "$cached"
+    fi
+}
+
+if [ "$target" = windows ]; then
+    mkdir -p dist/.cache
+    fetch_libusb libusb-1.0.30.7z 7fb1dfec805b97983763d7d0ae244320da12add1003d4249c96cc4d586398c79
+    sdk="$work/libusb"
+    mkdir "$sdk"
+    bsdtar -xf "$cached" -C "$sdk" include/libusb.h \
+        MinGW64/static/libusb-1.0.dll.a MinGW64/dll/libusb-1.0.dll
+    cp "$sdk/MinGW64/dll/libusb-1.0.dll" "$package/"
+
+    fetch_libusb libusb-1.0.30.tar.bz2 fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
+    cp "$cached" "$package/"
+    tar -xOf "$cached" libusb-1.0.30/COPYING > "$package/NOTICE-libusb.txt"
+
+    # gousb 通过 pkg-config 获取目标平台的 DLL 导入库。
+    cat > "$sdk/libusb-1.0.pc" <<'EOF'
+Name: libusb-1.0
+Description: libusb Windows amd64 (MinGW)
+Version: 1.0.30
+Libs: -L"${pcfiledir}/MinGW64/static" -lusb-1.0.dll
+EOF
+    export GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=1
+    export CC='uv tool run --from ziglang==0.15.2 python-zig cc -target x86_64-windows-gnu'
+    export PKG_CONFIG_LIBDIR="$sdk" PKG_CONFIG_PATH= UV_NO_PROJECT=1
+    # 让 Go 构建缓存区分每次暂存的 SDK 路径，避免复用旧的链接参数。
+    export CGO_CPPFLAGS="\"-I$sdk/include\""
+    # Zig 外链未采用 Go 传入的 -mwindows，直接指定 PE 子系统。
+    go build -trimpath -tags production -ldflags '-H windowsgui -extldflags=-Wl,--subsystem,windows' \
+        -o "$package/devicetool-desktop.exe" ./cmd/devicetool-desktop
+    go build -trimpath -o "$package/devtool.exe" ./cmd/devtool
+else
+    export GOOS=linux GOARCH="$arch" CGO_ENABLED=1
+    go build -trimpath -tags production -o "$package/devicetool-desktop" ./cmd/devicetool-desktop
+    go build -trimpath -o "$package/devtool" ./cmd/devtool
+    cp packaging/70-devicetool.rules "$package/"
+fi
+
+# 从暂存目录生成清单，避免把旧产物或本地密钥扫进归档。
+(
+    cd "$package"
+    sha256sum -- * > SHA256SUMS
+)
+if [ "$target" = windows ]; then
+    bsdtar --format zip -cf "$work/$archive" -C "$work" "$name"
+else
+    tar -czf "$work/$archive" -C "$work" "$name"
+fi
+(
+    cd "$work"
+    sha256sum -- "$archive" > "$archive.sha256"
+)
+mv -- "$work/$archive" "$work/$archive.sha256" dist/
+printf '%s\n' "dist/$archive" "dist/$archive.sha256"

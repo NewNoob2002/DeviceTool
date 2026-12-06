@@ -6,6 +6,7 @@
 *.out
 coverage.txt
 /bin/
+/dist/
 /frontend/node_modules/
 /frontend/dist/
 

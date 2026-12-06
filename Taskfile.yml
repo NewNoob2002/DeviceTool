@@ -3,10 +3,27 @@ version: '3'
 tasks:
   build:
     cmds:
+      - task: frontend:build
+      - go build -tags 'production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -o bin/devicetool-desktop ./cmd/devicetool-desktop
+
+  frontend:build:
+    internal: true
+    cmds:
       - task: bindings
       - npm --prefix frontend ci --no-audit --no-fund
       - npm --prefix frontend run build
-      - go build -tags 'production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -o bin/devicetool-desktop ./cmd/devicetool-desktop
+
+  package:windows:
+    desc: 从 Linux 构建 Windows amd64 便携包
+    cmds:
+      - task: frontend:build
+      - sh packaging/package.sh windows
+
+  package:linux:
+    desc: 构建本机架构的 Linux tar.gz
+    cmds:
+      - task: frontend:build
+      - sh packaging/package.sh linux
 
   bindings:
     cmds:

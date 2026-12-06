@@ -1,0 +1,10 @@
+# SLAM FWUP/DBG1（catalog.json）：Boot 0001，App 0002–00ff（可产测配置）。
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="cafe", ATTR{idProduct}!="0000", ATTR{idProduct}=="00[0-9a-f][0-9a-f]", TAG+="uaccess"
+
+# USBHost 的 FWUP/DBG1 走串口。CH34x ID 取自 CherryUSB usbh_ch34x.c。
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7522|7523|5523|e523", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="4348", ATTRS{idProduct}=="5523", TAG+="uaccess"
+# WCH CH343/CH9102 CDC-ACM 模式 ID 取自 usbh_ch9102.c。
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d3|55d4", TAG+="uaccess"
+# 原生 CDC ACM 可使用任意 VID/PID，通过 Linux 内核驱动识别。
+SUBSYSTEM=="tty", DRIVERS=="cdc_acm", TAG+="uaccess"
