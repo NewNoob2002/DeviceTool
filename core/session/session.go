@@ -29,6 +29,8 @@ const (
 	DefaultBeginProcessingTime = 4 * time.Second
 	// DefaultEndProcessingTime 为 END（回读整镜计算 CRC）的串口处理时间裕量。
 	DefaultEndProcessingTime = 3 * time.Second
+	// COMMIT 写入 MCUboot 升级标记后才应答，可能超过普通命令的处理时间。
+	commitProcessingTime = 2 * time.Second
 	// DefaultSlotInfoTimeout 为 SLOT_INFO（需要校验 Secondary 签名）的单独处理时间（design §3.3）。
 	DefaultSlotInfoTimeout = 3 * time.Second
 	// DefaultCatchWindowInterval 为 Boot 300ms 上电监听窗口的 HELLO 探测间隔。
@@ -95,11 +97,12 @@ type Options struct {
 	OnPassiveReceiveChanged func(enabled bool, err error) // err 非空表示空闲读失败导致停用
 }
 
-// Stats 记录会话运行期间的分帧与重试统计。
+// Stats 记录会话运行期间的分帧、维护帧与重试统计。
 type Stats struct {
-	FramingErrors uint64
-	BypassBytes   uint64
-	Retries       uint64
+	FramingErrors     uint64
+	BypassBytes       uint64
+	MaintenanceFrames uint64
+	Retries           uint64
 }
 
 // InstallStage 描述固件安装流程阶段。
@@ -169,9 +172,10 @@ type Session struct {
 	idleMu     sync.Mutex
 	idleCancel context.CancelFunc
 
-	framingErrors atomic.Uint64
-	bypassBytes   atomic.Uint64
-	retries       atomic.Uint64
+	framingErrors     atomic.Uint64
+	bypassBytes       atomic.Uint64
+	maintenanceFrames atomic.Uint64
+	retries           atomic.Uint64
 }
 
 // New 创建设备会话并启动该设备专属的处理 goroutine。
@@ -221,12 +225,13 @@ func New(tr transport.Transport, opts Options) *Session {
 	return s
 }
 
-// Stats 返回当前分帧错误、旁路字节与重试计数。
+// Stats 返回当前分帧错误、旁路字节、维护帧与重试计数。
 func (s *Session) Stats() Stats {
 	return Stats{
-		FramingErrors: s.framingErrors.Load(),
-		BypassBytes:   s.bypassBytes.Load(),
-		Retries:       s.retries.Load(),
+		FramingErrors:     s.framingErrors.Load(),
+		BypassBytes:       s.bypassBytes.Load(),
+		MaintenanceFrames: s.maintenanceFrames.Load(),
+		Retries:           s.retries.Load(),
 	}
 }
 
@@ -424,6 +429,9 @@ func (s *Session) enqueueResult(op requestOp) requestResult {
 
 // dispatchEvents 在寻找请求应答之前遍历整批帧，确保同批应答之后的事件也能交付。
 func (s *Session) dispatchEvents(frames []framing.Frame) []framing.Frame {
+	if len(frames) > 0 {
+		s.maintenanceFrames.Add(uint64(len(frames)))
+	}
 	for _, ff := range frames {
 		if ff.Kind != framing.KindDBG1 || ff.Flags != dbg1.FlagEvent || s.opts.OnDBG1Event == nil {
 			continue

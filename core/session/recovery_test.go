@@ -124,6 +124,30 @@ func TestReadOnlyFWUPCommandReopensAfterBadSequence(t *testing.T) {
 	}
 }
 
+func TestInstallAcceptsDelayedSerialCommitResponse(t *testing.T) {
+	dev := NewFakeBootDevice()
+	tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 115200})
+	tr.SetResponder(func(raw []byte) []fake.Step {
+		req, err := fwup.DecodeFrame(raw)
+		if err != nil {
+			return []fake.Step{{Err: err}}
+		}
+		step := fake.Step{Data: dev.HandleRequest(raw)}
+		if req.Command == fwup.CmdCommit {
+			step.Delay = 400 * time.Millisecond
+		}
+		return []fake.Step{step}
+	})
+	s := New(tr, Options{})
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	meta := fwup.BeginRequest{HardwareID: dev.HardwareID, BoardID: dev.BoardID, BoardRevision: dev.BoardRev}
+	if _, err := s.Install(ctx, []byte("image"), meta, InstallOptions{}); err != nil {
+		t.Fatalf("install with delayed COMMIT acknowledgement: %v", err)
+	}
+}
+
 func TestFailedInstallLeavesSessionReadyForAnotherHello(t *testing.T) {
 	for _, command := range []fwup.Command{fwup.CmdData, fwup.CmdCommit} {
 		t.Run(command.String(), func(t *testing.T) {

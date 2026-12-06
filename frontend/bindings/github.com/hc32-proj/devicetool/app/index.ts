@@ -7,12 +7,29 @@ export {
 };
 
 export type {
+    AdminKeyInfo,
+    AdminState,
+    BaudProbeCandidateView,
+    BaudProbeView,
     Candidate,
+    ConfigWriteResult,
+    DebugState,
     Device,
     Discovery,
     ImagePreview,
     LogBatch,
     LogEntry,
+    ProvisionResult,
+    RTCMRecordingResult,
+    RTCMSnapshot,
+    RTCMTypeRow,
+    RegisterReadResult,
+    SlotInfoSnapshot,
+    SlotView,
     State,
+    TelemetrySnapshot,
+    USBPortView,
+    UnknownTLVView,
+    UnlockResult,
     UpgradeState
 } from "./models.js";

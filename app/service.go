@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"os"
@@ -32,12 +33,17 @@ type State struct {
 	Device       *Device
 	Info         *fwup.DeviceInfoResponse
 	Config       *fwup.ProductConfig
+	Slots        *SlotInfoSnapshot
+	SlotsError   string
 	InfoError    string
 	ConfigError  string
 	Busy         string
 	CanCancel    bool
 	ReceiveError string
 	LogStreaming bool
+	Admin        AdminState
+	Debug        DebugState
+	Telemetry    *TelemetrySnapshot
 	Image        *ImagePreview
 	Upgrade      UpgradeState
 }
@@ -74,6 +80,13 @@ type Service struct {
 	logs          []LogEntry
 	logSequence   int
 	sourceDropped int
+
+	adminKey          *ecdsa.PrivateKey
+	adminChallenge    [fwup.AdminChallengeSize]byte
+	adminHasChallenge bool
+	unlockTimeoutSec  uint16
+	rtcmRecFile       *os.File
+	rtcmRecPath       string
 }
 
 func New() (*Service, error) {
@@ -114,10 +127,11 @@ func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 func (s *Service) ServiceShutdown() error {
 	s.mu.Lock()
 	s.closing = true
+	s.adminKey = nil
 	s.stop()
 	s.mu.Unlock()
 	s.operations.Wait()
-	return errors.Join(s.stopLogs(), s.detach())
+	return errors.Join(s.closeRTCMRecording(), s.stopLogs(), s.detach())
 }
 
 func (s *Service) Snapshot() State {
@@ -269,6 +283,15 @@ func (s *Service) attach(conn *core.Connection) {
 		Features: descriptor.Features, Available: d.VisibleFeatures()}
 	s.state.ReceiveError = ""
 	s.state.LogStreaming = false
+	s.state.Slots = nil
+	s.state.SlotsError = ""
+	s.state.Telemetry = nil
+	s.state.Debug = DebugState{StreamPeriodMs: 1000}
+	s.unlockTimeoutSec = 0
+	s.adminHasChallenge = false
+	s.adminChallenge = [fwup.AdminChallengeSize]byte{}
+	s.state.Admin.ChallengeHex = ""
+	s.state.Admin.Authenticated = false
 	s.appendLog("INFO", "DeviceTool", fmt.Sprintf("已连接 %s · %s · %s", descriptor.Name, d.Mode, d.SerialNumber))
 	if d.DebugError != "" {
 		s.appendLog("WARN", "DeviceTool", "DBG1 未连接："+d.DebugError)
@@ -281,18 +304,26 @@ func (s *Service) attach(conn *core.Connection) {
 }
 
 func (s *Service) detach() error {
+	recErr := s.closeRTCMRecording()
 	s.mu.Lock()
 	conn := s.conn
 	s.conn = nil
 	s.state.Device, s.state.Info, s.state.Config = nil, nil, nil
+	s.state.Slots, s.state.SlotsError, s.state.Telemetry = nil, "", nil
 	s.state.InfoError, s.state.ConfigError, s.state.ReceiveError = "", "", ""
 	s.state.LogStreaming = false
+	s.state.Debug = DebugState{}
+	s.unlockTimeoutSec = 0
+	s.adminHasChallenge = false
+	s.adminChallenge = [fwup.AdminChallengeSize]byte{}
+	s.state.Admin.ChallengeHex = ""
+	s.state.Admin.Authenticated = false
 	s.dirty = true
 	s.mu.Unlock()
 	if conn == nil {
-		return nil
+		return recErr
 	}
-	err := conn.Close()
+	err := errors.Join(recErr, conn.Close())
 	s.note("INFO", "已断开设备连接")
 	return err
 }

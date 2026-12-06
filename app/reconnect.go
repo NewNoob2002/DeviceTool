@@ -91,7 +91,12 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 					options.BaudRate = s.preferredBaud
 				}
 			}
-			probe, finish := context.WithTimeout(ctx, 4*time.Second)
+			probeTimeout := 4 * time.Second
+			if c.Product == product.USBHost && !options.CatchBootWindow && options.BaudRate == 0 {
+				// 自动匹配先监听所有候选波特率，再主动发 HELLO。
+				probeTimeout = 12 * time.Second
+			}
+			probe, finish := context.WithTimeout(ctx, probeTimeout)
 			conn, err := s.client.Connect(probe, c, options)
 			finish()
 			if err != nil {

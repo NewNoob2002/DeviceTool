@@ -17,11 +17,13 @@ import (
 const logCapacity = 1000
 
 type LogEntry struct {
-	Sequence int
-	Time     string
-	Level    string
-	Source   string
-	Text     string
+	Sequence  int
+	Time      string
+	UptimeMs  uint32
+	HasUptime bool
+	Level     string
+	Source    string
+	Text      string
 }
 
 type LogBatch struct {
@@ -41,6 +43,10 @@ func (s *Service) enableLogs(conn *core.Connection) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.state.LogStreaming = err == nil
+	s.state.Debug.LogStreaming = err == nil
+	if err == nil {
+		s.state.Debug.StreamPeriodMs = 1000
+	}
 	s.dirty = true
 	if err != nil {
 		s.state.ReceiveError = "无法启用 DBG1 日志：" + err.Error()
@@ -50,7 +56,8 @@ func (s *Service) enableLogs(conn *core.Connection) {
 
 func (s *Service) stopLogs() error {
 	s.mu.Lock()
-	conn, streaming := s.conn, s.state.LogStreaming
+	conn := s.conn
+	streaming := s.state.LogStreaming || s.state.Debug.TelemetryStreaming
 	s.mu.Unlock()
 	if conn == nil || !streaming {
 		return nil
@@ -70,15 +77,35 @@ func setLogStream(ctx context.Context, conn *core.Connection, period uint16, mas
 }
 
 func (s *Service) appendLog(level, source, text string) {
+	s.appendLogEntry(LogEntry{
+		Time: time.Now().Format("15:04:05.000"), Level: level, Source: source, Text: text,
+	})
+}
+
+func (s *Service) appendDeviceLog(level, source, text string, uptimeMs uint32) {
+	s.appendLogEntry(LogEntry{
+		Time: time.Now().Format("15:04:05.000"), UptimeMs: uptimeMs, HasUptime: true, Level: level, Source: source, Text: text,
+	})
+}
+
+func (s *Service) appendLogEntry(entry LogEntry) {
 	s.logSequence++
 	if len(s.logs) == logCapacity {
 		copy(s.logs, s.logs[100:])
 		s.logs = s.logs[:logCapacity-100]
 	}
-	s.logs = append(s.logs, LogEntry{
-		Sequence: s.logSequence, Time: time.Now().Format("15:04:05.000"), Level: level, Source: source, Text: text,
-	})
+	entry.Sequence = s.logSequence
+	s.logs = append(s.logs, entry)
 	s.dirty = true
+}
+
+// ClearLogs 清空主机侧日志缓存视图。
+func (s *Service) ClearLogs() {
+	s.mu.Lock()
+	s.logs = nil
+	s.sourceDropped = 0
+	s.dirty = true
+	s.mu.Unlock()
 }
 
 func (s *Service) note(level, text string) {
@@ -110,12 +137,19 @@ func (s *Service) consume(conn *core.Connection, sub *core.Subscription) {
 			s.state.ReceiveError = event.ReceiveError
 			s.appendLog("ERROR", source, "被动接收中断："+event.ReceiveError)
 		}
-		if e := event.Debug; e != nil && e.Kind == dbg1.EventLog {
-			level := fmt.Sprintf("L%d", e.Level)
-			if int(e.Level) < len(levels) {
-				level = levels[e.Level]
+		if e := event.Debug; e != nil {
+			switch e.Kind {
+			case dbg1.EventLog:
+				level := fmt.Sprintf("L%d", e.Level)
+				if int(e.Level) < len(levels) {
+					level = levels[e.Level]
+				}
+				s.state.Debug.DeviceUptimeMs = e.UptimeMs
+				s.state.Debug.HasDeviceUptime = true
+				s.appendDeviceLog(level, source, e.Text, e.UptimeMs)
+			case dbg1.EventTelemetry:
+				s.applyTelemetryLocked(e.Fields, time.Now())
 			}
-			s.appendLog(level, source, e.Text)
 		}
 		if p := event.Upgrade; p != nil && s.state.Upgrade.Status == installing {
 			s.state.Upgrade.Stage = p.Stage
@@ -157,11 +191,19 @@ func (s *Service) ExportLogs() (bool, error) {
 	if batch.Dropped != 0 {
 		_, err = fmt.Fprintf(writer, "[DeviceTool] 未保留 %d 条事件或日志\n", batch.Dropped)
 	}
+	snap := s.Snapshot()
+	if err == nil && snap.Debug.HasFirmwareDropped && snap.Debug.FirmwareEventsDropped != 0 {
+		_, err = fmt.Fprintf(writer, "[DeviceTool] 固件遥测报告事件/日志丢弃数（TLV 0x40）：%d\n", snap.Debug.FirmwareEventsDropped)
+	}
 	for _, e := range batch.Entries {
 		if err != nil {
 			break
 		}
-		_, err = fmt.Fprintf(writer, "%s [%s] %s: %s\n", e.Time, e.Level, e.Source, e.Text)
+		if e.HasUptime {
+			_, err = fmt.Fprintf(writer, "%s [+%dms] [%s] %s: %s\n", e.Time, e.UptimeMs, e.Level, e.Source, e.Text)
+		} else {
+			_, err = fmt.Fprintf(writer, "%s [%s] %s: %s\n", e.Time, e.Level, e.Source, e.Text)
+		}
 	}
 	err = errors.Join(err, writer.Flush(), file.Close())
 	return err == nil, err

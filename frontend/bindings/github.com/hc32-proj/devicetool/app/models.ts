@@ -20,6 +20,42 @@ import * as fwup$0 from "../core/protocol/fwup/models.js";
 // @ts-ignore: Unused imports
 import * as session$0 from "../core/session/models.js";
 
+/**
+ * AdminKeyInfo 为加载本地管理员私钥后的摘要信息。
+ */
+export interface AdminKeyInfo {
+    "FileName": string;
+    "Fingerprint": string;
+}
+
+/**
+ * AdminState 描述当前会话的 Boot 管理员认证与私钥加载状态（不暴露私钥内容）。
+ */
+export interface AdminState {
+    "ChallengeHex": string;
+    "Authenticated": boolean;
+    "KeyFileName": string;
+    "KeyFingerprint": string;
+}
+
+/**
+ * BaudProbeCandidateView 为 USBHost TLV 0x61 的单个候选波特率结果。
+ */
+export interface BaudProbeCandidateView {
+    "Baud": number;
+    "Result": number;
+}
+
+/**
+ * BaudProbeView 为 USBHost 遥测 TLV 0x61 的 USB 侧波特率探测状态。
+ */
+export interface BaudProbeView {
+    "Mode": number;
+    "State": number;
+    "Baud": number;
+    "Candidates": BaudProbeCandidateView[] | null;
+}
+
 export interface Candidate {
     "Product": product$0.ID;
     "Name": string;
@@ -39,6 +75,30 @@ export interface Candidate {
     "Bus": number;
     "Address": number;
     "Key": string;
+}
+
+/**
+ * ConfigWriteResult 描述 DBG1 CONFIG_SET 响应（含 USBHost 波特率超限警告 TLV 0x67）。
+ */
+export interface ConfigWriteResult {
+    "Key": number;
+    "StoredValue": number;
+    "BaudWarningUSBExceedsUART": boolean;
+}
+
+/**
+ * DebugState 描述当前 App 的 DBG1 流开关、维护解锁状态与核心运行摘要。
+ */
+export interface DebugState {
+    "TelemetryStreaming": boolean;
+    "LogStreaming": boolean;
+    "StreamPeriodMs": number;
+    "Unlocked": boolean;
+    "UnlockExpiresAtUnixMs": number;
+    "DeviceUptimeMs": number;
+    "HasDeviceUptime": boolean;
+    "FirmwareEventsDropped": number;
+    "HasFirmwareDropped": boolean;
 }
 
 export interface Device {
@@ -79,23 +139,212 @@ export interface LogBatch {
 export interface LogEntry {
     "Sequence": number;
     "Time": string;
+    "UptimeMs": number;
+    "HasUptime": boolean;
     "Level": string;
     "Source": string;
     "Text": string;
+}
+
+/**
+ * ProvisionResult 描述产测一次性产品配置写入结果。
+ */
+export interface ProvisionResult {
+    /**
+     * "written" | "already_provisioned_match"
+     */
+    "Status": string;
+    "Config": fwup$0.ProductConfig;
+}
+
+/**
+ * RTCMRecordingResult 为停止原始流录制后的最终汇总。
+ */
+export interface RTCMRecordingResult {
+    "Path": string;
+    "BytesWritten": number;
+    "DurationSec": number;
+    "Error": string;
+}
+
+/**
+ * RTCMSnapshot 描述 RTCM 监视页的完整实时汇总与分流/录制状态。
+ */
+export interface RTCMSnapshot {
+    "Connected": boolean;
+    "Enabled": boolean;
+    "WindowSeconds": number;
+    "TotalFrames": number;
+    "TotalBytes": number;
+    "CRCErrorCount": number;
+    "NonRTCMBytes": number;
+    "MaintenanceFrames": number;
+    "FramingErrors": number;
+    "TotalHz": number;
+    "TotalBytesPerSec": number;
+    "Recording": boolean;
+    "RecordingPath": string;
+    "RecordingBytes": number;
+    "RecordingSec": number;
+    "RecordingError": string;
+    "Types": RTCMTypeRow[] | null;
+}
+
+/**
+ * RTCMTypeRow 描述单个 RTCM3 消息类型的实时速率与最近一帧预览。
+ */
+export interface RTCMTypeRow {
+    "Type": number;
+    "Count": number;
+    "Bytes": number;
+    "Hz": number;
+    "BytesPerSec": number;
+    "LastBytes": number;
+    "AgeMs": number;
+    "LastFrameHex": string;
+}
+
+/**
+ * RegisterReadResult 描述 SLAM REG_READ 只读寄存器结果。
+ */
+export interface RegisterReadResult {
+    "Device": number;
+    "StartReg": number;
+    "Bytes": number[] | null;
+}
+
+/**
+ * SlotInfoSnapshot 保存最近一次从 Boot Recovery 读取的双槽状态。
+ */
+export interface SlotInfoSnapshot {
+    "Primary": SlotView;
+    "Secondary": SlotView;
+    "HashMatch": boolean;
+    "FetchedAt": string;
+}
+
+/**
+ * SlotView 为前端展示单个 MCUboot 槽的解码结果。
+ */
+export interface SlotView {
+    "State": number;
+    "ValidFlags": number;
+    "SwapMagic": number;
+    "ImageOK": number;
+    "CopyDone": number;
+    "Version": string;
+    "ImageSize": number;
+    "HeaderAndProtTLVSize": number;
+    "HashPrefixHex": string;
 }
 
 export interface State {
     "Device": Device | null;
     "Info": fwup$0.DeviceInfoResponse | null;
     "Config": fwup$0.ProductConfig | null;
+    "Slots": SlotInfoSnapshot | null;
+    "SlotsError": string;
     "InfoError": string;
     "ConfigError": string;
     "Busy": string;
     "CanCancel": boolean;
     "ReceiveError": string;
     "LogStreaming": boolean;
+    "Admin": AdminState;
+    "Debug": DebugState;
+    "Telemetry": TelemetrySnapshot | null;
     "Image": ImagePreview | null;
     "Upgrade": UpgradeState;
+}
+
+/**
+ * TelemetrySnapshot 为同时适配 USBHost 与 SLAM 的完整遥测快照。
+ */
+export interface TelemetrySnapshot {
+    "UpdatedAtUnixMs": number;
+
+    /**
+     * 公共字段
+     */
+    "UptimeMs": number;
+    "HasUptime": boolean;
+    "LoopCount": number;
+    "HasLoopCount": boolean;
+    "DebugEventsDropped": number;
+    "HasDebugEventsDropped": boolean;
+    "LastResetCause": number;
+    "HasLastResetCause": boolean;
+
+    /**
+     * USBHost 字段
+     */
+    "USBPort": USBPortView | null;
+    "BaudProbe": BaudProbeView | null;
+    "RxToRingBytes": number;
+    "TxSentBytes": number;
+    "DropBytes": number;
+    "OverflowCount": number;
+    "USBErrors": number;
+    "HasForwardStats": boolean;
+
+    /**
+     * SLAM 字段
+     */
+    "PowerProbeMask": number;
+    "HasPowerProbeMask": boolean;
+    "BqIdentity": dbg1$0.BqIdentity | null;
+    "Charger": dbg1$0.ChargerStatus | null;
+    "ChargerConfig": dbg1$0.ChargerConfig | null;
+    "ChargeControl": dbg1$0.ChargeControl | null;
+    "PdStatus": dbg1$0.PdStatus | null;
+    "ChargerPG": number;
+    "HasChargerPG": boolean;
+    "ChargerInt": number;
+    "HasChargerInt": boolean;
+    "ChargerChangeCount": number;
+    "HasChargerChanges": boolean;
+    "UpdateManagerState": number;
+    "HasUpdateState": boolean;
+    "USBUpdateErrors": number;
+    "HasUSBUpdateErrors": boolean;
+    "I2CRecoveries": number;
+    "HasI2CRecoveries": boolean;
+    "Battery0B": dbg1$0.BatteryStatus | null;
+    "Battery0C": dbg1$0.BatteryStatus | null;
+    "UnknownTLVs": UnknownTLVView[] | null;
+}
+
+/**
+ * USBPortView 为 USBHost 遥测 TLV 0x60 的可读结构。
+ */
+export interface USBPortView {
+    "VID": number;
+    "PID": number;
+    "DeviceVersion": number;
+    "ChipVersion": number;
+    "BulkInMaxPacket": number;
+    "HubPort": number;
+    "DriverIndex": number;
+    "DriverName": string;
+    "Manufacturer": string;
+    "Product": string;
+    "Serial": string;
+}
+
+/**
+ * UnknownTLVView 保留未识别遥测 tag 的十六进制内容。
+ */
+export interface UnknownTLVView {
+    "Tag": number;
+    "Hex": string;
+}
+
+/**
+ * UnlockResult 描述 DBG1 UNLOCK 响应。
+ */
+export interface UnlockResult {
+    "TimeoutSec": number;
+    "ExpiresUnixMs": number;
 }
 
 export interface UpgradeState {

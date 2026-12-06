@@ -71,3 +71,44 @@ func TestBypassAndWindowStatistics(t *testing.T) {
 		t.Fatalf("idle stats = %+v", s)
 	}
 }
+
+func TestMonitorEnableResetAndSummary(t *testing.T) {
+	at := time.Unix(200, 0)
+	var monitor Monitor
+	if !monitor.Enabled() {
+		t.Fatal("zero-value monitor should be enabled")
+	}
+	bad := wire(1005)
+	bad[len(bad)-1] ^= 0xff
+	good := wire(1077)
+	monitor.FeedAt(append([]byte{0x11, 0x22}, bad...), at)
+	monitor.FeedAt(good, at)
+	monitor.FeedAt(good, at.Add(2*time.Second))
+
+	sum1 := monitor.SummaryAt(at.Add(2*time.Second), 1)
+	if !sum1.Enabled || sum1.TotalFrames != 2 || sum1.CRCErrorCount != 1 || sum1.NonRTCMBytes == 0 || len(sum1.Types) != 1 {
+		t.Fatalf("sum1 = %+v", sum1)
+	}
+	if sum1.Types[0].Hz != 1.0 || sum1.Types[0].BytesPerSec != 8.0 || !slices.Equal(sum1.Types[0].LastFrame, good) {
+		t.Fatalf("sum1 detail = %+v", sum1.Types[0])
+	}
+	sum10 := monitor.SummaryAt(at.Add(2*time.Second), 10)
+	if sum10.WindowSeconds != 10 || sum10.Types[0].Hz != 0.2 {
+		t.Fatalf("sum10 = %+v", sum10)
+	}
+
+	// 停用后忽略新输入且保留已有统计。
+	monitor.SetEnabled(false)
+	if monitor.Enabled() {
+		t.Fatal("monitor still enabled")
+	}
+	monitor.FeedAt(wire(1005), at.Add(3*time.Second))
+	if got := monitor.SummaryAt(at.Add(3*time.Second), 5); got.TotalFrames != 2 || got.Enabled {
+		t.Fatalf("disabled monitor mutated stats: %+v", got)
+	}
+	monitor.SetEnabled(true)
+	monitor.Reset()
+	if got := monitor.SummaryAt(at.Add(3*time.Second), 5); got.TotalFrames != 0 || got.CRCErrorCount != 0 || got.NonRTCMBytes != 0 || len(got.Types) != 0 {
+		t.Fatalf("Reset did not clear stats: %+v", got)
+	}
+}

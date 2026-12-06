@@ -579,3 +579,244 @@ func TestConnectionInstallLostCommitOrConcurrentClose(t *testing.T) {
 		})
 	}
 }
+
+func TestAdminChallengeAuthAndFactoryErase(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	const keyPEM = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAQIDBAUGBwgJCgsM
+DQ4PEBESExQVFhcYGRobHB0eHyChRANCAARRXD1uueOWuQTT/sp/VP3NDMHpl783
+XcpRWtCmw7QDX0U2vjpQ8xj7+aVHWQKiIVAr7w1X4IxTsswKVvF9n5NU
+-----END PRIVATE KEY-----`
+	adminKey, err := fwup.ParseAdminKeyPEM([]byte(keyPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var currentChallenge [fwup.AdminChallengeSize]byte
+	var challengeActive, authed, erased bool
+	var helloCount, authAttempts int
+	d := Candidate{Product: product.SLAM, VID: 0xcafe, PID: 1, SerialNumber: "SLAM-BOOT"}
+	tr := fake.New(transport.Info{Kind: transport.KindUSB, VID: d.VID, PID: d.PID, SerialNumber: d.SerialNumber})
+	tr.SetResponder(func(raw []byte) []fake.Step {
+		req, err := fwup.DecodeFrame(raw)
+		if err != nil {
+			return []fake.Step{{Err: err}}
+		}
+		switch req.Command {
+		case fwup.CmdHello:
+			helloCount++
+			challengeActive, authed = false, false
+			body := fwup.EncodeHelloResponse(fwup.HelloResponse{
+				MaxPayload:   fwup.MaxPayload,
+				Capabilities: fwup.CapBootInstallMask | fwup.CapProductConfig | fwup.CapReboot | fwup.CapAdmin,
+			})
+			return []fake.Step{{Data: fwResponse(t, req, body)}}
+		case fwup.CmdAdminChallenge:
+			for i := range currentChallenge {
+				currentChallenge[i] = byte(0x20 + i + authAttempts)
+			}
+			challengeActive = true
+			authed = false
+			return []fake.Step{{Data: fwResponse(t, req, currentChallenge[:])}}
+		case fwup.CmdAdminAuth:
+			authAttempts++
+			if !challengeActive {
+				return []fake.Step{{Data: fwResponseStatus(t, req, fwup.StatusInvalidState, nil)}}
+			}
+			challengeActive = false
+			if len(req.Payload) != fwup.AdminSignatureSize {
+				return []fake.Step{{Data: fwResponseStatus(t, req, fwup.StatusBadFrame, nil)}}
+			}
+			var sig [fwup.AdminSignatureSize]byte
+			copy(sig[:], req.Payload)
+			if !fwup.VerifyAdminSignature(&adminKey.PublicKey, currentChallenge, sig) {
+				return []fake.Step{{Data: fwResponseStatus(t, req, fwup.StatusVerifyError, nil)}}
+			}
+			authed = true
+			return []fake.Step{{Data: fwResponse(t, req, nil)}}
+		case fwup.CmdFactoryErase:
+			if !authed {
+				return []fake.Step{{Data: fwResponseStatus(t, req, fwup.StatusInvalidState, nil)}}
+			}
+			erased = true
+			return []fake.Step{{Data: fwResponse(t, req, nil)}}
+		case fwup.CmdAbort:
+			return []fake.Step{{Data: fwResponse(t, req, nil)}}
+		default:
+			t.Errorf("unexpected command %s", req.Command)
+			return []fake.Step{{Data: fwResponseStatus(t, req, fwup.StatusUnsupportedCommand, nil)}}
+		}
+	})
+
+	client := New(testBackend{open: func(_ Candidate, k framing.Kind, _ int) (transport.Transport, error) {
+		if k != framing.KindFWUP {
+			t.Fatalf("unexpected kind %s", k)
+		}
+		return tr, nil
+	}}, nil)
+	conn, err := client.Connect(ctx, d, ConnectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	// 先测试错误签名返回 VERIFY_ERROR 且不会自动重试。
+	ch1, err := conn.AdminChallenge(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var badSig [fwup.AdminSignatureSize]byte
+	badSig[0] = 1
+	badSig[32] = 1
+	var devErr *fwup.DeviceError
+	if err := conn.AdminAuth(ctx, badSig); !errors.As(err, &devErr) || devErr.Status != fwup.StatusVerifyError {
+		t.Fatalf("expected VERIFY_ERROR, got %v", err)
+	}
+	if authAttempts != 1 {
+		t.Fatalf("expected 1 auth attempt, got %d", authAttempts)
+	}
+
+	// 重新获取挑战并在同一会话内签名认证与出厂擦除。
+	ch2, err := conn.AdminChallenge(ctx)
+	if err != nil || ch2 == ch1 {
+		t.Fatalf("second challenge = %x (err=%v)", ch2, err)
+	}
+	sig, err := fwup.SignAdminChallenge(adminKey, ch2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.AdminAuth(ctx, sig); err != nil {
+		t.Fatalf("AdminAuth failed: %v", err)
+	}
+	if err := conn.FactoryErase(ctx); err != nil {
+		t.Fatalf("FactoryErase failed: %v", err)
+	}
+	if !erased || helloCount != 1 {
+		t.Fatalf("erased=%v helloCount=%d (want true, 1)", erased, helloCount)
+	}
+}
+
+type failWriter struct {
+	err error
+}
+
+func (f failWriter) Write([]byte) (int, error) { return 0, f.err }
+
+func TestRTCMControlResetRecordingAndTelemetryMeta(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	fromPort := Candidate{Product: product.USBHost, Port: "fake-rtcm", SerialNumber: "ADP"}
+	tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 115200})
+	tr.SetResponder(func(raw []byte) []fake.Step {
+		if req, err := dbg1.DecodeFrame(raw); err == nil {
+			body := make([]byte, 2)
+			switch req.Command {
+			case dbg1.CmdHello:
+				body = append(body, 1, 0, 0, 1, 0xf7, 1, 0, 0, 1, 0)
+			case dbg1.CmdTelemetryGet:
+				// uptime_ms = 12345 (0x00003039), debug_events_dropped = 7
+				body = append(body,
+					0x01, 4, 0x39, 0x30, 0x00, 0x00,
+					0x40, 4, 0x07, 0x00, 0x00, 0x00,
+				)
+			default:
+				t.Errorf("unexpected DBG1 %s", req.Command)
+			}
+			return []fake.Step{{Data: debugWire(t, dbg1.Frame{
+				Command: req.Command, Sequence: req.Sequence, Flags: dbg1.FlagResponse, Payload: body,
+			})}}
+		}
+		req, err := fwup.DecodeFrame(raw)
+		if err != nil {
+			return []fake.Step{{Err: err}}
+		}
+		var body []byte
+		switch req.Command {
+		case fwup.CmdHello:
+			body = fwup.EncodeHelloResponse(fwup.HelloResponse{MaxPayload: 512, Capabilities: 0x18})
+		case fwup.CmdProductConfigGet:
+			body = fwup.EncodeProductConfigResponse(fwup.ProductConfig{
+				Provisioned: true, DeviceSerial: "UHRTCM1", HardwareVersion: "1.1", ApplicationPID: 2,
+			})
+		case fwup.CmdAbort:
+			return []fake.Step{{Data: fwResponseStatus(t, req, fwup.StatusUnsupportedCommand, nil)}}
+		}
+		return []fake.Step{{Data: fwResponse(t, req, body)}}
+	})
+
+	conn, err := New(testBackend{open: func(_ Candidate, _ framing.Kind, _ int) (transport.Transport, error) {
+		return tr, nil
+	}}, nil).Connect(ctx, fromPort, ConnectOptions{BaudRate: 115200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	// 拉取一次 TELEMETRY_GET，检查 uptime 与 TLV 0x40 丢弃计数。
+	fields, err := conn.Telemetry(ctx)
+	if err != nil || len(fields) != 2 {
+		t.Fatalf("Telemetry = %+v, %v", fields, err)
+	}
+	meta := conn.TelemetryState()
+	if !meta.HasUptime || meta.UptimeMs != 12345 || !meta.HasDebugEventsDropped || meta.DebugEventsDropped != 7 {
+		t.Fatalf("TelemetryState after TELEMETRY_GET = %+v", meta)
+	}
+
+	// 启动原始流录制，并注入混流 RTCM + EVT_TELEMETRY + EVT_LOG。
+	var recorded bytes.Buffer
+	if err := conn.StartRTCMRecording(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.StartRTCMRecording(&recorded); !errors.Is(err, ErrRecordingActive) {
+		t.Fatalf("expected ErrRecordingActive, got %v", err)
+	}
+	sub := conn.Subscribe(ctx, 8)
+	rtc := testRTCM()
+	evTel := debugWire(t, dbg1.Frame{
+		Command: dbg1.CmdEvtTelemetry, Flags: dbg1.FlagEvent, Sequence: 1,
+		Payload: []byte{0x01, 4, 0x40, 0x30, 0x00, 0x00, 0x40, 4, 0x09, 0x00, 0x00, 0x00},
+	})
+	evLog := debugWire(t, dbg1.Frame{
+		Command: dbg1.CmdEvtLog, Flags: dbg1.FlagEvent, Sequence: 2,
+		Payload: []byte{3, 0x50, 0x30, 0x00, 0x00, 2, 'h', 'i'},
+	})
+	mixed := append(slices.Clone(rtc[:4]), evTel...)
+	mixed = append(mixed, rtc[4:]...)
+	mixed = append(mixed, evLog...)
+	tr.Enqueue(fake.Step{Data: mixed})
+
+	waitEvent(t, ctx, sub)
+	waitEvent(t, ctx, sub)
+
+	meta = conn.TelemetryState()
+	if meta.UptimeMs != 0x3050 || meta.DebugEventsDropped != 9 {
+		t.Fatalf("TelemetryState after events = %+v", meta)
+	}
+	recStats, err := conn.StopRTCMRecording()
+	if err != nil || recStats.Active || recStats.BytesWritten != uint64(len(rtc)) || !bytes.Equal(recorded.Bytes(), rtc) {
+		t.Fatalf("recording stats=%+v err=%v data=%x want=%x", recStats, err, recorded.Bytes(), rtc)
+	}
+	if sum := conn.RTCMSummary(5); sum.TotalFrames != 1 || conn.SessionStats().MaintenanceFrames == 0 {
+		t.Fatalf("summary=%+v sessionStats=%+v", sum, conn.SessionStats())
+	}
+
+	// 停用 RTCM 监视、清零统计以及录制写入出错。
+	conn.SetRTCMEnabled(false)
+	if conn.RTCMEnabled() {
+		t.Fatal("expected RTCM disabled")
+	}
+	conn.ResetRTCMStats()
+	if sum := conn.RTCMSummary(5); sum.TotalFrames != 0 {
+		t.Fatalf("expected cleared RTCM summary, got %+v", sum)
+	}
+	writeErr := errors.New("disk full")
+	if err := conn.StartRTCMRecording(failWriter{err: writeErr}); err != nil {
+		t.Fatal(err)
+	}
+	tr.Enqueue(fake.Step{Data: append(slices.Clone(rtc), evLog...)})
+	waitEvent(t, ctx, sub)
+	if _, err := conn.StopRTCMRecording(); !errors.Is(err, writeErr) {
+		t.Fatalf("expected recording write error %v, got %v", writeErr, err)
+	}
+}

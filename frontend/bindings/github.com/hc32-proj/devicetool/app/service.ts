@@ -8,17 +8,62 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as product$0 from "../core/product/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as dbg1$0 from "../core/protocol/dbg1/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+/**
+ * AuthenticateAdminWithKey 使用内存中已加载的私钥对当前挑战签名并提交 ADMIN_AUTH。
+ */
+export function AuthenticateAdminWithKey(): $CancellablePromise<void> {
+    return $Call.ByID(3087458099);
+}
+
+/**
+ * AuthenticateAdminWithSignature 提交外部生成的 64 字节 r||s 十六进制签名完成管理员认证。
+ */
+export function AuthenticateAdminWithSignature(sigHex: string): $CancellablePromise<void> {
+    return $Call.ByID(563402798, sigHex);
+}
+
 export function CancelUpgrade(): $CancellablePromise<void> {
     return $Call.ByID(1305574786);
 }
 
+/**
+ * ChooseAdminKey 打开文件选择框加载本地 ECDSA-P256 管理员私钥（仅保存在进程内存中，不落盘、不发送给设备）。
+ */
+export function ChooseAdminKey(): $CancellablePromise<$models.AdminKeyInfo> {
+    return $Call.ByID(124253127);
+}
+
 export function ChooseFirmware(): $CancellablePromise<void> {
     return $Call.ByID(3506842320);
+}
+
+/**
+ * ClearAdminKey 清除内存中已加载的管理员私钥。
+ */
+export function ClearAdminKey(): $CancellablePromise<void> {
+    return $Call.ByID(2209163851);
+}
+
+/**
+ * ClearDebugStats 清零 USBHost 转发计数、USB 错误与日志溢出计数（DBG1 0x42，非幂等，需 bit 7 且已解锁）。
+ */
+export function ClearDebugStats(): $CancellablePromise<void> {
+    return $Call.ByID(1382724931);
+}
+
+/**
+ * ClearLogs 清空主机侧日志缓存视图。
+ */
+export function ClearLogs(): $CancellablePromise<void> {
+    return $Call.ByID(4005593358);
 }
 
 /**
@@ -32,6 +77,13 @@ export function Connect(candidateKey: string, baud: number, catchBoot: boolean):
     return $Call.ByID(76504598, candidateKey, baud, catchBoot);
 }
 
+/**
+ * DebugReboot 发送 DBG1 REBOOT(0) 正常重启（需解锁与 bit 4），随后尝试按同一序列号重连 App。
+ */
+export function DebugReboot(): $CancellablePromise<void> {
+    return $Call.ByID(1091990234);
+}
+
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(518424186);
 }
@@ -40,16 +92,93 @@ export function ExportLogs(): $CancellablePromise<boolean> {
     return $Call.ByID(3393524013);
 }
 
+/**
+ * FactoryErase 在已通过管理员认证的会话中执行出厂擦除，并要求手工确认设备序列号。
+ */
+export function FactoryErase(confirmSerial: string): $CancellablePromise<void> {
+    return $Call.ByID(3347930604, confirmSerial);
+}
+
+/**
+ * FetchTelemetry 单次拉取 DBG1 TELEMETRY_GET 并更新状态快照（包含 TLV 0x01 uptime 与 0x40 丢弃计数）。
+ */
+export function FetchTelemetry(): $CancellablePromise<$models.TelemetrySnapshot> {
+    return $Call.ByID(826946615);
+}
+
+/**
+ * GetDriverList 读取 USBHost 固件编入的下游 USB 串口驱动列表（DBG1 0x43，需 bit 6）。
+ */
+export function GetDriverList(): $CancellablePromise<dbg1$0.DriverInfo[] | null> {
+    return $Call.ByID(1473157502);
+}
+
+/**
+ * GetRTCMSnapshot 拉取当前连接的 RTCM 统计、分流健康指标与原始流录制状态。
+ */
+export function GetRTCMSnapshot(windowSeconds: number): $CancellablePromise<$models.RTCMSnapshot> {
+    return $Call.ByID(3637877006, windowSeconds);
+}
+
 export function Install(): $CancellablePromise<void> {
     return $Call.ByID(1097412675);
+}
+
+/**
+ * ListDebugConfig 分页读取设备全部 DBG1 运行时配置项。
+ */
+export function ListDebugConfig(): $CancellablePromise<dbg1$0.ConfigEntry[] | null> {
+    return $Call.ByID(1715144237);
+}
+
+/**
+ * Provision 在 Boot Recovery 中写入一次性产品配置；已配置且参数完全一致时按幂等返回。
+ */
+export function Provision(deviceSerial: string, hardwareVersion: string, applicationPID: number): $CancellablePromise<$models.ProvisionResult> {
+    return $Call.ByID(1150940527, deviceSerial, hardwareVersion, applicationPID);
+}
+
+/**
+ * ReadDebugRegisters 读取 SLAM 白名单电源芯片寄存器（DBG1 0x30，只读，需 bit 3）。
+ */
+export function ReadDebugRegisters(device: number, startReg: number, length: number): $CancellablePromise<$models.RegisterReadResult> {
+    return $Call.ByID(3517940015, device, startReg, length);
 }
 
 export function ReadLogs(after: number): $CancellablePromise<$models.LogBatch> {
     return $Call.ByID(4211968879, after);
 }
 
+/**
+ * ReadSlotInfo 从支持 FWUP bit 6 的 Boot Recovery 读取 Primary/Secondary 双槽状态。
+ */
+export function ReadSlotInfo(): $CancellablePromise<$models.SlotInfoSnapshot> {
+    return $Call.ByID(253506356);
+}
+
 export function RefreshInfo(): $CancellablePromise<void> {
     return $Call.ByID(1144589071);
+}
+
+/**
+ * RequestAdminChallenge 向具备 FWUP CapAdmin 的 Boot Recovery 请求 32 字节 TRNG 挑战。
+ */
+export function RequestAdminChallenge(): $CancellablePromise<string> {
+    return $Call.ByID(3009033465);
+}
+
+/**
+ * ResetDebugConfig 恢复 DBG1 运行时配置为默认值（非幂等，需解锁；USBHost 保留已学习的波特率表）。
+ */
+export function ResetDebugConfig(): $CancellablePromise<void> {
+    return $Call.ByID(586927144);
+}
+
+/**
+ * ResetRTCMStats 清零当前 RTCM 监视统计。
+ */
+export function ResetRTCMStats(): $CancellablePromise<void> {
+    return $Call.ByID(1822162040);
 }
 
 export function ResumeReceive(): $CancellablePromise<void> {
@@ -63,12 +192,61 @@ export function Scan(): $CancellablePromise<$models.Discovery> {
     return $Call.ByID(2931707513);
 }
 
+/**
+ * SetDebugConfig 写入单条 DBG1 配置项（非幂等，不自动重发），并返回存储值及 USBHost 吞吐告警（TLV 0x67）。
+ */
+export function SetDebugConfig(key: number, value: number): $CancellablePromise<$models.ConfigWriteResult> {
+    return $Call.ByID(776741845, key, value);
+}
+
+/**
+ * SetDebugStream 设置 DBG1 遥测流（bit0）与日志流（bit1）开关及推送周期（100..5000 ms）。
+ */
+export function SetDebugStream(periodMs: number, telemetry: boolean, logs: boolean): $CancellablePromise<void> {
+    return $Call.ByID(4140347271, periodMs, telemetry, logs);
+}
+
+/**
+ * SetRTCMMonitorEnabled 启停 RTCM 旁路解析监视。
+ */
+export function SetRTCMMonitorEnabled(enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1097925049, enabled);
+}
+
 export function Snapshot(): $CancellablePromise<$models.State> {
     return $Call.ByID(3132853588);
 }
 
+/**
+ * StartRTCMRecording 选择保存路径并开始录制剥离维护帧后的原始 .rtcm3 流。
+ */
+export function StartRTCMRecording(): $CancellablePromise<boolean> {
+    return $Call.ByID(1071074289);
+}
+
+/**
+ * StopRTCMRecording 停止原始 .rtcm3 录制并关闭输出文件。
+ */
+export function StopRTCMRecording(): $CancellablePromise<$models.RTCMRecordingResult> {
+    return $Call.ByID(3972389837);
+}
+
 export function SwitchMode(mode: product$0.Mode): $CancellablePromise<void> {
     return $Call.ByID(2390730127, mode);
+}
+
+/**
+ * TriggerUSBReprobe 触发 USBHost 下游串口波特率重新探测（DBG1 0x44，非幂等，需 bit 8 且已解锁）。
+ */
+export function TriggerUSBReprobe(): $CancellablePromise<void> {
+    return $Call.ByID(2357659639);
+}
+
+/**
+ * UnlockDebug 发送 DBG1 UNLOCK（需提供已产测序列号），解锁配置修改与控制命令（60 s 无操作自动回锁）。
+ */
+export function UnlockDebug(serial: string): $CancellablePromise<$models.UnlockResult> {
+    return $Call.ByID(416989867, serial);
 }
 
 export function VerifyUpgrade(): $CancellablePromise<void> {

@@ -114,6 +114,35 @@ func (s *Session) Abort(ctx context.Context) error {
 	return err
 }
 
+// AdminChallenge 获取 32 字节 TRNG 管理员挑战（需要能力位 5）。每次调用仅尝试一次。
+func (s *Session) AdminChallenge(ctx context.Context) ([fwup.AdminChallengeSize]byte, error) {
+	var zero [fwup.AdminChallengeSize]byte
+	hello, err := s.Hello(ctx)
+	if err != nil {
+		return zero, err
+	}
+	if !hello.HasCapability(fwup.CapAdmin) {
+		return zero, fmt.Errorf("%w: ADMIN (0x%08x)", ErrCapability, hello.Capabilities)
+	}
+	body, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdAdminChallenge), nil, s.opts.ProcessingTime, fwup.HeaderSize+2+fwup.AdminChallengeSize+fwup.CRCSize)
+	if err != nil {
+		return zero, err
+	}
+	return fwup.DecodeAdminChallengeResponse(body)
+}
+
+// AdminAuth 提交 64 字节 r||s ECDSA-P256 签名完成管理员认证。必须在获取挑战的同一 FWUP 会话内执行。
+func (s *Session) AdminAuth(ctx context.Context, signature [fwup.AdminSignatureSize]byte) error {
+	_, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdAdminAuth), signature[:], s.opts.ProcessingTime, fwup.HeaderSize+2+fwup.CRCSize)
+	return err
+}
+
+// FactoryErase 在已完成管理员认证的同一会话内触发出厂擦除（Secondary→Scratch→Primary→product_kv，保留 app_kv）并复位。
+func (s *Session) FactoryErase(ctx context.Context) error {
+	_, err := s.submit(ctx, framing.KindFWUP, uint8(fwup.CmdFactoryErase), nil, s.opts.ProcessingTime, fwup.HeaderSize+2+fwup.CRCSize)
+	return err
+}
+
 type installRequest struct {
 	image []byte
 	meta  fwup.BeginRequest
@@ -264,7 +293,7 @@ func (s *Session) installOnce(ctx context.Context, req installRequest) (fwup.Dev
 	}
 
 	emitProgress(opts.OnProgress, InstallProgress{Stage: StageCommitting, SentBytes: len(image), TotalBytes: len(image), DeviceInfo: &info})
-	if _, err := exchange(fwup.CmdCommit, nil, 0, 0); err != nil {
+	if _, err := exchange(fwup.CmdCommit, nil, commitProcessingTime, 0); err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
 	return info, nil

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,6 +15,30 @@ import (
 	"github.com/hc32-proj/devicetool/core/rtcm"
 	"github.com/hc32-proj/devicetool/core/session"
 )
+
+var (
+	// ErrRecordingActive 表示已有正在进行的 RTCM 原始流录制。
+	ErrRecordingActive = errors.New("core: RTCM recording already active")
+	// ErrRecordingInactive 表示当前未在录制 RTCM 原始流。
+	ErrRecordingInactive = errors.New("core: RTCM recording not active")
+)
+
+// RTCMRecordingStats 描述当前或刚刚结束的 RTCM 原始流录制状态。
+type RTCMRecordingStats struct {
+	Active       bool
+	BytesWritten uint64
+	StartedAt    time.Time
+	Error        string
+}
+
+// TelemetryState 记录最近一次从遥测（TLV 0x01 / 0x40）或日志事件观测到的设备运行时间与固件事件丢弃计数。
+type TelemetryState struct {
+	UptimeMs              uint32
+	HasUptime             bool
+	DebugEventsDropped    uint32
+	HasDebugEventsDropped bool
+	UpdatedAt             time.Time
+}
 
 // Event 承载设备 DBG1 事件、安装进度或被动接收状态变化。数据按只读使用。
 type Event struct {
@@ -35,13 +60,23 @@ type Subscription struct {
 func (s *Subscription) Dropped() uint64 { return s.dropped.Load() }
 func (s *Subscription) Close()          { s.cancel() }
 
-// Connection 持有活跃设备会话、事件订阅及 RTCM 统计。
+// Connection 持有活跃设备会话、事件订阅、遥测摘要及 RTCM 统计与录制状态。
 type Connection struct {
 	device  Device
 	fw      *session.Session
 	debug   *session.Session
 	rtcm    rtcm.Monitor
 	passive atomic.Bool
+
+	recMu        sync.Mutex
+	recWriter    io.Writer
+	recActive    bool
+	recBytes     uint64
+	recStartedAt time.Time
+	recErr       error
+
+	telMu sync.Mutex
+	tel   TelemetryState
 
 	mu        sync.Mutex
 	closed    bool
@@ -57,9 +92,17 @@ func newConnection() *Connection {
 
 func (c *Connection) sessionOptions() session.Options {
 	return session.Options{
-		OnBypass:    c.rtcm.Feed,
-		OnIdle:      c.rtcm.Flush,
-		OnDBG1Event: func(ev dbg1.Event) { c.publish(Event{Debug: &ev}) },
+		OnBypass: c.handleBypass,
+		OnIdle:   c.rtcm.Flush,
+		OnDBG1Event: func(ev dbg1.Event) {
+			switch ev.Kind {
+			case dbg1.EventTelemetry:
+				c.recordTelemetryFields(ev.Fields)
+			case dbg1.EventLog:
+				c.recordLogUptime(ev.UptimeMs)
+			}
+			c.publish(Event{Debug: &ev})
+		},
 		OnPassiveReceiveChanged: func(enabled bool, err error) {
 			c.passive.Store(enabled)
 			ev := Event{PassiveReceive: &enabled}
@@ -72,8 +115,154 @@ func (c *Connection) sessionOptions() session.Options {
 	}
 }
 
+func (c *Connection) handleBypass(data []byte) {
+	c.rtcm.Feed(data)
+	c.writeRecording(data)
+}
+
+func (c *Connection) writeRecording(data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	c.recMu.Lock()
+	defer c.recMu.Unlock()
+	if !c.recActive || c.recWriter == nil {
+		return
+	}
+	n, err := c.recWriter.Write(data)
+	c.recBytes += uint64(n)
+	if err != nil {
+		c.recErr = err
+		c.recActive = false
+		c.recWriter = nil
+	}
+}
+
+func (c *Connection) recordTelemetryFields(fields []dbg1.TLV) {
+	meta := dbg1.ExtractTelemetryMeta(fields)
+	if !meta.HasUptime && !meta.HasDebugEventsDropped {
+		return
+	}
+	c.telMu.Lock()
+	defer c.telMu.Unlock()
+	if meta.HasUptime {
+		c.tel.UptimeMs = meta.UptimeMs
+		c.tel.HasUptime = true
+	}
+	if meta.HasDebugEventsDropped {
+		c.tel.DebugEventsDropped = meta.DebugEventsDropped
+		c.tel.HasDebugEventsDropped = true
+	}
+	c.tel.UpdatedAt = time.Now()
+}
+
+func (c *Connection) recordLogUptime(uptimeMs uint32) {
+	c.telMu.Lock()
+	defer c.telMu.Unlock()
+	c.tel.UptimeMs = uptimeMs
+	c.tel.HasUptime = true
+	c.tel.UpdatedAt = time.Now()
+}
+
 func (c *Connection) Device() Device              { return c.device }
 func (c *Connection) RTCMStats() []rtcm.TypeStats { return c.rtcm.Snapshot() }
+
+// RTCMSummary 返回指定滑窗秒数（1..10，默认 5）的 RTCM 详细汇总统计。
+func (c *Connection) RTCMSummary(windowSeconds int) rtcm.Summary {
+	return c.rtcm.Summary(windowSeconds)
+}
+
+// RTCMEnabled 返回 RTCM 监视解析是否启用。
+func (c *Connection) RTCMEnabled() bool { return c.rtcm.Enabled() }
+
+// SetRTCMEnabled 启停 RTCM 旁路解析统计（停用时保留当前统计，不关闭底层连接）。
+func (c *Connection) SetRTCMEnabled(enabled bool) { c.rtcm.SetEnabled(enabled) }
+
+// ResetRTCMStats 清零 RTCM 统计计数与速率桶。
+func (c *Connection) ResetRTCMStats() { c.rtcm.Reset() }
+
+// StartRTCMRecording 将剥离维护帧后的旁路原始字节流写入 w。调用方负责管理 w 的打开与关闭。
+func (c *Connection) StartRTCMRecording(w io.Writer) error {
+	if w == nil {
+		return errors.New("core: nil RTCM recording writer")
+	}
+	c.mu.Lock()
+	closed := c.closed
+	c.mu.Unlock()
+	if closed {
+		return session.ErrClosed
+	}
+	c.recMu.Lock()
+	defer c.recMu.Unlock()
+	if c.recActive {
+		return ErrRecordingActive
+	}
+	c.recWriter = w
+	c.recActive = true
+	c.recBytes = 0
+	c.recStartedAt = time.Now()
+	c.recErr = nil
+	return nil
+}
+
+// StopRTCMRecording 停止原始流录制并返回已写字节及写入期错误。
+func (c *Connection) StopRTCMRecording() (RTCMRecordingStats, error) {
+	c.recMu.Lock()
+	defer c.recMu.Unlock()
+	if !c.recActive && c.recErr == nil && c.recStartedAt.IsZero() {
+		return RTCMRecordingStats{}, ErrRecordingInactive
+	}
+	stats := c.recordingStatsLocked()
+	err := c.recErr
+	c.recActive = false
+	c.recWriter = nil
+	c.recErr = nil
+	c.recStartedAt = time.Time{}
+	stats.Active = false
+	return stats, err
+}
+
+// RTCMRecordingStats 返回当前 RTCM 原始流录制状态快照。
+func (c *Connection) RTCMRecordingStats() RTCMRecordingStats {
+	c.recMu.Lock()
+	defer c.recMu.Unlock()
+	return c.recordingStatsLocked()
+}
+
+func (c *Connection) recordingStatsLocked() RTCMRecordingStats {
+	stats := RTCMRecordingStats{
+		Active:       c.recActive,
+		BytesWritten: c.recBytes,
+		StartedAt:    c.recStartedAt,
+	}
+	if c.recErr != nil {
+		stats.Error = c.recErr.Error()
+	}
+	return stats
+}
+
+// TelemetryState 返回最近观测到的设备运行时间（TLV 0x01 / 日志）与固件事件丢弃计数（TLV 0x40）。
+func (c *Connection) TelemetryState() TelemetryState {
+	c.telMu.Lock()
+	defer c.telMu.Unlock()
+	return c.tel
+}
+
+// SessionStats 返回底层 FWUP/DBG1 会话的分帧错误、旁路字节与已剥离维护帧计数。
+func (c *Connection) SessionStats() session.Stats {
+	if c.fw == nil {
+		return session.Stats{}
+	}
+	stats := c.fw.Stats()
+	if c.debug != nil && c.debug != c.fw {
+		ds := c.debug.Stats()
+		stats.FramingErrors += ds.FramingErrors
+		stats.BypassBytes += ds.BypassBytes
+		stats.MaintenanceFrames += ds.MaintenanceFrames
+		stats.Retries += ds.Retries
+	}
+	return stats
+}
 
 // PassiveReceive 返回当前空闲接收状态。
 func (c *Connection) PassiveReceive() bool { return c.passive.Load() }
@@ -161,6 +350,10 @@ func (c *Connection) close(graceful bool) error {
 		if c.debug != nil && c.debug != c.fw {
 			c.closeErr = errors.Join(c.closeErr, c.debug.Close())
 		}
+		c.recMu.Lock()
+		c.recActive = false
+		c.recWriter = nil
+		c.recMu.Unlock()
 		c.passive.Store(false)
 	})
 	return c.closeErr
@@ -230,6 +423,43 @@ func (c *Connection) Reboot(ctx context.Context, target fwup.RebootTarget) error
 	return c.fw.Reboot(ctx, target)
 }
 
+// AdminChallenge 获取 Boot 管理员 TRNG 32 字节挑战（需要 Boot Recovery 且声明 FWUP CapAdmin）。
+func (c *Connection) AdminChallenge(ctx context.Context) ([fwup.AdminChallengeSize]byte, error) {
+	var zero [fwup.AdminChallengeSize]byte
+	if err := c.begin(); err != nil {
+		return zero, err
+	}
+	defer c.end()
+	if c.device.Mode != product.ModeBoot || !c.device.FWUP.HasCapability(fwup.CapAdmin) {
+		return zero, session.ErrCapability
+	}
+	return c.fw.AdminChallenge(ctx)
+}
+
+// AdminAuth 使用 64 字节 r||s ECDSA-P256 签名在同一会话内完成管理员认证。
+func (c *Connection) AdminAuth(ctx context.Context, signature [fwup.AdminSignatureSize]byte) error {
+	if err := c.begin(); err != nil {
+		return err
+	}
+	defer c.end()
+	if c.device.Mode != product.ModeBoot || !c.device.FWUP.HasCapability(fwup.CapAdmin) {
+		return session.ErrCapability
+	}
+	return c.fw.AdminAuth(ctx, signature)
+}
+
+// FactoryErase 在已认证的 Boot 会话内触发出厂擦除（擦除双槽、Scratch 与 product_kv，保留 app_kv）。
+func (c *Connection) FactoryErase(ctx context.Context) error {
+	if err := c.begin(); err != nil {
+		return err
+	}
+	defer c.end()
+	if c.device.Mode != product.ModeBoot || !c.device.FWUP.HasCapability(fwup.CapAdmin) {
+		return session.ErrCapability
+	}
+	return c.fw.FactoryErase(ctx)
+}
+
 // RequestDBG1 在产品对应的调试通道发送 DBG1 请求，返回除去状态码的成功体。
 func (c *Connection) RequestDBG1(ctx context.Context, cmd dbg1.Command, payload []byte) ([]byte, error) {
 	if err := c.begin(); err != nil {
@@ -239,7 +469,41 @@ func (c *Connection) RequestDBG1(ctx context.Context, cmd dbg1.Command, payload 
 	if c.debug == nil {
 		return nil, session.ErrCapability
 	}
-	return c.debug.RequestDBG1(ctx, cmd, payload)
+	body, err := c.debug.RequestDBG1(ctx, cmd, payload)
+	if err == nil && (cmd == dbg1.CmdTelemetryGet || cmd == dbg1.CmdStats) {
+		if fields, decErr := dbg1.DecodeTLVs(body); decErr == nil {
+			c.recordTelemetryFields(fields)
+		}
+	}
+	return body, err
+}
+
+// Telemetry 读取一次 DBG1 TELEMETRY_GET 遥测 TLV，并更新连接的设备运行时间与事件丢弃计数。
+func (c *Connection) Telemetry(ctx context.Context) ([]dbg1.TLV, error) {
+	body, err := c.RequestDBG1(ctx, dbg1.CmdTelemetryGet, nil)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := dbg1.DecodeTLVs(body)
+	if err != nil {
+		return nil, err
+	}
+	c.recordTelemetryFields(fields)
+	return fields, nil
+}
+
+// Stats 读取一次 DBG1 STATS 统计 TLV，并更新连接的设备运行时间与事件丢弃计数。
+func (c *Connection) Stats(ctx context.Context) ([]dbg1.TLV, error) {
+	body, err := c.RequestDBG1(ctx, dbg1.CmdStats, nil)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := dbg1.DecodeTLVs(body)
+	if err != nil {
+		return nil, err
+	}
+	c.recordTelemetryFields(fields)
+	return fields, nil
 }
 
 // Install 在 Boot Recovery 安装 MCUboot 镜像，并向订阅发送进度。
