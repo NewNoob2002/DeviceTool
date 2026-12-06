@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { runDebugFirstLoad } from './debugInit';
   import { onMount } from 'svelte';
   import * as Service from '../bindings/github.com/hc32-proj/devicetool/app/service';
   import type { ConfigWriteResult, LogEntry, RegisterReadResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
@@ -292,10 +293,14 @@
     if (device?.Mode === 'app' && !device.DebugError) {
       initializing = true;
       void (async () => {
-        // Each call holds the device operation lock until it returns.
-        if (canTelemetry && !tel) await fetchTelemetry();
-        if (mounted && isUSBHost && canDrivers) await loadDrivers();
-        if (mounted && canConfig) await loadConfig();
+        await runDebugFirstLoad(
+          [
+            canTelemetry && !tel ? fetchTelemetry : undefined,
+            isUSBHost && canDrivers ? loadDrivers : undefined,
+            canConfig ? loadConfig : undefined,
+          ],
+          () => mounted,
+        );
         if (mounted) initializing = false;
       })();
     }

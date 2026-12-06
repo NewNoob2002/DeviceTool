@@ -11,3 +11,8 @@ tasks:
   bindings:
     cmds:
       - wails3 generate bindings -ts -i ./cmd/devicetool-desktop
+
+  test:
+    cmds:
+      - go test ./...
+      - npm --prefix frontend test
