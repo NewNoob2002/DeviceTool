@@ -293,3 +293,152 @@ func hasWarning(s *Service, text string) bool {
 	}
 	return false
 }
+
+func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
+	encoded, err := os.ReadFile("../core/image/testdata/compatible.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := hex.DecodeString(string(bytes.TrimSpace(encoded)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := image.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := parsed.Meta
+	oldVersion := fwup.Version{Major: 0, Minor: 9, Revision: 0}
+
+	runFlow := func(t *testing.T, startInApp bool) UpgradeState {
+		t.Helper()
+		mode := product.ModeBoot
+		pid := uint16(1)
+		appVer := oldVersion
+		if startInApp {
+			mode = product.ModeApp
+			pid = 2
+		}
+		commitCount := 0
+		var backend *upgradeBackend
+		backend = &upgradeBackend{
+			candidate: core.Candidate{Product: product.SLAM, Mode: mode, SerialNumber: "SLAM8STEP", VID: 0xcafe, PID: pid},
+			open: func() transport.Transport {
+				curMode := backend.candidate.Mode
+				tr := fake.New(transport.Info{
+					Kind: transport.KindUSB, VID: backend.candidate.VID, PID: backend.candidate.PID, SerialNumber: backend.candidate.SerialNumber,
+				})
+				tr.SetResponder(func(raw []byte) []fake.Step {
+					req, err := fwup.DecodeFrame(raw)
+					if err != nil {
+						return []fake.Step{{Err: err}}
+					}
+					var body []byte
+					switch req.Command {
+					case fwup.CmdHello:
+						caps := fwup.CapProductConfig | fwup.CapReboot
+						if curMode == product.ModeBoot {
+							caps |= fwup.CapBootInstallMask
+						}
+						body = fwup.EncodeHelloResponse(fwup.HelloResponse{MaxPayload: fwup.MaxPayload, Capabilities: caps})
+					case fwup.CmdProductConfigGet:
+						body = fwup.EncodeProductConfigResponse(fwup.ProductConfig{Provisioned: true, DeviceSerial: "SLAM8STEP", HardwareVersion: "1.1"})
+					case fwup.CmdDeviceInfo:
+						body = fwup.EncodeDeviceInfoResponse(fwup.DeviceInfoResponse{
+							HardwareID: meta.HardwareID, BoardID: meta.BoardID, BoardRevision: meta.BoardRevision,
+							ImageCapacity: 196608, ApplicationVersion: appVer,
+						})
+					case fwup.CmdReboot:
+						if len(req.Payload) == 1 && fwup.RebootTarget(req.Payload[0]) == fwup.RebootRecovery {
+							backend.candidate.Mode = product.ModeBoot
+							backend.candidate.PID = 1
+						} else {
+							backend.candidate.Mode = product.ModeApp
+							backend.candidate.PID = 2
+						}
+					case fwup.CmdData:
+						next := binary.LittleEndian.Uint32(req.Payload) + uint32(len(req.Payload)-4)
+						body = binary.LittleEndian.AppendUint32(nil, next)
+					case fwup.CmdEnd:
+						body = binary.LittleEndian.AppendUint32(nil, uint32(len(data)))
+						body = binary.LittleEndian.AppendUint32(body, framing.CRC32(data))
+					case fwup.CmdCommit:
+						commitCount++
+						// 模拟 Boot 提交并交换完成后重枚举为新版本 App。
+						backend.candidate.Mode = product.ModeApp
+						backend.candidate.PID = 2
+						appVer = meta.Version
+					}
+					response, err := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusOK, body)
+					if err != nil {
+						return []fake.Step{{Err: err}}
+					}
+					wire, err := response.Encode()
+					return []fake.Step{{Data: wire, Err: err}}
+				})
+				return tr
+			},
+		}
+
+		s := &Service{client: core.New(backend, nil), ctx: t.Context(), guardDir: t.TempDir()}
+		t.Cleanup(func() { _ = s.detach() })
+		res := s.Scan()
+		if len(res.Devices) != 1 {
+			t.Fatalf("unexpected scan: %+v", res)
+		}
+		if err := s.Connect(res.Devices[0].Key, 0, false); err != nil {
+			t.Fatal(err)
+		}
+		s.prepared = &firmware{bytes: data, preview: ImagePreview{
+			Name: "app.bin", Size: len(data), Version: meta.Version.String(),
+			HardwareID: meta.HardwareID, BoardID: meta.BoardID, BoardRevision: meta.BoardRevision,
+		}}
+		if err := s.Install(); err != nil {
+			t.Fatalf("Install failed: %v", err)
+		}
+		if commitCount != 1 {
+			t.Fatalf("COMMIT count = %d, want 1", commitCount)
+		}
+		return s.Snapshot().Upgrade
+	}
+
+	t.Run("from App traverses all 8 steps", func(t *testing.T) {
+		up := runFlow(t, true)
+		if up.Status != verified || !up.StartedInApp || up.Step != StepReconnectApp || up.Observed != meta.Version.String() {
+			t.Fatalf("unexpected App upgrade result: %+v", up)
+		}
+		seen := map[UpgradeStep]bool{}
+		for _, entry := range up.Logs {
+			seen[entry.Step] = true
+		}
+		for _, want := range []UpgradeStep{
+			StepPrepareApp, StepEnterRecovery, StepConnectBoot, StepVerifyBoot,
+			StepBegin, StepTransfer, StepVerifyCommit, StepReconnectApp,
+		} {
+			if !seen[want] {
+				t.Errorf("missing upgrade log for step %q; logs=%+v", want, up.Logs)
+			}
+		}
+	})
+
+	t.Run("from Boot skips steps 1-3", func(t *testing.T) {
+		up := runFlow(t, false)
+		if up.Status != verified || up.StartedInApp || up.Step != StepReconnectApp {
+			t.Fatalf("unexpected Boot upgrade result: %+v", up)
+		}
+		seen := map[UpgradeStep]bool{}
+		for _, entry := range up.Logs {
+			seen[entry.Step] = true
+		}
+		for _, skipped := range []UpgradeStep{StepPrepareApp, StepEnterRecovery, StepConnectBoot} {
+			if seen[skipped] {
+				t.Errorf("Boot-entry upgrade should skip step %q; logs=%+v", skipped, up.Logs)
+			}
+		}
+		for _, want := range []UpgradeStep{StepVerifyBoot, StepBegin, StepTransfer, StepVerifyCommit, StepReconnectApp} {
+			if !seen[want] {
+				t.Errorf("missing Boot-entry upgrade log for step %q; logs=%+v", want, up.Logs)
+			}
+		}
+	})
+}

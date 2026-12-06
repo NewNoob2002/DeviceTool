@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import { DevicetoolChanged } from '../bindings/events';
+  import { DevicetoolChanged, SerialBaudProbe } from '../bindings/events';
   import * as Service from '../bindings/github.com/hc32-proj/devicetool/app/service';
-  import type { Candidate, LogEntry, ProvisionResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
-  import { Mode } from '../bindings/github.com/hc32-proj/devicetool/core/product/models';
+  import { UpgradeStep, type Candidate, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
+  import { ID, Mode } from '../bindings/github.com/hc32-proj/devicetool/core/product/models';
   import { InstallStage } from '../bindings/github.com/hc32-proj/devicetool/core/session/models';
   import AdminPanel from './AdminPanel.svelte';
+  import BaudProbePanel from './BaudProbePanel.svelte';
   import DebugPanel from './DebugPanel.svelte';
   import DeviceInfo from './DeviceInfo.svelte';
   import LogPanel from './LogPanel.svelte';
@@ -25,10 +26,13 @@
     Debug: {
       TelemetryStreaming: false, LogStreaming: false, StreamPeriodMs: 1000,
       Unlocked: false, UnlockExpiresAtUnixMs: 0, DeviceUptimeMs: 0, HasDeviceUptime: false,
-      FirmwareEventsDropped: 0, HasFirmwareDropped: false,
+      FirmwareEventsDropped: 0, FirmwareEventsDroppedSinceConnect: 0, HasFirmwareDropped: false,
     },
     Telemetry: null, Image: null,
-    Upgrade: { Status: '', Stage: InstallStage.$zero, Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0 },
+    Upgrade: {
+      Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, Product: ID.$zero,
+      Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
+    },
   };
   const pages = [
     { id: 'info', title: '设备信息' },
@@ -57,8 +61,13 @@
   let error = $state('');
   let warning = $state('');
   let exportMessage = $state('');
+  const LOGS_PREF_KEY = 'devicetool-logs-open';
+
   let themePref = $state<ThemePref>('system');
   let systemDark = $state(true);
+  let logsUserPref = $state<boolean | null>(null);
+  let narrowViewport = $state(false);
+  let baudProbe = $state<SerialBaudProbeEvent | null>(null);
   let refreshJob: Promise<void> | undefined;
   let refreshAgain = false;
   let mounted = false;
@@ -79,6 +88,7 @@
   const effectiveTheme = $derived<'dark' | 'light'>(
     themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref,
   );
+  const logsOpen = $derived(logsUserPref !== null ? logsUserPref : !narrowViewport);
   const nextQuickMode = $derived(device?.Mode === 'app' ? Mode.ModeBoot : Mode.ModeApp);
 
   $effect(() => {
@@ -143,7 +153,10 @@
 
   function connect(catchBoot: boolean) {
     if (!selected) return;
-    void perform(() => Service.Connect(selected.Key, catchBoot ? 0 : (baud ?? 0), catchBoot));
+    void perform(() => Service.Connect(selected.Key, catchBoot ? 0 : (baud ?? 0), catchBoot)).finally(() => {
+      // 连接完成（无论成功或失败）兜底收起波特率探测过程面板。
+      baudProbe = null;
+    });
   }
 
   async function readSlots() {
@@ -194,6 +207,15 @@
     localStorage.setItem('devicetool-theme', themePref);
   }
 
+  function setLogsOpen(next: boolean) {
+    logsUserPref = next;
+    localStorage.setItem(LOGS_PREF_KEY, String(next));
+  }
+
+  function toggleLogs() {
+    setLogsOpen(!logsOpen);
+  }
+
   function themeLabel(pref: ThemePref): string {
     if (pref === 'dark') return '主题：暗色';
     if (pref === 'light') return '主题：亮色';
@@ -226,13 +248,30 @@
     if (saved === 'dark' || saved === 'light' || saved === 'system') {
       themePref = saved;
     }
+    const savedLogs = localStorage.getItem(LOGS_PREF_KEY);
+    if (savedLogs === 'true' || savedLogs === 'false') {
+      logsUserPref = savedLogs === 'true';
+    }
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     systemDark = mq.matches;
     const onMedia = (ev: MediaQueryListEvent) => { systemDark = ev.matches; };
     mq.addEventListener('change', onMedia);
 
+    const narrowMq = window.matchMedia('(max-width: 1140px)');
+    narrowViewport = narrowMq.matches;
+    const onNarrow = (ev: MediaQueryListEvent) => { narrowViewport = ev.matches; };
+    narrowMq.addEventListener('change', onNarrow);
+
     const off = Events.On(DevicetoolChanged, () => {
       void refresh().catch(reason => { error = failure(reason); });
+    });
+    const offProbe = Events.On(SerialBaudProbe, ev => {
+      const payload = ev.data;
+      if (!payload || payload.done) {
+        baudProbe = null;
+      } else {
+        baudProbe = payload;
+      }
     });
     window.addEventListener('keydown', handleKeydown);
     void refresh().catch(reason => { error = failure(reason); });
@@ -240,7 +279,9 @@
     return () => {
       mounted = false;
       off();
+      offProbe();
       mq.removeEventListener('change', onMedia);
+      narrowMq.removeEventListener('change', onNarrow);
       window.removeEventListener('keydown', handleKeydown);
     };
   });
@@ -287,13 +328,23 @@
         </span>
       {/if}
     {/if}
+    <button
+      type="button"
+      class="small-btn"
+      onclick={toggleLogs}
+      aria-expanded={logsOpen}
+      aria-controls="log-panel"
+      title={logsOpen ? '收起右侧实时日志栏' : '展开右侧实时日志栏'}
+    >
+      {logsOpen ? '收起日志' : '展开日志'}
+    </button>
     <button class="small-btn" onclick={cycleTheme} title="切换亮色 / 暗色 / 跟随系统（Ctrl+T）">
       {themeLabel(themePref)}
     </button>
   </div>
 </header>
 
-<div class="workspace">
+<div class="workspace" class:logs-collapsed={!logsOpen}>
   <aside class="devices" aria-label="设备列表">
     <div class="rail-header">
       <h2>设备列表</h2>
@@ -321,9 +372,13 @@
         >
           <span class="device-label">
             <strong>{item.Product === 'slam' ? 'SLAM' : 'USBHost'}</strong>
-            <span class="badge" class:app-mode={mode === 'app'} class:boot-mode={mode === 'boot'}>
-              {!active && item.Port ? '待探测' : modeName(mode)}
-            </span>
+            {#if baudProbe && !baudProbe.done && baudProbe.key === item.Key}
+              <span class="badge badge-info">匹配波特率</span>
+            {:else}
+              <span class="badge" class:app-mode={mode === 'app'} class:boot-mode={mode === 'boot'}>
+                {!active && item.Port ? '待探测' : modeName(mode)}
+              </span>
+            {/if}
           </span>
           <span class="device-path mono">{item.Port || item.SerialNumber || item.Name}</span>
           {#if active && device}
@@ -398,6 +453,9 @@
           <button class="small-btn" disabled={busy} onclick={() => perform(Service.ResumeReceive)}>恢复接收</button>
         </div>
       {/if}
+      {#if baudProbe && !baudProbe.done}
+        <BaudProbePanel probe={baudProbe} />
+      {/if}
       {#if blocked && tab.id !== 'upgrade'}
         <div class="notice warn-panel">
           <span>{snapshot.Upgrade.Status === 'unknown' ? '升级 COMMIT 结果未知，请核对' : '设备升级待核对'}</span>
@@ -427,8 +485,12 @@
         {/key}
       {:else if !device}
         <section class="panel welcome">
-          <h3>未检测到已连接设备</h3>
-          <p class="muted">在左侧选择 USB 设备或串口，然后点击连接。</p>
+          <h3>{devices.length > 0 ? '尚未连接设备' : '未检测到已连接设备'}</h3>
+          <p class="muted">
+            {devices.length > 0
+              ? `左侧已扫描到 ${devices.length} 个设备或串口，请在左侧列表选择目标并点击「连接设备」。`
+              : '在左侧选择 USB 设备或串口，然后点击连接。'}
+          </p>
           <div class="connection-help">
             <div>
               <strong>SLAM <span class="mono muted">USB 0xCAFE</span></strong>
@@ -515,8 +577,9 @@
       </div>
       <div class="statusbar-group">
         {#if snapshot.Debug.HasFirmwareDropped}
-          <span class:warn={snapshot.Debug.FirmwareEventsDropped > 0} class="mono">
-            固件丢弃 (0x40): {snapshot.Debug.FirmwareEventsDropped}
+          <span class:warn={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0} class="mono">
+            本次连接丢弃 {snapshot.Debug.FirmwareEventsDroppedSinceConnect}
+            <small class="muted">开机累计 {snapshot.Debug.FirmwareEventsDropped}</small>
           </span>
         {/if}
         {#if snapshot.Debug.Unlocked}
@@ -530,9 +593,12 @@
     entries={logs}
     {dropped}
     firmwareDropped={snapshot.Debug.FirmwareEventsDropped}
+    firmwareDroppedSinceConnect={snapshot.Debug.FirmwareEventsDroppedSinceConnect}
     hasFirmwareDropped={snapshot.Debug.HasFirmwareDropped}
     supported={appLogs}
     {exporting}
+    open={logsOpen}
+    oncollapse={() => setLogsOpen(false)}
     onclear={clearLogs}
     onexport={exportLogs}
   />

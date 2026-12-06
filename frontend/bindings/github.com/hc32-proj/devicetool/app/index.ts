@@ -6,6 +6,10 @@ export {
     Service
 };
 
+export {
+    UpgradeStep
+} from "./models.js";
+
 export type {
     AdminKeyInfo,
     AdminState,
@@ -24,6 +28,8 @@ export type {
     RTCMSnapshot,
     RTCMTypeRow,
     RegisterReadResult,
+    SerialBaudCandidate,
+    SerialBaudProbeEvent,
     SlotInfoSnapshot,
     SlotView,
     State,
@@ -31,5 +37,6 @@ export type {
     USBPortView,
     UnknownTLVView,
     UnlockResult,
+    UpgradeLogEntry,
     UpgradeState
 } from "./models.js";

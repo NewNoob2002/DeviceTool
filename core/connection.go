@@ -34,11 +34,12 @@ type RTCMRecordingStats struct {
 
 // TelemetryState 记录最近一次从遥测（TLV 0x01 / 0x40）或日志事件观测到的设备运行时间与固件事件丢弃计数。
 type TelemetryState struct {
-	UptimeMs              uint32
-	HasUptime             bool
-	DebugEventsDropped    uint32
-	HasDebugEventsDropped bool
-	UpdatedAt             time.Time
+	UptimeMs                       uint32
+	HasUptime                      bool
+	DebugEventsDropped             uint32
+	DebugEventsDroppedSinceConnect uint32
+	HasDebugEventsDropped          bool
+	UpdatedAt                      time.Time
 }
 
 // Event 承载设备 DBG1 事件、安装进度或被动接收状态变化。数据按只读使用。
@@ -77,8 +78,11 @@ type Connection struct {
 	recStartedAt time.Time
 	recErr       error
 
-	telMu sync.Mutex
-	tel   TelemetryState
+	telMu              sync.Mutex
+	tel                TelemetryState
+	dropBaseline       uint32
+	telemetryUptime    uint32
+	hasTelemetryUptime bool
 
 	mu        sync.Mutex
 	closed    bool
@@ -104,6 +108,21 @@ func (c *Connection) sessionOptions() session.Options {
 				c.recordLogUptime(ev.UptimeMs)
 			}
 			c.publish(Event{Debug: &ev})
+		},
+		OnDBG1Response: func(cmd dbg1.Command, body []byte) {
+			switch cmd {
+			case dbg1.CmdTelemetryGet, dbg1.CmdStats:
+				if fields, err := dbg1.DecodeTLVs(body); err == nil {
+					c.recordTelemetryFields(fields)
+				}
+			case dbg1.CmdClearStats:
+				c.telMu.Lock()
+				c.dropBaseline = 0
+				c.tel.DebugEventsDropped = 0
+				c.tel.DebugEventsDroppedSinceConnect = 0
+				c.tel.UpdatedAt = time.Now()
+				c.telMu.Unlock()
+			}
 		},
 		OnPassiveReceiveChanged: func(enabled bool, err error) {
 			c.passive.Store(enabled)
@@ -148,11 +167,23 @@ func (c *Connection) recordTelemetryFields(fields []dbg1.TLV) {
 	c.telMu.Lock()
 	defer c.telMu.Unlock()
 	if meta.HasUptime {
+		// 日志入队时间可能早于已收到的遥测，只比较遥测中的 uptime。
+		if c.hasTelemetryUptime && meta.UptimeMs < c.telemetryUptime {
+			c.tel.HasDebugEventsDropped = false
+			c.tel.DebugEventsDropped = 0
+			c.tel.DebugEventsDroppedSinceConnect = 0
+		}
+		c.telemetryUptime = meta.UptimeMs
+		c.hasTelemetryUptime = true
 		c.tel.UptimeMs = meta.UptimeMs
 		c.tel.HasUptime = true
 	}
 	if meta.HasDebugEventsDropped {
+		if !c.tel.HasDebugEventsDropped || meta.DebugEventsDropped < c.tel.DebugEventsDropped {
+			c.dropBaseline = meta.DebugEventsDropped
+		}
 		c.tel.DebugEventsDropped = meta.DebugEventsDropped
+		c.tel.DebugEventsDroppedSinceConnect = meta.DebugEventsDropped - c.dropBaseline
 		c.tel.HasDebugEventsDropped = true
 	}
 	c.tel.UpdatedAt = time.Now()
@@ -510,13 +541,7 @@ func (c *Connection) RequestDBG1(ctx context.Context, cmd dbg1.Command, payload 
 	if c.debug == nil {
 		return nil, session.ErrCapability
 	}
-	body, err := c.debug.RequestDBG1(ctx, cmd, payload)
-	if err == nil && (cmd == dbg1.CmdTelemetryGet || cmd == dbg1.CmdStats) {
-		if fields, decErr := dbg1.DecodeTLVs(body); decErr == nil {
-			c.recordTelemetryFields(fields)
-		}
-	}
-	return body, err
+	return c.debug.RequestDBG1(ctx, cmd, payload)
 }
 
 // Telemetry 读取一次 DBG1 TELEMETRY_GET 遥测 TLV，并更新连接的设备运行时间与事件丢弃计数。
@@ -529,7 +554,6 @@ func (c *Connection) Telemetry(ctx context.Context) ([]dbg1.TLV, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.recordTelemetryFields(fields)
 	return fields, nil
 }
 
@@ -543,7 +567,6 @@ func (c *Connection) Stats(ctx context.Context) ([]dbg1.TLV, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.recordTelemetryFields(fields)
 	return fields, nil
 }
 

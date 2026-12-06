@@ -1,6 +1,13 @@
 <script lang="ts">
   import type { ConfigWriteResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
   import type { ConfigEntry } from '../bindings/github.com/hc32-proj/devicetool/core/protocol/dbg1/models';
+  import {
+    configUnitText,
+    isNumericConfigInput,
+    validateConfigDraft,
+    validateNumericConfigInput,
+    validatePortSelectVidPid,
+  } from './configValidation';
 
   let {
     state: snapshot,
@@ -37,6 +44,7 @@
   const uartBaudPresets = [9600, 19200, 38400, 57600, 115200, 230400];
 
   let draft = $state<Record<number, number>>({});
+  let rawText = $state<Record<number, string>>({});
   let portMode = $state<'first' | 'hub' | 'vidpid'>('first');
   let portHubNum = $state(1);
   let portVidHex = $state('1A86');
@@ -68,15 +76,29 @@
   }
 
   $effect(() => {
-    // 仅在加载到新配置表时初始化草稿。
+    // 仅在加载到新配置表时初始化草稿与数字输入原文。
     const next: Record<number, number> = {};
-    for (const e of entries) next[e.Key] = e.Current;
+    const nextRaw: Record<number, string> = {};
+    for (const e of entries) {
+      next[e.Key] = e.Current;
+      nextRaw[e.Key] = String(e.Current);
+    }
     draft = next;
+    rawText = nextRaw;
     initPortSelectFromValue(next[9] ?? 0);
   });
 
   function setDraft(key: number, value: number) {
     draft = { ...draft, [key]: value };
+    rawText = { ...rawText, [key]: String(value) };
+  }
+
+  function setNumericInput(entry: ConfigEntry, text: string) {
+    rawText = { ...rawText, [entry.Key]: text };
+    const res = validateNumericConfigInput(text, entry, configUnitText(entry, isUSBHost));
+    if (res.value !== null) {
+      draft = { ...draft, [entry.Key]: res.value };
+    }
   }
 
   function syncPortSelect(mode: 'first' | 'hub' | 'vidpid', hubNum: number, vidHex: string, pidHex: string) {
@@ -89,14 +111,21 @@
     } else if (mode === 'hub') {
       setDraft(9, Math.min(4, Math.max(1, hubNum)));
     } else {
-      const vid = parseInt(vidHex.replace(/^0x/i, ''), 16);
-      const pid = parseInt(pidHex.replace(/^0x/i, ''), 16);
-      if (Number.isInteger(vid) && vid > 0 && vid <= 0xffff && Number.isInteger(pid) && pid >= 0 && pid <= 0xffff) {
-        const packed = ((vid << 16) | pid) | 0; // 转回 int32 线编码
-        setDraft(9, packed);
+      const vp = validatePortSelectVidPid(vidHex, pidHex);
+      if (vp.valid && vp.packed !== null) {
+        setDraft(9, vp.packed);
       }
     }
   }
+
+  const validation = $derived(
+    validateConfigDraft(entries, rawText, draft, {
+      isUSBHost,
+      portMode,
+      portVidHex,
+      portPidHex,
+    }),
+  );
 
   const dirtyChanges = $derived.by(() => {
     const list: { key: number; value: number }[] = [];
@@ -109,18 +138,35 @@
     return list;
   });
 
-  const usbExceedsUart = $derived(isUSBHost && (draft[2] ?? 0) > (draft[10] ?? 115200));
+  const hasUnsavedEdits = $derived.by(() => {
+    if (dirtyChanges.length > 0 || validation.hasErrors) return true;
+    for (const e of entries) {
+      if (isNumericConfigInput(e, isUSBHost) && rawText[e.Key] !== undefined && rawText[e.Key].trim() !== String(e.Current)) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  const usbExceedsUart = $derived(
+    isUSBHost && !validation.errors[2] && !validation.errors[10] && (draft[2] ?? 0) > (draft[10] ?? 115200),
+  );
 
   function discard() {
     const next: Record<number, number> = {};
-    for (const e of entries) next[e.Key] = e.Current;
+    const nextRaw: Record<number, string> = {};
+    for (const e of entries) {
+      next[e.Key] = e.Current;
+      nextRaw[e.Key] = String(e.Current);
+    }
     draft = next;
+    rawText = nextRaw;
     initPortSelectFromValue(next[9] ?? 0);
     saveMessage = '';
   }
 
   async function saveAll() {
-    if (dirtyChanges.length === 0 || !unlocked || busy) return;
+    if (dirtyChanges.length === 0 || validation.hasErrors || !unlocked || busy) return;
     const touchedUart = dirtyChanges.some(c => c.key === 10);
     baudReceiptWarning = false;
     uartBaudSavedNotice = false;
@@ -192,8 +238,13 @@
     </div>
     <div class="actions" style="margin-top: 0;">
       <button class="small-btn" onclick={onreload} disabled={busy || loading}>{loading ? '读取中…' : '重新读取'}</button>
-      <button class="small-btn" onclick={discard} disabled={busy || dirtyChanges.length === 0} title={dirtyChanges.length === 0 ? '当前没有未保存修改' : undefined}>放弃修改</button>
-      <button class="primary small-btn" onclick={saveAll} disabled={busy || !unlocked || dirtyChanges.length === 0} title={!unlocked ? '请先在上方解锁维护模式' : dirtyChanges.length === 0 ? '当前没有未保存修改' : undefined}>
+      <button class="small-btn" onclick={discard} disabled={busy || !hasUnsavedEdits} title={!hasUnsavedEdits ? '当前没有未保存修改' : undefined}>放弃修改</button>
+      <button
+        class="primary small-btn"
+        onclick={saveAll}
+        disabled={busy || !unlocked || dirtyChanges.length === 0 || validation.hasErrors}
+        title={!unlocked ? '请先在上方解锁维护模式' : validation.hasErrors ? `请先修正 ${validation.errorCount} 项标红的非法输入` : dirtyChanges.length === 0 ? '当前没有未保存修改' : undefined}
+      >
         保存修改{dirtyChanges.length ? ` (${dirtyChanges.length})` : ''}
       </button>
       <button class="danger small-btn" onclick={() => { confirmingReset = true; }} disabled={busy || !unlocked} title={!unlocked ? '请先在上方解锁维护模式' : undefined}>恢复默认…</button>
@@ -282,30 +333,37 @@
                   <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(1, 1)}>fixed (1)</button>
                 </div>
               {:else if k === 2 || k === 10}
-                <div class="toolbar-group">
-                  <input
-                    class="mono"
-                    type="number"
-                    aria-label={entry.Name}
-                    min={entry.Min}
-                    max={entry.Max}
-                    value={val}
-                    disabled={!unlocked || busy}
-                    oninput={e => setDraft(k, Number((e.currentTarget as HTMLInputElement).value))}
-                    style="width: 112px;"
-                  />
-                  <span class="subtle mono">bps</span>
-                  <select
-                    aria-label={`${entry.Name} 快捷档位`}
-                    disabled={!unlocked || busy}
-                    value={(k === 2 ? usbBaudPresets : uartBaudPresets).includes(val) ? String(val) : ''}
-                    onchange={e => { const v = Number((e.currentTarget as HTMLSelectElement).value); if (v) setDraft(k, v); }}
-                  >
-                    <option value="">快捷档位</option>
-                    {#each (k === 2 ? usbBaudPresets : uartBaudPresets) as b (b)}
-                      <option value={String(b)}>{b}</option>
-                    {/each}
-                  </select>
+                <div class="cfg-input-stack">
+                  <div class="toolbar-group">
+                    <input
+                      class="mono"
+                      class:input-invalid={!!validation.errors[k]}
+                      type="number"
+                      aria-label={entry.Name}
+                      aria-invalid={!!validation.errors[k]}
+                      min={entry.Min}
+                      max={entry.Max}
+                      value={rawText[k] ?? String(val)}
+                      disabled={!unlocked || busy}
+                      oninput={e => setNumericInput(entry, (e.currentTarget as HTMLInputElement).value)}
+                      style="width: 112px;"
+                    />
+                    <span class="subtle mono">bps</span>
+                    <select
+                      aria-label={`${entry.Name} 快捷档位`}
+                      disabled={!unlocked || busy}
+                      value={!validation.errors[k] && (k === 2 ? usbBaudPresets : uartBaudPresets).includes(val) ? String(val) : ''}
+                      onchange={e => { const v = Number((e.currentTarget as HTMLSelectElement).value); if (v) setDraft(k, v); }}
+                    >
+                      <option value="">快捷档位</option>
+                      {#each (k === 2 ? usbBaudPresets : uartBaudPresets) as b (b)}
+                        <option value={String(b)}>{b}</option>
+                      {/each}
+                    </select>
+                  </div>
+                  {#if validation.errors[k]}
+                    <span class="field-err">{validation.errors[k]}</span>
+                  {/if}
                 </div>
               {:else if k === 3}
                 <div class="segmented" role="group" aria-label={entry.Name}>
@@ -347,30 +405,35 @@
                   {/each}
                 </div>
               {:else if k === 9}
-                <div class="toolbar-group">
-                  <select
-                    aria-label="usb.port_select 模式"
-                    disabled={!unlocked || busy}
-                    value={portMode}
-                    onchange={e => syncPortSelect((e.currentTarget as HTMLSelectElement).value as 'first' | 'hub' | 'vidpid', portHubNum, portVidHex, portPidHex)}
-                  >
-                    <option value="first">first (0)</option>
-                    <option value="hub">hub_port (1..4)</option>
-                    <option value="vidpid">vid_pid (XXXX:YYYY)</option>
-                  </select>
-                  {#if portMode === 'hub'}
+                <div class="cfg-input-stack">
+                  <div class="toolbar-group">
                     <select
-                      aria-label="usb.port_select Hub 端口号"
+                      aria-label="usb.port_select 模式"
                       disabled={!unlocked || busy}
-                      value={String(portHubNum)}
-                      onchange={e => syncPortSelect('hub', Number((e.currentTarget as HTMLSelectElement).value), portVidHex, portPidHex)}
+                      value={portMode}
+                      onchange={e => syncPortSelect((e.currentTarget as HTMLSelectElement).value as 'first' | 'hub' | 'vidpid', portHubNum, portVidHex, portPidHex)}
                     >
-                      {#each [1, 2, 3, 4] as p (p)}<option value={String(p)}>Port {p}</option>{/each}
+                      <option value="first">first (0)</option>
+                      <option value="hub">hub_port (1..4)</option>
+                      <option value="vidpid">vid_pid (XXXX:YYYY)</option>
                     </select>
-                  {:else if portMode === 'vidpid'}
-                    <input class="mono" aria-label="usb.port_select VID" style="width: 68px;" maxlength="4" value={portVidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, (e.currentTarget as HTMLInputElement).value, portPidHex)} placeholder="VID" />
-                    <span>:</span>
-                    <input class="mono" aria-label="usb.port_select PID" style="width: 68px;" maxlength="4" value={portPidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, portVidHex, (e.currentTarget as HTMLInputElement).value)} placeholder="PID" />
+                    {#if portMode === 'hub'}
+                      <select
+                        aria-label="usb.port_select Hub 端口号"
+                        disabled={!unlocked || busy}
+                        value={String(portHubNum)}
+                        onchange={e => syncPortSelect('hub', Number((e.currentTarget as HTMLSelectElement).value), portVidHex, portPidHex)}
+                      >
+                        {#each [1, 2, 3, 4] as p (p)}<option value={String(p)}>Port {p}</option>{/each}
+                      </select>
+                    {:else if portMode === 'vidpid'}
+                      <input class="mono" class:input-invalid={!!validation.errors[9]} aria-invalid={!!validation.errors[9]} aria-label="usb.port_select VID" style="width: 68px;" maxlength="4" value={portVidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, (e.currentTarget as HTMLInputElement).value, portPidHex)} placeholder="VID" />
+                      <span>:</span>
+                      <input class="mono" class:input-invalid={!!validation.errors[9]} aria-invalid={!!validation.errors[9]} aria-label="usb.port_select PID" style="width: 68px;" maxlength="4" value={portPidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, portVidHex, (e.currentTarget as HTMLInputElement).value)} placeholder="PID" />
+                    {/if}
+                  </div>
+                  {#if validation.errors[9]}
+                    <span class="field-err">{validation.errors[9]}</span>
                   {/if}
                 </div>
               {:else if k === 11}
@@ -380,19 +443,26 @@
                   {/each}
                 </div>
               {:else}
-                <div class="toolbar-group">
-                  <input
-                    class="mono"
-                    type="number"
-                    aria-label={entry.Name}
-                    min={entry.Min}
-                    max={entry.Max}
-                    value={val}
-                    disabled={!unlocked || busy}
-                    oninput={e => setDraft(k, Number((e.currentTarget as HTMLInputElement).value))}
-                    style="width: 120px;"
-                  />
-                  {#if unitLabel(entry.Unit) || k === 12}<span class="subtle mono">{unitLabel(entry.Unit) || 'ms'}</span>{/if}
+                <div class="cfg-input-stack">
+                  <div class="toolbar-group">
+                    <input
+                      class="mono"
+                      class:input-invalid={!!validation.errors[k]}
+                      type="number"
+                      aria-label={entry.Name}
+                      aria-invalid={!!validation.errors[k]}
+                      min={entry.Min}
+                      max={entry.Max}
+                      value={rawText[k] ?? String(val)}
+                      disabled={!unlocked || busy}
+                      oninput={e => setNumericInput(entry, (e.currentTarget as HTMLInputElement).value)}
+                      style="width: 120px;"
+                    />
+                    {#if unitLabel(entry.Unit) || k === 12}<span class="subtle mono">{unitLabel(entry.Unit) || 'ms'}</span>{/if}
+                  </div>
+                  {#if validation.errors[k]}
+                    <span class="field-err">{validation.errors[k]}</span>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -437,19 +507,26 @@
               {/each}
             </div>
           {:else}
-            <div class="toolbar-group">
-              <input
-                class="mono"
-                type="number"
-                aria-label={entry.Name}
-                min={entry.Min}
-                max={entry.Max}
-                value={val}
-                disabled={!unlocked || busy}
-                oninput={e => setDraft(entry.Key, Number((e.currentTarget as HTMLInputElement).value))}
-                style="width: 120px;"
-              />
-              {#if unitLabel(entry.Unit)}<span class="subtle mono">{unitLabel(entry.Unit)}</span>{/if}
+            <div class="cfg-input-stack">
+              <div class="toolbar-group">
+                <input
+                  class="mono"
+                  class:input-invalid={!!validation.errors[entry.Key]}
+                  type="number"
+                  aria-label={entry.Name}
+                  aria-invalid={!!validation.errors[entry.Key]}
+                  min={entry.Min}
+                  max={entry.Max}
+                  value={rawText[entry.Key] ?? String(val)}
+                  disabled={!unlocked || busy}
+                  oninput={e => setNumericInput(entry, (e.currentTarget as HTMLInputElement).value)}
+                  style="width: 120px;"
+                />
+                {#if unitLabel(entry.Unit)}<span class="subtle mono">{unitLabel(entry.Unit)}</span>{/if}
+              </div>
+              {#if validation.errors[entry.Key]}
+                <span class="field-err">{validation.errors[entry.Key]}</span>
+              {/if}
             </div>
           {/if}
         </div>

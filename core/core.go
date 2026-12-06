@@ -78,6 +78,8 @@ type ConnectOptions struct {
 	SkipDBG1 bool
 	// ExpectedDeviceSerial 用于跨复位连接时核对同一设备。
 	ExpectedDeviceSerial string
+	// OnBaudProbe 为可选的 RS232 自动波特率逐候选探测回调。
+	OnBaudProbe func(baud.ProbeEvent)
 }
 
 // Device 为连接时协商得到的产品快照。模式或身份变化后重新连接刷新。
@@ -150,7 +152,7 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	}()
 
 	if auto {
-		match, err := baud.Match(ctx, tr, baud.Options{LastBaud: last})
+		match, err := baud.Match(ctx, tr, baud.Options{LastBaud: last, OnProbe: opts.OnBaudProbe})
 		if err != nil {
 			return nil, err
 		}

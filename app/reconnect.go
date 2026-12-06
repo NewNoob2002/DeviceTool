@@ -32,6 +32,10 @@ func (s *Service) setBusy(message string) {
 }
 
 func (s *Service) switchMode(ctx context.Context, mode product.Mode) error {
+	return s.switchModeWithHook(ctx, mode, nil)
+}
+
+func (s *Service) switchModeWithHook(ctx context.Context, mode product.Mode, onReconnecting func()) error {
 	if s.conn == nil {
 		return errors.New("请先连接设备")
 	}
@@ -61,6 +65,9 @@ func (s *Service) switchMode(ctx context.Context, mode product.Mode) error {
 	}
 	if err := s.detach(); err != nil {
 		s.note("WARN", err.Error())
+	}
+	if onReconnecting != nil {
+		onReconnecting()
 	}
 	s.setBusy("正在等待 " + string(mode) + " 重连")
 	if err := s.reconnect(ctx, d, mode); err != nil {
@@ -106,13 +113,23 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 				}
 			}
 			probeTimeout := 4 * time.Second
-			if c.Product == product.USBHost && !options.CatchBootWindow && options.BaudRate == 0 {
-				// 自动匹配先监听所有候选波特率，再主动发 HELLO。
-				probeTimeout = 12 * time.Second
+			var tracker *baudProbeTracker
+			if c.Product == product.USBHost && (options.CatchBootWindow || options.BaudRate == 0) {
+				tracker = s.newBaudProbeTracker(key(c), c.Port)
+				if options.CatchBootWindow {
+					tracker.startBootWindow()
+				} else {
+					// 自动匹配先监听所有候选波特率，再主动发 HELLO。
+					probeTimeout = 12 * time.Second
+					options.OnBaudProbe = tracker.onProbe
+				}
 			}
 			probe, finish := context.WithTimeout(ctx, probeTimeout)
 			conn, err := s.client.Connect(probe, c, options)
 			finish()
+			if tracker != nil {
+				tracker.finish(conn, err)
+			}
 			if err != nil {
 				lastErr = err
 				continue
@@ -124,7 +141,6 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 			}
 			s.attach(conn)
 			s.refreshInfo(ctx, conn)
-			s.enableLogs(conn)
 			return nil
 		}
 		wait := time.NewTimer(300 * time.Millisecond)

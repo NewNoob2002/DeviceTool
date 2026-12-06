@@ -80,10 +80,11 @@
     <div class="toolbar-group">
       <span
         class="badge"
-        class:badge-warn={snapshot.Debug.HasFirmwareDropped && snapshot.Debug.FirmwareEventsDropped > 0}
+        class:badge-warn={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0}
         title="来自遥测 TLV 0x40：EasyLogger IN 事件丢弃与日志环形缓冲溢出之和"
       >
-        固件丢弃 (TLV 0x40)：{snapshot.Debug.HasFirmwareDropped ? snapshot.Debug.FirmwareEventsDropped : '未拉取'}
+        本次连接丢弃 {snapshot.Debug.HasFirmwareDropped ? snapshot.Debug.FirmwareEventsDroppedSinceConnect : '—'}
+        {#if snapshot.Debug.HasFirmwareDropped}<small class="muted">开机累计 {snapshot.Debug.FirmwareEventsDropped}</small>{/if}
       </span>
     </div>
   </div>

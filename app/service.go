@@ -13,7 +13,9 @@ import (
 
 	"github.com/hc32-proj/devicetool/core"
 	"github.com/hc32-proj/devicetool/core/product"
+	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
 	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"github.com/hc32-proj/devicetool/core/session"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -78,6 +80,7 @@ type Service struct {
 	preferredBaud   int
 	prepared        *firmware
 	noPendingSerial string
+	debugStreams    map[string]debugStreamSetting // Service 生命周期内按设备序列号保存。
 
 	logs          []LogEntry
 	logSequence   int
@@ -89,6 +92,10 @@ type Service struct {
 	unlockTimeoutSec  uint16
 	rtcmRecFile       *os.File
 	rtcmRecPath       string
+	onBaudProbe       func(SerialBaudProbeEvent)
+	upgradeStartedAt  time.Time
+	upgradeStageSince time.Time
+	upgradeLastStage  session.InstallStage
 }
 
 func New() (*Service, error) {
@@ -143,7 +150,17 @@ func (s *Service) ServiceShutdown() error {
 func (s *Service) Snapshot() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.state
+	snap := s.state
+	if s.conn != nil {
+		tel := s.conn.TelemetryState()
+		snap.Debug.FirmwareEventsDropped = tel.DebugEventsDropped
+		snap.Debug.FirmwareEventsDroppedSinceConnect = tel.DebugEventsDroppedSinceConnect
+		snap.Debug.HasFirmwareDropped = tel.HasDebugEventsDropped
+	}
+	if len(s.state.Upgrade.Logs) > 0 {
+		snap.Upgrade.Logs = append([]UpgradeLogEntry(nil), s.state.Upgrade.Logs...)
+	}
+	return snap
 }
 
 func key(c core.Candidate) string {
@@ -229,7 +246,20 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 	defer cancel()
-	conn, err := s.client.Connect(ctx, candidate, core.ConnectOptions{BaudRate: baud, CatchBootWindow: catchBoot})
+	opts := core.ConnectOptions{BaudRate: baud, CatchBootWindow: catchBoot}
+	var tracker *baudProbeTracker
+	if candidate.Product == product.USBHost && (catchBoot || baud == 0) {
+		tracker = s.newBaudProbeTracker(candidateKey, candidate.Port)
+		if catchBoot {
+			tracker.startBootWindow()
+		} else {
+			opts.OnBaudProbe = tracker.onProbe
+		}
+	}
+	conn, err := s.client.Connect(ctx, candidate, opts)
+	if tracker != nil {
+		tracker.finish(conn, err)
+	}
 	if err != nil {
 		s.note("ERROR", "连接失败："+err.Error())
 		return err
@@ -240,7 +270,6 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 	s.attach(conn)
 	s.loadUpgradeGuard(conn.Device())
 	s.refreshInfo(ctx, conn)
-	s.enableLogs(conn)
 	return nil
 }
 
@@ -286,7 +315,7 @@ func (s *Service) ResumeReceive() error {
 	s.state.ReceiveError = ""
 	s.dirty = true
 	s.mu.Unlock()
-	s.enableLogs(s.conn)
+	s.restoreDebugStream(s.conn)
 	return nil
 }
 
@@ -305,6 +334,9 @@ func (s *Service) attach(conn *core.Connection) {
 	s.state.SlotsError = ""
 	s.state.Telemetry = nil
 	s.state.Debug = DebugState{StreamPeriodMs: 1000}
+	if setting, ok := s.debugStreams[d.SerialNumber]; ok {
+		s.state.Debug.StreamPeriodMs = setting.periodMs
+	}
 	s.unlockTimeoutSec = 0
 	s.adminHasChallenge = false
 	s.adminChallenge = [fwup.AdminChallengeSize]byte{}
@@ -319,6 +351,19 @@ func (s *Service) attach(conn *core.Connection) {
 	}
 	s.mu.Unlock()
 	go s.consume(conn, sub)
+	s.restoreDebugStream(conn)
+	if d.DBG1.Capabilities&dbg1.CapTelemetry != 0 && d.DebugError == "" {
+		ctx, cancel := context.WithTimeout(s.ctx, time.Second)
+		defer cancel()
+		fields, err := conn.Telemetry(ctx)
+		if err == nil {
+			s.mu.Lock()
+			if s.state.Telemetry == nil {
+				s.applyTelemetryLocked(fields, time.Now())
+			}
+			s.mu.Unlock()
+		}
+	}
 }
 
 func (s *Service) detach() error {

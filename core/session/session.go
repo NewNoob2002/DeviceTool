@@ -90,6 +90,7 @@ type Options struct {
 	ForeignSessionWait      time.Duration
 	OnBypass                func([]byte)
 	OnDBG1Event             func(dbg1.Event)
+	OnDBG1Response          func(dbg1.Command, []byte) // 按线序交付成功响应，与事件使用同一会话线程。
 	OnFramingError          func(error)
 	PassiveReceive          bool                          // 空闲时持续分发事件和旁路数据，默认关闭
 	OnReceiveError          func(error)                   // 空闲读取出错并停用被动模式时通知
@@ -847,13 +848,15 @@ func (s *Session) sendAndAwaitDBG1(ctx context.Context, reqBytes []byte, cmd dbg
 		if readErr != nil {
 			frames = append(frames, s.parser.Flush()...)
 		}
-		for _, ff := range s.dispatchEvents(frames) {
+		for i, ff := range frames {
 			if ff.Kind != framing.KindDBG1 || (ff.Flags != dbg1.FlagResponse && ff.Flags != dbg1.FlagErrorResponse) {
 				continue
 			}
 			if int32(ff.Sequence-seq) < 0 {
 				continue
 			}
+			s.dispatchEvents(frames[:i+1])
+			defer s.dispatchEvents(frames[i+1:])
 			if ff.Sequence != seq || dbg1.Command(ff.Command) != cmd {
 				return nil, fmt.Errorf("%w: got %s sequence %d, want %s sequence %d",
 					dbg1.ErrInvalidFrame, dbg1.Command(ff.Command), ff.Sequence, cmd, seq)
@@ -869,8 +872,12 @@ func (s *Session) sendAndAwaitDBG1(ctx context.Context, reqBytes []byte, cmd dbg
 			if status != dbg1.StatusOK {
 				return nil, &dbg1.DeviceError{Command: cmd, Status: status}
 			}
+			if s.opts.OnDBG1Response != nil {
+				s.opts.OnDBG1Response(cmd, body)
+			}
 			return body, nil
 		}
+		s.dispatchEvents(frames)
 		if readErr != nil {
 			return nil, readErr
 		}

@@ -35,6 +35,34 @@ type Result struct {
 	Evidence Evidence
 }
 
+// ProbePhase 表示 RS232 波特率自动匹配的当前阶段。
+type ProbePhase string
+
+const (
+	PhasePassive ProbePhase = "passive"
+	PhaseActive  ProbePhase = "active"
+)
+
+// CandidateStatus 表示单个候选波特率的探测状态。
+type CandidateStatus string
+
+const (
+	CandidatePending CandidateStatus = "pending"
+	CandidateProbing CandidateStatus = "probing"
+	CandidateFailed  CandidateStatus = "failed"
+	CandidateMatched CandidateStatus = "matched"
+)
+
+// ProbeEvent 描述一次候选波特率探测的状态变更。
+type ProbeEvent struct {
+	Phase       ProbePhase
+	Candidates  []int
+	CurrentBaud int
+	Status      CandidateStatus
+	Evidence    Evidence
+	Reason      string
+}
+
 type Options struct {
 	// LastBaud 为最近验证的 App 波特率，0 表示没有记录。
 	LastBaud       int
@@ -42,6 +70,8 @@ type Options struct {
 	HelloTimeout   time.Duration
 	// OnAttemptError 可记录某档的切换或通信错误，正常监听超时不回调。
 	OnAttemptError func(rate int, err error)
+	// OnProbe 为可选逐候选探测进度回调，不改变匹配算法与超时。
+	OnProbe func(ProbeEvent)
 }
 
 // Candidates 按设计 §4.3 返回去重后的探测顺序。
@@ -72,9 +102,21 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 	rates := Candidates(opts.LastBaud)
 	currentRate := tr.Info().BaudRate
 	for _, active := range []bool{false, true} {
+		phase := PhasePassive
+		if active {
+			phase = PhaseActive
+		}
 		for _, rate := range rates {
 			if err := ctx.Err(); err != nil {
 				return Result{}, err
+			}
+			if opts.OnProbe != nil {
+				opts.OnProbe(ProbeEvent{
+					Phase:       phase,
+					Candidates:  append([]int(nil), rates...),
+					CurrentBaud: rate,
+					Status:      CandidateProbing,
+				})
 			}
 			var evidence Evidence
 			var err error
@@ -107,7 +149,32 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 				failures = append(failures, fmt.Errorf("baud %d: %w", rate, err))
 			}
 			if evidence != "" {
+				if opts.OnProbe != nil {
+					opts.OnProbe(ProbeEvent{
+						Phase:       phase,
+						Candidates:  append([]int(nil), rates...),
+						CurrentBaud: rate,
+						Status:      CandidateMatched,
+						Evidence:    evidence,
+					})
+				}
 				return Result{BaudRate: rate, Evidence: evidence}, nil
+			}
+			if opts.OnProbe != nil {
+				reason := "无有效帧"
+				if active {
+					reason = "无应答"
+				}
+				if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+					reason = err.Error()
+				}
+				opts.OnProbe(ProbeEvent{
+					Phase:       phase,
+					Candidates:  append([]int(nil), rates...),
+					CurrentBaud: rate,
+					Status:      CandidateFailed,
+					Reason:      reason,
+				})
 			}
 		}
 	}

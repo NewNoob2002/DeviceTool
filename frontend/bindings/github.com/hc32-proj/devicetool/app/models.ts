@@ -98,6 +98,7 @@ export interface DebugState {
     "DeviceUptimeMs": number;
     "HasDeviceUptime": boolean;
     "FirmwareEventsDropped": number;
+    "FirmwareEventsDroppedSinceConnect": number;
     "HasFirmwareDropped": boolean;
 }
 
@@ -211,6 +212,30 @@ export interface RegisterReadResult {
     "Device": number;
     "StartReg": number;
     "Bytes": number[] | null;
+}
+
+/**
+ * SerialBaudCandidate 描述 RS232 自动波特率匹配中单个候选波特率胶囊的状态。
+ */
+export interface SerialBaudCandidate {
+    "baud": number;
+    "status": baud$0.CandidateStatus;
+    "evidence"?: baud$0.Evidence;
+    "reason"?: string;
+}
+
+/**
+ * SerialBaudProbeEvent 是 app 层推送给前端的 RS232 波特率自动匹配实时事件。
+ */
+export interface SerialBaudProbeEvent {
+    "key": string;
+    "port": string;
+    "phase": string;
+    "currentBaud": number;
+    "candidates": SerialBaudCandidate[] | null;
+    "evidence"?: baud$0.Evidence;
+    "error"?: string;
+    "done": boolean;
 }
 
 /**
@@ -347,9 +372,23 @@ export interface UnlockResult {
     "ExpiresUnixMs": number;
 }
 
+/**
+ * UpgradeLogEntry 记录固件升级过程中的关键协议帧与阶段耗时明细。
+ */
+export interface UpgradeLogEntry {
+    "Time": string;
+    "Step": UpgradeStep;
+    "Level": string;
+    "Message": string;
+    "ElapsedMs": number;
+}
+
 export interface UpgradeState {
     "Status": string;
     "Stage": session$0.InstallStage;
+    "Step": UpgradeStep;
+    "StartedInApp": boolean;
+    "Product": product$0.ID;
     "Message": string;
     "Serial": string;
     "Before": string;
@@ -357,4 +396,25 @@ export interface UpgradeState {
     "Observed": string;
     "Sent": number;
     "Total": number;
+    "StartedAtMs": number;
+    "Logs": UpgradeLogEntry[] | null;
 }
+
+/**
+ * UpgradeStep 描述 8 步升级流水线阶段（对齐 docs/ui_design.md §4.1）。
+ */
+export enum UpgradeStep {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    StepPrepareApp = "prepare_app",
+    StepEnterRecovery = "enter_recovery",
+    StepConnectBoot = "connect_boot",
+    StepVerifyBoot = "verify_boot",
+    StepBegin = "begin",
+    StepTransfer = "transfer",
+    StepVerifyCommit = "verify_commit",
+    StepReconnectApp = "reconnect_app",
+};

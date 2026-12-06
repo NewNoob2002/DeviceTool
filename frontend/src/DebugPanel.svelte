@@ -188,8 +188,11 @@
   }
 
   async function updateStream(nextPeriod: number, nextTel: boolean, nextLogs: boolean) {
-    periodMs = nextPeriod;
-    await runAction(() => Service.SetDebugStream(nextPeriod, nextTel, nextLogs));
+    const saved = await runAction(async () => {
+      await Service.SetDebugStream(nextPeriod, nextTel, nextLogs);
+      return true;
+    });
+    if (saved) periodMs = nextPeriod;
   }
 
   async function unlock() {
@@ -343,7 +346,11 @@
             type="checkbox"
             checked={dbg.TelemetryStreaming}
             disabled={busy || !canTelemetry}
-            onchange={e => updateStream(periodMs, (e.currentTarget as HTMLInputElement).checked, dbg.LogStreaming)}
+            onchange={e => {
+              const next = e.currentTarget.checked;
+              e.currentTarget.checked = dbg.TelemetryStreaming;
+              void updateStream(periodMs, next, dbg.LogStreaming);
+            }}
           />
           <span>遥测流 (bit0)</span>
         </label>
@@ -352,7 +359,11 @@
             type="checkbox"
             checked={dbg.LogStreaming}
             disabled={busy || !canLogs}
-            onchange={e => updateStream(periodMs, dbg.TelemetryStreaming, (e.currentTarget as HTMLInputElement).checked)}
+            onchange={e => {
+              const next = e.currentTarget.checked;
+              e.currentTarget.checked = dbg.LogStreaming;
+              void updateStream(periodMs, dbg.TelemetryStreaming, next);
+            }}
           />
           <span>日志流 (bit1)</span>
         </label>
@@ -360,11 +371,15 @@
           class="small-btn"
           aria-label="遥测推送周期"
           value={String(periodMs)}
-          disabled={busy || !canTelemetry}
+          disabled={busy || (!canTelemetry && !canLogs)}
           onchange={e => {
-            const p = Number((e.currentTarget as HTMLSelectElement).value);
-            periodMs = p;
-            if (dbg.TelemetryStreaming || dbg.LogStreaming) void updateStream(p, dbg.TelemetryStreaming, dbg.LogStreaming);
+            const next = Number(e.currentTarget.value);
+            if (dbg.TelemetryStreaming || dbg.LogStreaming) {
+              e.currentTarget.value = String(periodMs);
+              void updateStream(next, dbg.TelemetryStreaming, dbg.LogStreaming);
+            } else {
+              periodMs = next;
+            }
           }}
         >
           {#each [100, 250, 500, 1000, 2000, 5000] as ms (ms)}
@@ -407,8 +422,9 @@
       <span class="badge badge-info">
         设备 Uptime：{dbg.HasDeviceUptime ? `${formatUptime(dbg.DeviceUptimeMs)} (${dbg.DeviceUptimeMs} ms)` : '—'}
       </span>
-      <span class="badge" class:badge-warn={dbg.HasFirmwareDropped && dbg.FirmwareEventsDropped > 0}>
-        固件事件/日志丢弃 (TLV 0x40)：{dbg.HasFirmwareDropped ? dbg.FirmwareEventsDropped : '—'}
+      <span class="badge" class:badge-warn={dbg.FirmwareEventsDroppedSinceConnect > 0}>
+        本次连接丢弃 {dbg.HasFirmwareDropped ? dbg.FirmwareEventsDroppedSinceConnect : '—'}
+        {#if dbg.HasFirmwareDropped}<small class="muted">开机累计 {dbg.FirmwareEventsDropped}</small>{/if}
       </span>
       {#if tel?.HasLastResetCause}
         <span class="badge">复位原因：{hex(tel.LastResetCause, 4)}</span>
@@ -597,10 +613,10 @@
         <div class="kpi-value mono">{(tel?.USBErrors ?? 0).toLocaleString()}</div>
         <div class="kpi-sub">STALL / 控制请求拒绝累计</div>
       </div>
-      <div class="kpi-card" class:warning={dbg.HasFirmwareDropped && dbg.FirmwareEventsDropped > 0}>
-        <div class="kpi-label">调试/日志事件丢弃 (0x40)</div>
-        <div class="kpi-value mono">{dbg.HasFirmwareDropped ? dbg.FirmwareEventsDropped.toLocaleString() : '—'}</div>
-        <div class="kpi-sub">EasyLogger IN 丢弃 + 日志环溢出</div>
+      <div class="kpi-card" class:warning={dbg.FirmwareEventsDroppedSinceConnect > 0}>
+        <div class="kpi-label">本次连接丢弃 (0x40)</div>
+        <div class="kpi-value mono">{dbg.HasFirmwareDropped ? dbg.FirmwareEventsDroppedSinceConnect.toLocaleString() : '—'}</div>
+        <div class="kpi-sub">开机累计 {dbg.HasFirmwareDropped ? dbg.FirmwareEventsDropped.toLocaleString() : '—'}</div>
       </div>
     </div>
 
@@ -780,7 +796,11 @@
         <dt>主循环计数 (0x02)</dt><dd>{tel?.HasLoopCount ? tel.LoopCount.toLocaleString() : '—'}</dd>
         <dt>I2C 总线恢复 (0x42)</dt><dd>{tel?.HasI2CRecoveries ? tel.I2CRecoveries : '—'}</dd>
         <dt>USB 更新错误 (0x31) / 状态 (0x30)</dt><dd>{tel?.HasUSBUpdateErrors ? tel.USBUpdateErrors : '—'} / {tel?.HasUpdateState ? tel.UpdateManagerState : '—'}</dd>
-        <dt>事件/日志丢弃 (0x40)</dt><dd>{dbg.HasFirmwareDropped ? dbg.FirmwareEventsDropped : '—'}</dd>
+        <dt>本次连接丢弃 (0x40)</dt>
+        <dd class:warn={dbg.FirmwareEventsDroppedSinceConnect > 0}>
+          {dbg.HasFirmwareDropped ? dbg.FirmwareEventsDroppedSinceConnect : '—'}
+          {#if dbg.HasFirmwareDropped}<small class="muted">开机累计 {dbg.FirmwareEventsDropped}</small>{/if}
+        </dd>
         <dt>上次复位原因 (0x41)</dt>
         <dd>{tel?.HasLastResetCause ? `${hex(tel.LastResetCause, 4)} · ${decodeResetCause(tel.LastResetCause).join(', ')}` : '—'}</dd>
       </dl>

@@ -168,10 +168,13 @@ button.warn:hover:not(:disabled) { border-color: var(--status-warn); }
 
 /* 三栏工作区 */
 .workspace { display: grid; grid-template-columns: minmax(210px, 248px) minmax(0, 1fr) minmax(240px, 286px); min-height: 0; }
+.workspace.logs-collapsed { grid-template-columns: minmax(210px, 248px) minmax(0, 1fr); }
 .devices, .logs { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-surface); }
+.logs[hidden] { display: none; }
 .devices { border-right: 1px solid var(--border-subtle); background: var(--bg-canvas); }
 .logs { border-left: 1px solid var(--border-subtle); }
 .rail-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 12px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); }
+.rail-header-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .rail-header button, .log-actions button { font-size: 12px; min-height: 26px; padding: 2px 8px; }
 .rail-filter { display: flex; gap: 4px; padding: 8px 10px 4px; }
 .rail-filter button { flex: 1; min-height: 24px; padding: 2px 4px; font-size: 11px; }
@@ -252,6 +255,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-size: 12px; }
 .field label, .field-label { font-size: 12px; color: var(--text-secondary); }
 .field-hint { font-size: 11px; color: var(--text-muted); }
 .field-err { font-size: 11px; color: var(--status-err); }
+.cfg-input-stack { display: grid; gap: 4px; }
+input.input-invalid:not([type='checkbox']):not([type='radio']) { border-color: var(--status-err); background: var(--status-err-bg); }
 .segmented { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border-strong); border-radius: 4px; overflow: hidden; }
 .segmented button { border: 0; border-right: 1px solid var(--border-strong); border-radius: 0; min-height: 26px; padding: 2px 9px; font-size: 12px; background: var(--bg-elevated); }
 .segmented button:last-child { border-right: 0; }
@@ -315,12 +320,110 @@ table.data-table th.num-col, table.data-table td.num-col { text-align: right; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
 .confirm { display: flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 12px; }
 .confirm input { accent-color: var(--accent-primary); }
-.stages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 10px 0; padding: 0; list-style: none; }
-.stages li { border-top: 2px solid var(--border-strong); color: var(--text-secondary); padding-top: 5px; font-size: 12px; }
-.stages .complete { border-color: var(--status-ok); color: var(--status-ok); }
-.stages .current { border-color: var(--accent-fg); color: var(--accent-fg); }
+/* 升级 8 步流水线与协议明细日志 */
+.pipeline-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+@media (max-width: 1520px) {
+  .pipeline-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.pipeline-step {
+  border: 1px solid var(--border-subtle);
+  border-top: 2px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 7px 9px;
+  background: var(--bg-elevated);
+  display: grid;
+  gap: 3px;
+}
+.pipeline-step.complete { border-top-color: var(--status-ok); background: var(--status-ok-bg); }
+.pipeline-step.current { border-color: var(--accent-primary); border-top-color: var(--accent-fg); background: var(--accent-soft); }
+.pipeline-step.failed { border-color: var(--status-err); border-top-color: var(--status-err); background: var(--status-err-bg); }
+.pipeline-step.warn { border-color: var(--status-warn); border-top-color: var(--status-warn); background: var(--status-warn-bg); }
+.pipeline-step.skipped { border-style: dashed; opacity: .72; }
+.pipeline-step-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.pipeline-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+}
+.pipeline-step.complete .pipeline-step-num { background: var(--status-ok); color: #fff; }
+.pipeline-step.current .pipeline-step-num { background: var(--accent-primary); color: #fff; }
+.pipeline-step.failed .pipeline-step-num { background: var(--status-err-solid); color: #fff; }
+.pipeline-step.warn .pipeline-step-num { background: var(--status-warn); color: #111827; }
+.pipeline-step-title { font-size: 12px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipeline-step-state { font-size: 10px; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
+.pipeline-step.complete .pipeline-step-state { color: var(--status-ok); }
+.pipeline-step.current .pipeline-step-state { color: var(--accent-fg); font-weight: 600; }
+.pipeline-step.failed .pipeline-step-state { color: var(--status-err); font-weight: 600; }
+.pipeline-step.warn .pipeline-step-state { color: var(--status-warn); font-weight: 600; }
+.pipeline-step-detail { font-size: 11px; color: var(--text-secondary); line-height: 1.4; }
+.transfer-box { margin-top: 12px; }
 progress { width: 100%; accent-color: var(--accent-primary); }
-.transfer { text-align: right; font-size: 12px; }
+.transfer-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-top: 3px; }
+.proto-logs { margin-top: 12px; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-elevated); }
+.proto-logs > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  list-style: none;
+}
+.proto-logs > summary > span:first-child { margin-right: auto; }
+.proto-logs > summary::-webkit-details-marker { display: none; }
+.proto-logs > summary::before { content: '▸'; color: var(--text-secondary); display: inline-block; }
+.proto-logs[open] > summary::before { content: '▾'; }
+.proto-logs > summary:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: -2px; border-radius: 4px; }
+.proto-log-empty { padding: 0 10px 10px; }
+.proto-log-terminal { max-height: 220px; border-bottom: 0; border-radius: 0 0 4px 4px; }
+.proto-log-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 11px; padding: 2px 0; border-bottom: 1px solid var(--border-subtle); }
+.proto-log-line:last-child { border-bottom: 0; }
+
+/* RS232 波特率自动匹配过程面板 */
+.baud-probe-panel { margin-bottom: 12px; }
+.baud-probe-title { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.baud-capsules { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.baud-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.baud-capsule.probing {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  font-weight: 600;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.baud-capsule.failed {
+  border-color: var(--border-subtle);
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.baud-capsule.matched {
+  border-color: var(--status-ok);
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+  font-weight: 600;
+}
+.capsule-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-fg); flex-shrink: 0; }
+.capsule-note { font-family: var(--font-sans); font-size: 11px; text-decoration: none; }
 
 /* 日志面板 */
 .log-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 8px; align-items: center; }
@@ -355,7 +458,9 @@ progress { width: 100%; accent-color: var(--accent-primary); }
 @media (max-width: 1140px) {
   .identity .top-divider, .identity .muted { display: none; }
   .workspace { grid-template-columns: 205px minmax(0, 1fr) 232px; }
+  .workspace.logs-collapsed { grid-template-columns: 205px minmax(0, 1fr); }
   .info-grid, .two-col, .form-grid { grid-template-columns: minmax(0, 1fr); }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cfg-row { grid-template-columns: minmax(0, 1fr); }
+  .pipeline-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

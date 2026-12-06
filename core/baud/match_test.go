@@ -246,3 +246,59 @@ func TestActiveHelloSharesSendAndReceiveDeadline(t *testing.T) {
 		t.Fatalf("incorrect HELLO deadline: %v", dl.Sub(start))
 	}
 }
+
+func TestMatchOnProbeReportsPassiveAndActiveCandidates(t *testing.T) {
+	tr := &baudFake{Transport: fake.New(transport.Info{})}
+	defer tr.Close()
+	tr.SetResponder(func(raw []byte) []fake.Step {
+		req, err := fwup.DecodeFrame(raw)
+		if err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if tr.Info().BaudRate != 57600 {
+			return nil
+		}
+		body := fwup.EncodeHelloResponse(fwup.HelloResponse{Capabilities: 0x18, MaxPayload: 512})
+		resp, err := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusOK, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := resp.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []fake.Step{{Data: wire}}
+	})
+
+	var events []ProbeEvent
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	got, err := Match(ctx, tr, Options{
+		LastBaud:       230400,
+		PassiveTimeout: time.Millisecond,
+		HelloTimeout:   3 * time.Millisecond,
+		OnProbe: func(ev ProbeEvent) {
+			events = append(events, ev)
+		},
+	})
+	if err != nil || got != (Result{57600, ActiveHello}) {
+		t.Fatalf("match=%+v err=%v", got, err)
+	}
+	wantRates := []int{230400, 115200, 57600, 38400, 19200, 9600}
+	if len(events) == 0 {
+		t.Fatal("expected OnProbe events")
+	}
+	// 被动阶段全部 6 档各有 probing + failed 共 12 条，主动阶段前 3 档各有 probing + failed/matched 共 6 条。
+	if len(events) != 18 {
+		t.Fatalf("unexpected probe event count %d: %+v", len(events), events)
+	}
+	for i, ev := range events {
+		if !slices.Equal(ev.Candidates, wantRates) {
+			t.Fatalf("event[%d] candidates=%v want=%v", i, ev.Candidates, wantRates)
+		}
+	}
+	last := events[len(events)-1]
+	if last.Phase != PhaseActive || last.CurrentBaud != 57600 || last.Status != CandidateMatched || last.Evidence != ActiveHello {
+		t.Fatalf("unexpected final event: %+v", last)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hc32-proj/devicetool/core"
+	"github.com/hc32-proj/devicetool/core/product"
 	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
 	"github.com/hc32-proj/devicetool/core/session"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -31,27 +32,33 @@ type LogBatch struct {
 	Dropped int
 }
 
-func (s *Service) enableLogs(conn *core.Connection) {
+func (s *Service) restoreDebugStream(conn *core.Connection) {
 	d := conn.Device()
-	if d.DBG1.Capabilities&dbg1.CapLogs == 0 {
+	if d.Mode != product.ModeApp || d.DebugError != "" {
+		return
+	}
+	s.mu.Lock()
+	setting, saved := s.debugStreams[d.SerialNumber]
+	s.mu.Unlock()
+	if !saved {
+		setting = debugStreamSetting{periodMs: 1000, mask: dbg1.CapLogs}
+	}
+	setting.mask &= d.DBG1.Capabilities
+	if setting.mask == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
 	defer cancel()
-	// STREAM_SET 的非零周期启用流，bit1 仅启用日志。
-	err := setLogStream(ctx, conn, 1000, 1<<1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.state.LogStreaming = err == nil
-	s.state.Debug.LogStreaming = err == nil
-	if err == nil {
-		s.state.Debug.StreamPeriodMs = 1000
-	}
-	s.dirty = true
-	if err != nil {
-		s.state.ReceiveError = "无法启用 DBG1 日志：" + err.Error()
+	if err := setDebugStream(ctx, conn, setting.periodMs, setting.mask); err != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.state.ReceiveError = "无法恢复 DBG1 流：" + err.Error()
 		s.appendLog("WARN", "DeviceTool", s.state.ReceiveError)
+		return
 	}
+	s.mu.Lock()
+	s.setDebugStreamStateLocked(setting)
+	s.mu.Unlock()
 }
 
 func (s *Service) stopLogs() error {
@@ -64,10 +71,10 @@ func (s *Service) stopLogs() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return setLogStream(ctx, conn, 0, 0)
+	return setDebugStream(ctx, conn, 0, 0)
 }
 
-func setLogStream(ctx context.Context, conn *core.Connection, period uint16, mask uint32) error {
+func setDebugStream(ctx context.Context, conn *core.Connection, period uint16, mask uint32) error {
 	payload, err := dbg1.EncodeStreamSet(period, mask)
 	if err != nil {
 		return err
@@ -152,9 +159,50 @@ func (s *Service) consume(conn *core.Connection, sub *core.Subscription) {
 			}
 		}
 		if p := event.Upgrade; p != nil && s.state.Upgrade.Status == installing {
+			now := time.Now()
+			prevStage := s.upgradeLastStage
 			s.state.Upgrade.Stage = p.Stage
 			s.state.Upgrade.Sent, s.state.Upgrade.Total = p.SentBytes, p.TotalBytes
-			if p.Stage == session.StageCommitting {
+			if p.Stage != prevStage {
+				stageElapsedMs := int64(0)
+				if !s.upgradeStageSince.IsZero() {
+					stageElapsedMs = max(now.Sub(s.upgradeStageSince).Milliseconds(), 0)
+				}
+				switch p.Stage {
+				case session.StageDeviceInfo:
+					s.state.Upgrade.Step = StepVerifyBoot
+					s.appendUpgradeLogLocked(StepVerifyBoot, "INFO", "Boot 协议 DEVICE_INFO 校验通过")
+				case session.StageErasing:
+					s.state.Upgrade.Step = StepBegin
+					if prevStage == session.StageTransferring || prevStage == session.StageVerifying {
+						s.appendUpgradeLogLocked(StepBegin, "WARN", "检测到帧同步重试，已重新执行 ABORT → HELLO → BEGIN 从偏移 0 重传")
+					} else {
+						s.appendUpgradeLogLocked(StepBegin, "INFO", "发送 BEGIN，正在擦除 Secondary 槽（超时 4 s）")
+					}
+				case session.StageTransferring:
+					s.state.Upgrade.Step = StepTransfer
+					s.appendUpgradeLogLocked(StepTransfer, "INFO",
+						fmt.Sprintf("BEGIN 擦除完成（耗时 %d ms），开始 DATA 分片传输（总计 %d B）", stageElapsedMs, p.TotalBytes))
+				case session.StageVerifying:
+					s.state.Upgrade.Step = StepVerifyCommit
+					if stageElapsedMs > 0 && p.TotalBytes > 0 {
+						kbps := float64(p.TotalBytes) / float64(stageElapsedMs) // B/ms ≈ kB/s (1000 B/s)
+						s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
+							fmt.Sprintf("DATA 传输完成（%d B，耗时 %d ms，约 %.1f KB/s），发送 END 校验 CRC32（超时 3 s）",
+								p.TotalBytes, stageElapsedMs, kbps*1000.0/1024.0))
+					} else {
+						s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
+							fmt.Sprintf("DATA 传输完成（%d B），发送 END 校验 CRC32（超时 3 s）", p.TotalBytes))
+					}
+				case session.StageCommitting:
+					s.state.Upgrade.Step = StepVerifyCommit
+					s.state.CanCancel = false
+					s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
+						fmt.Sprintf("END 读回校验通过（耗时 %d ms），发送 COMMIT 标记待升级并触发复位（不可中止）", stageElapsedMs))
+				}
+				s.upgradeLastStage = p.Stage
+				s.upgradeStageSince = now
+			} else if p.Stage == session.StageCommitting {
 				s.state.CanCancel = false
 			}
 			s.dirty = true
@@ -192,8 +240,9 @@ func (s *Service) ExportLogs() (bool, error) {
 		_, err = fmt.Fprintf(writer, "[DeviceTool] 未保留 %d 条事件或日志\n", batch.Dropped)
 	}
 	snap := s.Snapshot()
-	if err == nil && snap.Debug.HasFirmwareDropped && snap.Debug.FirmwareEventsDropped != 0 {
-		_, err = fmt.Fprintf(writer, "[DeviceTool] 固件遥测报告事件/日志丢弃数（TLV 0x40）：%d\n", snap.Debug.FirmwareEventsDropped)
+	if err == nil && snap.Debug.HasFirmwareDropped {
+		_, err = fmt.Fprintf(writer, "[DeviceTool] 本次连接丢弃 %d（开机累计 %d，TLV 0x40）\n",
+			snap.Debug.FirmwareEventsDroppedSinceConnect, snap.Debug.FirmwareEventsDropped)
 	}
 	for _, e := range batch.Entries {
 		if err != nil {

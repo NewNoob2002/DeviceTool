@@ -7,18 +7,24 @@
     entries,
     dropped,
     firmwareDropped = 0,
+    firmwareDroppedSinceConnect = 0,
     hasFirmwareDropped = false,
     supported,
     exporting,
+    open = true,
+    oncollapse,
     onclear,
     onexport,
   }: {
     entries: LogEntry[];
     dropped: number;
     firmwareDropped?: number;
+    firmwareDroppedSinceConnect?: number;
     hasFirmwareDropped?: boolean;
     supported: boolean;
     exporting: boolean;
+    open?: boolean;
+    oncollapse?: () => void;
     onclear: () => void;
     onexport: () => void;
   } = $props();
@@ -58,12 +64,24 @@
   });
 </script>
 
-<aside class="logs" aria-label="日志面板">
+<aside id="log-panel" class="logs" aria-label="日志面板" hidden={!open}>
   <div class="rail-header">
-    <h2>实时日志</h2>
-    <span class="badge" class:boot-mode={!!frozen} class:app-mode={!frozen && supported}>
-      {frozen ? '已暂停' : supported ? '接收中' : '工具日志'}
-    </span>
+    <div class="rail-header-title">
+      <h2>实时日志</h2>
+      <span class="badge" class:boot-mode={!!frozen} class:app-mode={!frozen && supported}>
+        {frozen ? '已暂停' : supported ? '接收中' : '工具日志'}
+      </span>
+    </div>
+    {#if oncollapse}
+      <button
+        type="button"
+        class="small-btn"
+        onclick={oncollapse}
+        aria-expanded={open}
+        aria-controls="log-panel"
+        title="收起右侧实时日志栏"
+      >收起</button>
+    {/if}
   </div>
   <div class="log-actions">
     <button onclick={pauseOrResume} aria-pressed={!!frozen}>{frozen ? '继续滚动' : '暂停'}</button>
@@ -97,8 +115,10 @@
   </div>
   <div class="log-footer">
     <span>{visible.length} 条{frozen ? ` · 待合并 ${pending}` : ''}</span>
-    {#if hasFirmwareDropped && firmwareDropped > 0}
-      <span class="warn" title="遥测 TLV 0x40 报告的固件事件/日志丢弃数">固件丢弃 {firmwareDropped}</span>
+    {#if hasFirmwareDropped}
+      <span class:warn={firmwareDroppedSinceConnect > 0}>
+        本次连接丢弃 {firmwareDroppedSinceConnect} <small class="muted">开机累计 {firmwareDropped}</small>
+      </span>
     {/if}
     {#if dropped > 0}
       <span class="warn" title="包含 core 订阅丢弃及本地缓冲淘汰">未保留 {dropped}</span>

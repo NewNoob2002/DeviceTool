@@ -44,16 +44,46 @@ type firmware struct {
 	bytes   []byte
 }
 
+// UpgradeStep 描述 8 步升级流水线阶段（对齐 docs/ui_design.md §4.1）。
+type UpgradeStep string
+
+const (
+	StepPrepareApp    UpgradeStep = "prepare_app"
+	StepEnterRecovery UpgradeStep = "enter_recovery"
+	StepConnectBoot   UpgradeStep = "connect_boot"
+	StepVerifyBoot    UpgradeStep = "verify_boot"
+	StepBegin         UpgradeStep = "begin"
+	StepTransfer      UpgradeStep = "transfer"
+	StepVerifyCommit  UpgradeStep = "verify_commit"
+	StepReconnectApp  UpgradeStep = "reconnect_app"
+)
+
+const maxUpgradeLogs = 200
+
+// UpgradeLogEntry 记录固件升级过程中的关键协议帧与阶段耗时明细。
+type UpgradeLogEntry struct {
+	Time      string
+	Step      UpgradeStep
+	Level     string
+	Message   string
+	ElapsedMs int64
+}
+
 type UpgradeState struct {
-	Status   string
-	Stage    session.InstallStage
-	Message  string
-	Serial   string
-	Before   string
-	Target   string
-	Observed string
-	Sent     int
-	Total    int
+	Status       string
+	Stage        session.InstallStage
+	Step         UpgradeStep
+	StartedInApp bool
+	Product      product.ID
+	Message      string
+	Serial       string
+	Before       string
+	Target       string
+	Observed     string
+	Sent         int
+	Total        int
+	StartedAtMs  int64
+	Logs         []UpgradeLogEntry
 }
 
 type upgradeGuard struct {
@@ -133,54 +163,105 @@ func (s *Service) Install() error {
 	before := state.Info.ApplicationVersion.String()
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
+	startedInApp := d.Mode == product.ModeApp
+	now := time.Now()
+	initialStep := StepVerifyBoot
+	if startedInApp {
+		initialStep = StepPrepareApp
+	}
 	s.mu.Lock()
 	s.cancelUpgrade = cancel
 	s.state.CanCancel = true
-	s.mu.Unlock()
-	current := UpgradeState{Status: installing, Serial: d.SerialNumber, Before: before,
-		Target: selected.preview.Version, Total: selected.preview.Size}
-	s.updateUpgrade(current)
-	s.note("INFO", "开始升级："+current.Before+" → "+current.Target)
-
-	if d.Mode == product.ModeApp {
-		if err := s.switchMode(ctx, product.ModeBoot); err != nil {
-			return s.failInstall(current, err)
+	s.upgradeStartedAt = now
+	s.upgradeStageSince = now
+	s.upgradeLastStage = ""
+	s.state.Upgrade = UpgradeState{
+		Status:       installing,
+		Step:         initialStep,
+		StartedInApp: startedInApp,
+		Product:      d.Candidate.Product,
+		Serial:       d.SerialNumber,
+		Before:       before,
+		Target:       selected.preview.Version,
+		Total:        selected.preview.Size,
+		StartedAtMs:  now.UnixMilli(),
+	}
+	if startedInApp {
+		linkDesc := "USB Bulk"
+		if d.BaudRate > 0 {
+			linkDesc = fmt.Sprintf("串口 %d bps", d.BaudRate)
 		}
+		s.appendUpgradeLogLocked(StepPrepareApp, "INFO",
+			fmt.Sprintf("已锁定基准设备（%s）：序列号 %s，当前 App %s → 目标 %s（%d B）",
+				linkDesc, d.SerialNumber, before, selected.preview.Version, selected.preview.Size))
+	} else {
+		s.appendUpgradeLogLocked(StepVerifyBoot, "INFO",
+			fmt.Sprintf("当前已处于 Boot Recovery，跳过步骤 1–3；序列号 %s，目标 %s（%d B）",
+				d.SerialNumber, selected.preview.Version, selected.preview.Size))
+	}
+	s.dirty = true
+	s.mu.Unlock()
+	s.note("INFO", "开始升级："+before+" → "+selected.preview.Version)
+
+	if startedInApp {
+		s.advanceUpgradeStep(StepEnterRecovery, "INFO", "发送 FWUP REBOOT(1)，请求进入 Boot Recovery")
+		connectMsg := "REBOOT(1) 已发出，等待 USB 重枚举为 Boot PID 0x0001 并核对序列号"
+		if d.Candidate.Product == product.USBHost {
+			connectMsg = "REBOOT(1) 已发出，串口切换至 Boot 固定 115200 bps 并轮询 HELLO(seq=0)"
+		}
+		if err := s.switchModeWithHook(ctx, product.ModeBoot, func() {
+			s.advanceUpgradeStep(StepConnectBoot, "INFO", connectMsg)
+		}); err != nil {
+			return s.failInstall(err)
+		}
+		bootDev := s.conn.Device()
+		s.recordUpgradeLog(StepConnectBoot, "INFO",
+			fmt.Sprintf("Boot Recovery 握手成功（caps=0x%02X，序列号 %s）", bootDev.FWUP.Capabilities, bootDev.SerialNumber))
 	}
 	if s.conn.Device().Mode != product.ModeBoot || !s.conn.Device().FWUP.IsBootRecovery() {
-		return s.failInstall(current, errors.New("Boot 未声明安装能力"))
+		return s.failInstall(errors.New("Boot 未声明安装能力"))
 	}
-	if err := checkPreflight(s.Snapshot(), selected.preview); err != nil {
-		return s.failInstall(current, err)
+	bootSnap := s.Snapshot()
+	if err := checkPreflight(bootSnap, selected.preview); err != nil {
+		return s.failInstall(err)
 	}
-	guard := upgradeGuard{Before: current.Before, Target: current.Target}
+	s.advanceUpgradeStep(StepVerifyBoot, "INFO",
+		fmt.Sprintf("Boot 身份与容量核对通过（序列号 %s，镜像 %d / 容量 %d B）",
+			s.conn.Device().SerialNumber, selected.preview.Size, bootSnap.Info.ImageCapacity))
+	guard := upgradeGuard{Before: before, Target: selected.preview.Version}
 	path := s.guardPath(d)
 	// 进程在 COMMIT 应答处理前退出时，下次启动仍须核对该设备。
 	if err := writeGuard(path, guard); err != nil {
-		return s.failInstall(current, fmt.Errorf("无法保存升级核对记录：%w", err))
+		return s.failInstall(fmt.Errorf("无法保存升级核对记录：%w", err))
 	}
 	s.noPendingSerial = ""
 	_, installErr := s.conn.Install(ctx, selected.bytes)
 	if installErr != nil && !errors.Is(installErr, session.ErrCommitOutcomeUnknown) {
 		if err := removeGuard(path); err != nil {
-			current.Status = unknown
-			current.Message = "升级未确认，核对记录无法清理：" + err.Error()
-			s.updateUpgrade(current)
+			s.mutateUpgrade(func(u *UpgradeState) {
+				u.Status = unknown
+				u.Message = "升级未确认，核对记录无法清理：" + err.Error()
+				s.appendUpgradeLogLocked(u.Step, "ERROR", u.Message)
+			})
 			return errors.Join(installErr, err)
 		}
-		return s.failInstall(current, installErr)
+		return s.failInstall(installErr)
 	}
 
 	s.mu.Lock()
 	s.state.CanCancel = false
 	s.mu.Unlock()
-	current.Stage = session.StageCommitting
-	current.Sent = current.Total
 	if installErr != nil {
-		current.Status = unknown
-		current.Message = "COMMIT 结果未知，请核对。设备可能已提交并复位。"
-		s.updateUpgrade(current)
-		s.note("WARN", current.Message+" "+installErr.Error())
+		msg := "COMMIT 结果未知，请核对。设备可能已提交并复位。"
+		s.mutateUpgrade(func(u *UpgradeState) {
+			u.Stage = session.StageCommitting
+			u.Step = StepVerifyCommit
+			u.Sent = u.Total
+			u.Status = unknown
+			u.Message = msg
+			s.appendUpgradeLogLocked(StepVerifyCommit, "WARN", "COMMIT 应答丢失/超时，结果未知（严禁自动重发 COMMIT）："+installErr.Error())
+		})
+		s.note("WARN", msg+" "+installErr.Error())
 		if err := s.detach(); err != nil {
 			s.note("WARN", "COMMIT 结果未知，关闭旧连接失败："+err.Error())
 		}
@@ -188,10 +269,16 @@ func (s *Service) Install() error {
 	}
 
 	guard.Confirmed = true
-	current.Status = submitted
-	current.Message = "COMMIT 已确认，等待同一设备重连并核对 App 版本。"
-	s.updateUpgrade(current)
-	s.note("INFO", current.Message)
+	submittedMsg := "COMMIT 已确认，等待同一设备重连并核对 App 版本。"
+	s.mutateUpgrade(func(u *UpgradeState) {
+		u.Stage = session.StageCommitting
+		u.Step = StepReconnectApp
+		u.Sent = u.Total
+		u.Status = submitted
+		u.Message = submittedMsg
+		s.appendUpgradeLogLocked(StepReconnectApp, "INFO", "COMMIT 已确认，等待 Boot 执行 boot_go() 镜像交换并重连 App")
+	})
+	s.note("INFO", submittedMsg)
 	if err := writeGuard(path, guard); err != nil {
 		s.note("ERROR", "无法保存 COMMIT 确认："+err.Error())
 	}
@@ -200,10 +287,15 @@ func (s *Service) Install() error {
 	}
 	s.setBusy("正在等待 App 重连")
 	if err := s.reconnect(ctx, *s.reconnectFrom, product.ModeApp); err != nil {
-		current.Message = "COMMIT 已确认。请重连同一设备并核对 App 版本。" + err.Error()
-		s.updateUpgrade(current)
+		s.mutateUpgrade(func(u *UpgradeState) {
+			u.Message = "COMMIT 已确认。请重连同一设备并核对 App 版本。" + err.Error()
+			s.appendUpgradeLogLocked(StepReconnectApp, "WARN", "自动重连 App 超时/失败："+err.Error())
+		})
 		return nil
 	}
+	reconnected := s.conn.Device()
+	s.recordUpgradeLog(StepReconnectApp, "INFO",
+		fmt.Sprintf("已重连 %s 模式（序列号 %s），开始核对新版本", reconnected.Mode, reconnected.SerialNumber))
 	return s.verify(ctx)
 }
 
@@ -224,14 +316,19 @@ func checkPreflight(state State, img ImagePreview) error {
 	return nil
 }
 
-func (s *Service) failInstall(current UpgradeState, err error) error {
-	current.Status = failed
-	current.Message = "尚未提交更新。" + err.Error()
+func (s *Service) failInstall(err error) error {
+	msg := "尚未提交更新。" + err.Error()
+	level := "ERROR"
 	if errors.Is(err, context.Canceled) {
-		current.Message = "已取消升级，尚未提交更新。"
+		msg = "已取消升级，尚未提交更新。"
+		level = "WARN"
 	}
-	s.updateUpgrade(current)
-	s.note("WARN", current.Message)
+	s.mutateUpgrade(func(u *UpgradeState) {
+		u.Status = failed
+		u.Message = msg
+		s.appendUpgradeLogLocked(u.Step, level, msg)
+	})
+	s.note("WARN", msg)
 	return nil
 }
 
@@ -328,7 +425,12 @@ func (s *Service) verify(ctx context.Context) error {
 				current.Message = "Secondary 状态需继续核对。请启动 App 核对当前版本。"
 			}
 		}
-		s.updateUpgrade(current)
+		s.mutateUpgrade(func(u *UpgradeState) {
+			u.Status = current.Status
+			u.Message = current.Message
+			u.Step = StepReconnectApp
+			s.appendUpgradeLogLocked(StepReconnectApp, "INFO", current.Message)
+		})
 		return nil
 	}
 	if d.Mode != product.ModeApp {
@@ -358,7 +460,18 @@ func (s *Service) verify(ctx context.Context) error {
 			return err
 		}
 	}
-	s.updateUpgrade(current)
+	s.mutateUpgrade(func(u *UpgradeState) {
+		u.Status = current.Status
+		u.Observed = current.Observed
+		u.Message = current.Message
+		u.Step = StepReconnectApp
+		level := "INFO"
+		if blocksInstall(current.Status) {
+			level = "WARN"
+		}
+		s.appendUpgradeLogLocked(StepReconnectApp, level,
+			fmt.Sprintf("DEVICE_INFO 核对（App=%s）：%s", current.Observed, current.Message))
+	})
 	s.note("INFO", current.Message)
 	return nil
 }
@@ -372,6 +485,50 @@ func (s *Service) updateUpgrade(current UpgradeState) {
 	s.state.Upgrade = current
 	s.dirty = true
 	s.mu.Unlock()
+}
+
+func (s *Service) mutateUpgrade(fn func(*UpgradeState)) {
+	s.mu.Lock()
+	fn(&s.state.Upgrade)
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+func (s *Service) advanceUpgradeStep(step UpgradeStep, level, msg string) {
+	s.mu.Lock()
+	s.state.Upgrade.Step = step
+	s.upgradeStageSince = time.Now()
+	s.appendUpgradeLogLocked(step, level, msg)
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+func (s *Service) recordUpgradeLog(step UpgradeStep, level, msg string) {
+	s.mu.Lock()
+	s.appendUpgradeLogLocked(step, level, msg)
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+func (s *Service) appendUpgradeLogLocked(step UpgradeStep, level, msg string) {
+	now := time.Now()
+	var elapsed int64
+	if !s.upgradeStartedAt.IsZero() {
+		elapsed = now.Sub(s.upgradeStartedAt).Milliseconds()
+		if elapsed < 0 {
+			elapsed = 0
+		}
+	}
+	if len(s.state.Upgrade.Logs) >= maxUpgradeLogs {
+		s.state.Upgrade.Logs = append([]UpgradeLogEntry(nil), s.state.Upgrade.Logs[1:]...)
+	}
+	s.state.Upgrade.Logs = append(s.state.Upgrade.Logs, UpgradeLogEntry{
+		Time:      now.Format("15:04:05.000"),
+		Step:      step,
+		Level:     level,
+		Message:   msg,
+		ElapsedMs: elapsed,
+	})
 }
 
 func (s *Service) guardPath(d core.Device) string {

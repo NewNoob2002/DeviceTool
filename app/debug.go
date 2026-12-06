@@ -14,15 +14,16 @@ import (
 
 // DebugState 描述当前 App 的 DBG1 流开关、维护解锁状态与核心运行摘要。
 type DebugState struct {
-	TelemetryStreaming    bool
-	LogStreaming          bool
-	StreamPeriodMs        uint16
-	Unlocked              bool
-	UnlockExpiresAtUnixMs int64
-	DeviceUptimeMs        uint32
-	HasDeviceUptime       bool
-	FirmwareEventsDropped uint32
-	HasFirmwareDropped    bool
+	TelemetryStreaming                bool
+	LogStreaming                      bool
+	StreamPeriodMs                    uint16
+	Unlocked                          bool
+	UnlockExpiresAtUnixMs             int64
+	DeviceUptimeMs                    uint32
+	HasDeviceUptime                   bool
+	FirmwareEventsDropped             uint32
+	FirmwareEventsDroppedSinceConnect uint32
+	HasFirmwareDropped                bool
 }
 
 // USBPortView 为 USBHost 遥测 TLV 0x60 的可读结构。
@@ -278,10 +279,6 @@ func (s *Service) applyTelemetryLocked(fields []dbg1.TLV, at time.Time) Telemetr
 		s.state.Debug.DeviceUptimeMs = snap.UptimeMs
 		s.state.Debug.HasDeviceUptime = true
 	}
-	if snap.HasDebugEventsDropped {
-		s.state.Debug.FirmwareEventsDropped = snap.DebugEventsDropped
-		s.state.Debug.HasFirmwareDropped = true
-	}
 	s.dirty = true
 	return snap
 }
@@ -324,6 +321,19 @@ func (s *Service) callDBG1(ctx context.Context, cmd dbg1.Command, payload []byte
 	return nil, err
 }
 
+type debugStreamSetting struct {
+	periodMs uint16
+	mask     uint32
+}
+
+func (s *Service) setDebugStreamStateLocked(setting debugStreamSetting) {
+	s.state.Debug.TelemetryStreaming = setting.mask&dbg1.CapTelemetry != 0
+	s.state.Debug.LogStreaming = setting.mask&dbg1.CapLogs != 0
+	s.state.LogStreaming = s.state.Debug.LogStreaming
+	s.state.Debug.StreamPeriodMs = setting.periodMs
+	s.dirty = true
+}
+
 // SetDebugStream 设置 DBG1 遥测流（bit0）与日志流（bit1）开关及推送周期（100..5000 ms）。
 func (s *Service) SetDebugStream(periodMs uint16, telemetry bool, logs bool) error {
 	end, err := s.begin("正在更新调试流配置")
@@ -336,10 +346,14 @@ func (s *Service) SetDebugStream(periodMs uint16, telemetry bool, logs bool) err
 	}
 	var mask uint32
 	if telemetry {
-		mask |= 1 << 0
+		mask |= dbg1.CapTelemetry
 	}
 	if logs {
-		mask |= 1 << 1
+		mask |= dbg1.CapLogs
+	}
+	d := s.conn.Device()
+	if mask&^d.DBG1.Capabilities != 0 {
+		return errors.New("当前固件未声明所选 DBG1 流能力")
 	}
 	effectivePeriod := periodMs
 	if mask == 0 {
@@ -357,13 +371,17 @@ func (s *Service) SetDebugStream(periodMs uint16, telemetry bool, logs bool) err
 		return err
 	}
 	s.mu.Lock()
-	s.state.Debug.TelemetryStreaming = telemetry
-	s.state.Debug.LogStreaming = logs
-	s.state.LogStreaming = logs
-	if effectivePeriod != 0 {
-		s.state.Debug.StreamPeriodMs = effectivePeriod
+	if periodMs < 100 || periodMs > 5000 {
+		periodMs = s.state.Debug.StreamPeriodMs
 	}
-	s.dirty = true
+	setting := debugStreamSetting{periodMs: periodMs, mask: mask}
+	if d.SerialNumber != "" {
+		if s.debugStreams == nil {
+			s.debugStreams = make(map[string]debugStreamSetting)
+		}
+		s.debugStreams[d.SerialNumber] = setting
+	}
+	s.setDebugStreamStateLocked(setting)
 	s.mu.Unlock()
 	return nil
 }

@@ -5,10 +5,15 @@
 // @ts-ignore: Unused imports
 import type { Events } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as app$0 from "../../../../hc32-proj/devicetool/app/models.js";
+
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "devicetool:changed": boolean;
+            "serial:baud_probe": app$0.SerialBaudProbeEvent;
         }
     }
 }
