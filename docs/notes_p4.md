@@ -38,3 +38,20 @@ tar -tzf devicetool-0.1.0-linux-amd64.tar.gz
 - **Linux PASS**。两个程序为可执行的 x86-64 ELF，`ldd` 无缺失依赖，确认两者链接 libusb，桌面端还链接 GTK 4 与 WebKitGTK 6.0。发行包内 `./devtool hello --transport fake` 得到 HELLO 应答。归档 SHA-256 和包内清单通过。`udevadm verify` 验证源码和包内规则均通过，未安装到 `/etc`。
 - **项目检查 PASS**。`go test ./...` 有 14 个测试包通过，`npm --prefix frontend test` 有 4 项通过，`npm --prefix frontend run check` 检查 164 个文件，0 错误、0 警告。Linux 构建输出 Wails 的 GTK/X11 API 弃用警告，构建成功。
 - **运行时与 HIL NOT_RUN**。无 Windows 测试机，未启动 Windows EXE 或实测 WebView2 和 WinUSB。Linux 桌面端本轮仅作依赖检查，未安装规则或在设备上验证授权。USBHost 和 SLAM 真机回归未执行。未访问串口或 J-Link。
+
+## 2026-12-06 Linux USBHost HIL 回归
+
+在 USBHost V1.1 台架（`TEST0001`）运行已发布的 `devicetool-0.1.0-linux-amd64.tar.gz`。归档 SHA-256 和包内 `SHA256SUMS` 均通过。维护口为 `/dev/ttyACM0`（115200 8N1），从 `/dev/ttyUSB0` 以 230400 注入 USBHost 下游 CH9102 的 RX。使用包内的 `devtool` 和 `devicetool-desktop` 操作设备，现有 HIL 脚本用于注入、DBG1 读回和独立比对。证据见 [summary.json](../../USBHost/hil_runs/2026-12-06/p4-linux/summary.json)。
+
+| 用例 | 结果 | 实测 |
+| --- | --- | --- |
+| 1. CLI 发现、连接和遥测 | **FAIL** | 指定串口后的 HELLO、`DEVICE_INFO` 和 `SLOT_INFO` 均为 **PASS**。发行版 CLI 无串口扫描和 DBG1 子命令，两项记 **NOT_RUN**。桌面端验证了串口枚举和 DBG1，HIL 工具也独立读回了 DBG1。 |
+| 2. 空闲后切换模式 | **PASS** | App→Boot 和 Boot→App 各两次。每次发送切换请求前实测静默至少 7.219 s，切换后读取到预期模式。 |
+| 3. Boot 安装签名 App 1.0.1 | **PASS** | 使用包内 CLI 发送已校验的 90,222 字节签名镜像，收到 COMMIT 成功应答。重返 App 1.0.1，主槽 `image_ok=1`、`copy_done=1`。 |
+| 4. 桌面心跳期间转发 | **PASS** | 持续 306.143 s，1,530 帧 RTCM3、284,580 字节逐字节一致。CRC24Q 错误、转发丢弃、溢出和 USB 错误均为 0。`DEVICE_INFO` 和 `PRODUCT_CONFIG_GET` 各成功 122 次，最长心跳间隔 2.557 s。 |
+| 5. 桌面端启动与连接 | **PASS** | 包内程序在当前 KDE Wayland 会话启动，通过实际界面枚举串口、连接 `TEST0001`，并读取版本和 DBG1 遥测。证据为 `desktop-launch-a11y.log`、`desktop-device-info-a11y.log` 和 `desktop-dbg1-a11y.log`。 |
+| udev 规则与 ACL | **PASS** | `/etc/udev/rules.d/70-devicetool.rules` 存在，`getfacl /dev/ttyACM0` 返回 `user:gtc:rw-`。 |
+| 收尾状态 | **PASS** | 设备运行 App 1.0.1，读回的 12 项配置与台架默认值一致。 |
+
+长跑在自动波特率锁定后开始计时，预热数据单独保存。用 `strace` 采集桌面进程在维护口的读写记录，剥离 FWUP/DBG1 后重新计算 CRC24Q，并按序列号匹配每条心跳请求与成功应答。固件事件/日志丢弃计数在长跑前后均为 1，本轮增量为 0。详细记录见 [转发比对](../../USBHost/hil_runs/2026-12-06/p4-linux/forwarding/comparison.json)和 [心跳与转发判定](../../USBHost/hil_runs/2026-12-06/p4-linux/forwarding/verdict.json)。
+
