@@ -52,7 +52,7 @@ func (s *Service) restoreDebugStream(conn *core.Connection) {
 	if err := setDebugStream(ctx, conn, setting.periodMs, setting.mask); err != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.state.ReceiveError = "无法恢复 DBG1 流：" + err.Error()
+		s.state.ReceiveError = i18nMessage("backend.debug.streamRestoreFailed", messageArgs{"error": err.Error()})
 		s.appendLog("WARN", "DeviceTool", s.state.ReceiveError)
 		return
 	}
@@ -142,7 +142,7 @@ func (s *Service) consume(conn *core.Connection, sub *core.Subscription) {
 		}
 		if event.ReceiveError != "" {
 			s.state.ReceiveError = event.ReceiveError
-			s.appendLog("ERROR", source, "被动接收中断："+event.ReceiveError)
+			s.appendLog("ERROR", source, i18nMessage("backend.connection.passiveInterrupted", messageArgs{"error": event.ReceiveError}))
 		}
 		if e := event.Debug; e != nil {
 			switch e.Kind {
@@ -171,34 +171,33 @@ func (s *Service) consume(conn *core.Connection, sub *core.Subscription) {
 				switch p.Stage {
 				case session.StageDeviceInfo:
 					s.state.Upgrade.Step = StepVerifyBoot
-					s.appendUpgradeLogLocked(StepVerifyBoot, "INFO", "Boot 协议 DEVICE_INFO 校验通过")
+					s.appendUpgradeLogLocked(StepVerifyBoot, "INFO", i18nMessage("backend.upgrade.protocolInfoVerified"))
 				case session.StageErasing:
 					s.state.Upgrade.Step = StepBegin
 					if prevStage == session.StageTransferring || prevStage == session.StageVerifying {
-						s.appendUpgradeLogLocked(StepBegin, "WARN", "检测到帧同步重试，已重新执行 ABORT → HELLO → BEGIN 从偏移 0 重传")
+						s.appendUpgradeLogLocked(StepBegin, "WARN", i18nMessage("backend.upgrade.frameSyncRetry"))
 					} else {
-						s.appendUpgradeLogLocked(StepBegin, "INFO", "发送 BEGIN，正在擦除 Secondary 槽（超时 4 s）")
+						s.appendUpgradeLogLocked(StepBegin, "INFO", i18nMessage("backend.upgrade.secondaryErasing"))
 					}
 				case session.StageTransferring:
 					s.state.Upgrade.Step = StepTransfer
 					s.appendUpgradeLogLocked(StepTransfer, "INFO",
-						fmt.Sprintf("BEGIN 擦除完成（耗时 %d ms），开始 DATA 分片传输（总计 %d B）", stageElapsedMs, p.TotalBytes))
+						i18nMessage("backend.upgrade.eraseCompleted", messageArgs{"elapsedMs": stageElapsedMs, "bytes": p.TotalBytes}))
 				case session.StageVerifying:
 					s.state.Upgrade.Step = StepVerifyCommit
 					if stageElapsedMs > 0 && p.TotalBytes > 0 {
 						kbps := float64(p.TotalBytes) / float64(stageElapsedMs) // B/ms ≈ kB/s (1000 B/s)
 						s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
-							fmt.Sprintf("DATA 传输完成（%d B，耗时 %d ms，约 %.1f KB/s），发送 END 校验 CRC32（超时 3 s）",
-								p.TotalBytes, stageElapsedMs, kbps*1000.0/1024.0))
+							i18nMessage("backend.upgrade.transferCompletedMeasured", messageArgs{"bytes": p.TotalBytes, "elapsedMs": stageElapsedMs, "rate": fmt.Sprintf("%.1f", kbps*1000.0/1024.0)}))
 					} else {
 						s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
-							fmt.Sprintf("DATA 传输完成（%d B），发送 END 校验 CRC32（超时 3 s）", p.TotalBytes))
+							i18nMessage("backend.upgrade.transferCompleted", messageArgs{"bytes": p.TotalBytes}))
 					}
 				case session.StageCommitting:
 					s.state.Upgrade.Step = StepVerifyCommit
 					s.state.CanCancel = false
 					s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
-						fmt.Sprintf("END 读回校验通过（耗时 %d ms），发送 COMMIT 标记待升级并触发复位（不可中止）", stageElapsedMs))
+						i18nMessage("backend.upgrade.commitSending", messageArgs{"elapsedMs": stageElapsedMs}))
 				}
 				s.upgradeLastStage = p.Stage
 				s.upgradeStageSince = now
@@ -223,10 +222,11 @@ func (s *Service) ReadLogs(after int) LogBatch {
 }
 
 func (s *Service) ExportLogs() (bool, error) {
+	title, filter := s.dialogLabels("导出设备日志", "日志", "Export device logs", "Logs")
 	desktop := application.Get()
 	path, err := desktop.Dialog.SaveFile().AttachToWindow(desktop.Window.Current()).
-		SetMessage("导出设备日志").SetFilename("DeviceTool-"+time.Now().Format("20060102-150405")+".log").
-		AddFilter("日志", "*.log").PromptForSingleSelection()
+		SetMessage(title).SetFilename("DeviceTool-"+time.Now().Format("20060102-150405")+".log").
+		AddFilter(filter, "*.log").PromptForSingleSelection()
 	if path == "" || err != nil {
 		return false, err
 	}
@@ -251,7 +251,7 @@ func (s *Service) ExportLogs() (bool, error) {
 		if e.HasUptime {
 			_, err = fmt.Fprintf(writer, "%s [+%dms] [%s] %s: %s\n", e.Time, e.UptimeMs, e.Level, e.Source, e.Text)
 		} else {
-			_, err = fmt.Fprintf(writer, "%s [%s] %s: %s\n", e.Time, e.Level, e.Source, e.Text)
+			_, err = fmt.Fprintf(writer, "%s [%s] %s: %s\n", e.Time, e.Level, e.Source, plainMessage(e.Text))
 		}
 	}
 	err = errors.Join(err, writer.Flush(), file.Close())

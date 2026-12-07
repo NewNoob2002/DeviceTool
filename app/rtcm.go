@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -143,10 +142,10 @@ func (s *Service) SetRTCMMonitorEnabled(enabled bool) error {
 	conn := s.conn
 	s.mu.Unlock()
 	if conn == nil {
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	if conn.Device().Mode != product.ModeApp {
-		return errors.New("RTCM 监视仅在 App 模式下可用")
+		return i18nError("backend.rtcm.monitorAppRequired")
 	}
 	conn.SetRTCMEnabled(enabled)
 	s.mu.Lock()
@@ -161,7 +160,7 @@ func (s *Service) ResetRTCMStats() error {
 	conn := s.conn
 	s.mu.Unlock()
 	if conn == nil {
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	conn.ResetRTCMStats()
 	s.mu.Lock()
@@ -176,16 +175,17 @@ func (s *Service) StartRTCMRecording() (bool, error) {
 	conn := s.conn
 	s.mu.Unlock()
 	if conn == nil {
-		return false, errors.New("请先连接设备")
+		return false, i18nError("backend.connection.required")
 	}
 	if conn.Device().Mode != product.ModeApp {
-		return false, errors.New("RTCM 原始流录制仅在 App 模式下可用")
+		return false, i18nError("backend.rtcm.recordAppRequired")
 	}
+	title, filter := s.dialogLabels("录制原始 RTCM3 字节流", "RTCM3 原始流", "Record the raw RTCM3 byte stream", "Raw RTCM3 stream")
 	desktop := application.Get()
 	path, err := desktop.Dialog.SaveFile().AttachToWindow(desktop.Window.Current()).
-		SetMessage("录制原始 RTCM3 字节流").
+		SetMessage(title).
 		SetFilename("USBHost-"+time.Now().Format("20060102-150405")+".rtcm3").
-		AddFilter("RTCM3 原始流", "*.rtcm3").
+		AddFilter(filter, "*.rtcm3").
 		PromptForSingleSelection()
 	if path == "" || err != nil {
 		return false, err
@@ -201,11 +201,11 @@ func (s *Service) startRTCMRecordingToPath(path string) error {
 	conn := s.conn
 	if conn == nil {
 		s.mu.Unlock()
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	if s.rtcmRecFile != nil {
 		s.mu.Unlock()
-		return errors.New("RTCM 原始流录制已在进行中")
+		return i18nError("backend.rtcm.recordingActive")
 	}
 	s.mu.Unlock()
 
@@ -222,7 +222,7 @@ func (s *Service) startRTCMRecordingToPath(path string) error {
 	s.rtcmRecPath = path
 	s.dirty = true
 	s.mu.Unlock()
-	s.note("INFO", "开始录制 RTCM3 原始流："+path)
+	s.note("INFO", i18nMessage("backend.rtcm.recordingStarted", messageArgs{"path": path}))
 	return nil
 }
 
@@ -238,7 +238,7 @@ func (s *Service) StopRTCMRecording() (RTCMRecordingResult, error) {
 	s.mu.Unlock()
 
 	if file == nil && conn == nil {
-		return RTCMRecordingResult{}, errors.New("当前未在录制 RTCM 原始流")
+		return RTCMRecordingResult{}, i18nError("backend.rtcm.recordingInactive")
 	}
 	var result RTCMRecordingResult
 	result.Path = path
@@ -262,7 +262,7 @@ func (s *Service) StopRTCMRecording() (RTCMRecordingResult, error) {
 	if finalErr != nil && result.Error == "" {
 		result.Error = finalErr.Error()
 	}
-	s.note("INFO", fmt.Sprintf("已停止 RTCM3 原始流录制：%s（%d B）", path, result.BytesWritten))
+	s.note("INFO", i18nMessage("backend.rtcm.recordingStopped", messageArgs{"path": path, "bytes": result.BytesWritten}))
 	return result, finalErr
 }
 

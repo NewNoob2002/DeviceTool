@@ -9,20 +9,30 @@ export interface ConfigEntryMeta {
   Unit?: number;
 }
 
+type ConfigValidationError =
+  | {
+      key: 'debugValidationIntegerMissing' | 'debugValidationIntegerOnly' | 'debugValidationInt32' | 'debugValidationRange';
+      params: { range: string };
+    }
+  | {
+      key: 'debugValidationVidHex' | 'debugValidationVidZero' | 'debugValidationPidHex' | 'debugValidationPidRange';
+      params?: undefined;
+    };
+
 export interface NumericValidationResult {
   valid: boolean;
   value: number | null;
-  error: string;
+  error: ConfigValidationError | null;
 }
 
 export interface VidPidValidationResult {
   valid: boolean;
   packed: number | null;
-  error: string;
+  error: ConfigValidationError | null;
 }
 
 export interface ConfigValidationSummary {
-  errors: Record<number, string>;
+  errors: Partial<Record<number, ConfigValidationError>>;
   hasErrors: boolean;
   errorCount: number;
 }
@@ -69,23 +79,23 @@ export function validateNumericConfigInput(
 ): NumericValidationResult {
   const rangeText = formatRange(entry.Min, entry.Max, unit);
   if (raw === null || raw === undefined) {
-    return { valid: false, value: null, error: `请输入有效整数（允许范围 ${rangeText}）。` };
+    return { valid: false, value: null, error: { key: 'debugValidationIntegerMissing', params: { range: rangeText } } };
   }
   const text = typeof raw === 'number' ? (Number.isFinite(raw) ? String(raw) : '') : raw.trim();
   if (text === '') {
-    return { valid: false, value: null, error: `请输入有效整数（允许范围 ${rangeText}）。` };
+    return { valid: false, value: null, error: { key: 'debugValidationIntegerMissing', params: { range: rangeText } } };
   }
   if (!/^[+-]?\d+$/.test(text)) {
-    return { valid: false, value: null, error: `仅允许输入整数（允许范围 ${rangeText}）。` };
+    return { valid: false, value: null, error: { key: 'debugValidationIntegerOnly', params: { range: rangeText } } };
   }
   const value = Number(text);
   if (!Number.isSafeInteger(value) || value < INT32_MIN || value > INT32_MAX) {
-    return { valid: false, value: null, error: `数值超出 32 位整数范围（允许范围 ${rangeText}）。` };
+    return { valid: false, value: null, error: { key: 'debugValidationInt32', params: { range: rangeText } } };
   }
   if (entry.Min <= entry.Max && (value < entry.Min || value > entry.Max)) {
-    return { valid: false, value, error: `超出允许范围：${rangeText}。` };
+    return { valid: false, value, error: { key: 'debugValidationRange', params: { range: rangeText } } };
   }
-  return { valid: true, value, error: '' };
+  return { valid: true, value, error: null };
 }
 
 /** 校验 USBHost usb.port_select 的 vid_pid 模式输入（VID 非零 1..4 位十六进制，PID 1..4 位十六进制）。 */
@@ -93,20 +103,20 @@ export function validatePortSelectVidPid(vidHex: string, pidHex: string): VidPid
   const cleanVid = vidHex.trim().replace(/^0x/i, '');
   const cleanPid = pidHex.trim().replace(/^0x/i, '');
   if (!/^[0-9a-fA-F]{1,4}$/.test(cleanVid)) {
-    return { valid: false, packed: null, error: 'VID 须为 1..4 位十六进制（0001..FFFF）。' };
+    return { valid: false, packed: null, error: { key: 'debugValidationVidHex' } };
   }
   const vid = parseInt(cleanVid, 16);
   if (!Number.isInteger(vid) || vid <= 0 || vid > 0xffff) {
-    return { valid: false, packed: null, error: 'VID 不能为 0000，请输入 0001..FFFF。' };
+    return { valid: false, packed: null, error: { key: 'debugValidationVidZero' } };
   }
   if (!/^[0-9a-fA-F]{1,4}$/.test(cleanPid)) {
-    return { valid: false, packed: null, error: 'PID 须为 1..4 位十六进制（0000..FFFF）。' };
+    return { valid: false, packed: null, error: { key: 'debugValidationPidHex' } };
   }
   const pid = parseInt(cleanPid, 16);
   if (!Number.isInteger(pid) || pid < 0 || pid > 0xffff) {
-    return { valid: false, packed: null, error: 'PID 超出范围（0000..FFFF）。' };
+    return { valid: false, packed: null, error: { key: 'debugValidationPidRange' } };
   }
-  return { valid: true, packed: ((vid << 16) | pid) | 0, error: '' };
+  return { valid: true, packed: ((vid << 16) | pid) | 0, error: null };
 }
 
 /** 汇总校验整个配置表单草稿，返回按 Key 索引的错误消息与总体状态。 */
@@ -121,11 +131,11 @@ export function validateConfigDraft(
     portPidHex?: string;
   },
 ): ConfigValidationSummary {
-  const errors: Record<number, string> = {};
+  const errors: Partial<Record<number, ConfigValidationError>> = {};
   for (const entry of entries) {
     if (options.isUSBHost && entry.Key === 9 && options.portMode === 'vidpid') {
       const vp = validatePortSelectVidPid(options.portVidHex ?? '', options.portPidHex ?? '');
-      if (!vp.valid) {
+      if (vp.error) {
         errors[entry.Key] = vp.error;
       }
       continue;
@@ -133,14 +143,17 @@ export function validateConfigDraft(
     if (isNumericConfigInput(entry, options.isUSBHost)) {
       const input = rawText[entry.Key] !== undefined ? rawText[entry.Key] : draft[entry.Key];
       const res = validateNumericConfigInput(input, entry, configUnitText(entry, options.isUSBHost));
-      if (!res.valid) {
+      if (res.error) {
         errors[entry.Key] = res.error;
       }
       continue;
     }
     const val = draft[entry.Key];
     if (val !== undefined && entry.Min <= entry.Max && (val < entry.Min || val > entry.Max)) {
-      errors[entry.Key] = `超出允许范围：${formatRange(entry.Min, entry.Max, configUnitText(entry, options.isUSBHost))}。`;
+      errors[entry.Key] = {
+        key: 'debugValidationRange',
+        params: { range: formatRange(entry.Min, entry.Max, configUnitText(entry, options.isUSBHost)) },
+      };
     }
   }
   const errorCount = Object.keys(errors).length;

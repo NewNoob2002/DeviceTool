@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ConfigWriteResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
   import type { ConfigEntry } from '../bindings/github.com/hc32-proj/devicetool/core/protocol/dbg1/models';
+  import { t, type Translate } from './i18n';
   import {
     configUnitText,
     isNumericConfigInput,
@@ -53,7 +54,7 @@
   let baudReceiptWarning = $state(false);
   let uartBaudSavedNotice = $state(false);
   let confirmingReset = $state(false);
-  let saveMessage = $state('');
+  let saveNotice = $state<number | 'reset' | null>(null);
 
   const byKey = $derived.by(() => {
     const map: Record<number, ConfigEntry> = {};
@@ -162,7 +163,7 @@
     draft = next;
     rawText = nextRaw;
     initPortSelectFromValue(next[9] ?? 0);
-    saveMessage = '';
+    saveNotice = null;
   }
 
   async function saveAll() {
@@ -170,12 +171,12 @@
     const touchedUart = dirtyChanges.some(c => c.key === 10);
     baudReceiptWarning = false;
     uartBaudSavedNotice = false;
-    saveMessage = '';
+    saveNotice = null;
     const results = await onsaveAll(dirtyChanges);
     if (results.length > 0) {
       baudReceiptWarning = results.some(r => r.BaudWarningUSBExceedsUART);
       uartBaudSavedNotice = isUSBHost && touchedUart;
-      saveMessage = `已保存 ${results.length} 项配置。`;
+      saveNotice = results.length;
     }
   }
 
@@ -183,20 +184,20 @@
     confirmingReset = false;
     baudReceiptWarning = false;
     uartBaudSavedNotice = false;
-    saveMessage = '';
+    saveNotice = null;
     await onresetDefaults();
-    saveMessage = '已恢复默认配置。';
+    saveNotice = 'reset';
   }
 
-  function timingBadge(key: number): { text: string; warn?: boolean } {
+  function timingBadge(key: number, translate: Translate): { text: string; warn?: boolean } {
     if (isUSBHost) {
-      if (key === 10) return { text: '下次复位生效', warn: true };
-      if (key === 8) return { text: '下次 USB 枚举' };
-      if (key === 11 || key === 12) return { text: '启动/下次会话' };
-      return { text: '下次 USB 会话' };
+      if (key === 10) return { text: translate('debugApplyNextReset'), warn: true };
+      if (key === 8) return { text: translate('debugApplyNextEnumeration') };
+      if (key === 11 || key === 12) return { text: translate('debugApplyNextStartup') };
+      return { text: translate('debugApplyNextUsbSession') };
     }
-    if (key === 6) return { text: '仅运行时（不入 Flash）', warn: true };
-    return { text: '持久化 (app_kv)' };
+    if (key === 6) return { text: translate('debugApplyRuntimeOnly'), warn: true };
+    return { text: translate('debugApplyPersisted') };
   }
 
   function unitLabel(unit: number): string {
@@ -209,58 +210,60 @@
     }
   }
 
-  function slamHint(entry: ConfigEntry): string {
+  function slamHint(entry: ConfigEntry, translate: Translate): string {
     switch (entry.Name) {
       case 'charge_current_limit':
-        return '100–179 mA 因 MP2762A 硬件限制等同禁用充电';
+        return translate('debugChargeCurrentLimitHint');
       case 'led_override':
-        return '仅运行时生效，复位后归零：0 正常 / 1 熄灭 / 2 红 / 3 蓝 / 4 红+蓝';
-      default:
-        return `范围 ${entry.Min}..${entry.Max}${unitLabel(entry.Unit) ? ' ' + unitLabel(entry.Unit) : ''}，默认 ${entry.Default}`;
+        return translate('debugLedOverrideHint');
+      default: {
+        const unit = unitLabel(entry.Unit);
+        return translate('debugConfigRangeAndDefault', { range: `${entry.Min}..${entry.Max}${unit ? ` ${unit}` : ''}`, value: entry.Default });
+      }
     }
   }
 
   const usbHostGroups = [
-    { title: 'USB 串口参数', keys: [1, 2, 3, 4, 5, 6, 7] },
-    { title: '驱动与端口选择', keys: [8, 9] },
-    { title: 'USART3 维护与输出', keys: [10] },
-    { title: '监控日志', keys: [11, 12] },
-  ];
+    { titleKey: 'debugUsbSerialSettings', keys: [1, 2, 3, 4, 5, 6, 7] },
+    { titleKey: 'debugDriverPortSettings', keys: [8, 9] },
+    { titleKey: 'debugUartSettings', keys: [10] },
+    { titleKey: 'debugMonitorLogSettings', keys: [11, 12] },
+  ] as const;
 </script>
 
 <section class="panel">
   <div class="panel-header">
     <div>
-      <h3>{isUSBHost ? 'USBHost 运行时配置 (Key 1–12)' : 'SLAM 运行时配置'}</h3>
+      <h3>{isUSBHost ? $t('debugUsbHostConfig') : $t('debugSlamConfig')}</h3>
       {#if unlocked}
-        <span class="subtle">维护模式已解锁，可提交非幂等写操作。</span>
+        <span class="subtle">{$t('debugConfigUnlocked')}</span>
       {/if}
     </div>
     <div class="actions" style="margin-top: 0;">
-      <button class="small-btn" onclick={onreload} disabled={busy || loading}>{loading ? '读取中…' : '重新读取'}</button>
-      <button class="small-btn" onclick={discard} disabled={busy || !hasUnsavedEdits} title={!hasUnsavedEdits ? '当前没有未保存修改' : undefined}>放弃修改</button>
+      <button class="small-btn" onclick={onreload} disabled={busy || loading}>{loading ? $t('debugReading') : $t('debugReloadConfig')}</button>
+      <button class="small-btn" onclick={discard} disabled={busy || !hasUnsavedEdits} title={!hasUnsavedEdits ? $t('debugConfigNoUnsavedChanges') : undefined}>{$t('debugDiscardConfig')}</button>
       <button
         class="primary small-btn"
         onclick={saveAll}
         disabled={busy || !unlocked || dirtyChanges.length === 0 || validation.hasErrors}
-        title={!unlocked ? '请先在上方解锁维护模式' : validation.hasErrors ? `请先修正 ${validation.errorCount} 项标红的非法输入` : dirtyChanges.length === 0 ? '当前没有未保存修改' : undefined}
+        title={!unlocked ? $t('debugConfigRequiresUnlock') : validation.hasErrors ? $t('debugConfigCorrectInvalid', { count: validation.errorCount }) : dirtyChanges.length === 0 ? $t('debugConfigNoUnsavedChanges') : undefined}
       >
-        保存修改{dirtyChanges.length ? ` (${dirtyChanges.length})` : ''}
+        {$t('debugSaveConfig', { count: dirtyChanges.length ? ` (${dirtyChanges.length})` : '' })}
       </button>
-      <button class="danger small-btn" onclick={() => { confirmingReset = true; }} disabled={busy || !unlocked} title={!unlocked ? '请先在上方解锁维护模式' : undefined}>恢复默认…</button>
+      <button class="danger small-btn" onclick={() => { confirmingReset = true; }} disabled={busy || !unlocked} title={!unlocked ? $t('debugConfigRequiresUnlock') : undefined}>{$t('debugResetConfig')}</button>
     </div>
   </div>
 
   {#if !unlocked}
     <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
-      <span>当前维护模式处于锁定态，所有配置控件保持只读；请在上方点击「解锁维护模式」后修改。</span>
+      <span>{$t('debugConfigLocked')}</span>
     </div>
   {/if}
 
   {#if usbExceedsUart}
     <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
       <span>
-        吞吐前置预警：当前 USB 波特率（<strong class="mono">{draft[2]}</strong>）高于 USART3 波特率（<strong class="mono">{draft[10]}</strong>），持续高流量输入会导致转发环溢出；RTCM 平均速率较低时仍可保存。
+        {$t('debugConfigBaudWarning', { usbBaud: draft[2], uartBaud: draft[10] })}
       </span>
     </div>
   {/if}
@@ -268,69 +271,70 @@
   {#if baudReceiptWarning}
     <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
       <span>
-        配置已保存，设备返回吞吐告警（<strong>TLV 0x67 = 01</strong>）：持续流量可能超过串口吞吐，请在「统计」页关注 <code>overflow</code> 计数。
+        {$t('debugConfigBaudWarningReceipt')}
       </span>
-      <button class="small-btn" onclick={() => { baudReceiptWarning = false; }}>关闭</button>
+      <button class="small-btn" onclick={() => { baudReceiptWarning = false; }}>{$t('debugDismiss')}</button>
     </div>
   {/if}
 
   {#if uartBaudSavedNotice}
     <div class="notice info-panel" style="margin-top: 10px; margin-bottom: 0;">
-      <span><code>uart.baud</code> 已写入 Flash，当前会话继续保持旧波特率不断开；下次复位后生效，上位机将自动重新匹配新波特率。</span>
-      <button class="primary small-btn" onclick={onreboot} disabled={busy || !unlocked}>立即复位生效</button>
+      <span>{$t('debugConfigUartBaudSaved')}</span>
+      <button class="primary small-btn" onclick={onreboot} disabled={busy || !unlocked}>{$t('debugRebootApplyConfig')}</button>
     </div>
   {/if}
 
-  {#if saveMessage && !baudReceiptWarning && !uartBaudSavedNotice}
+  {#if saveNotice !== null && !baudReceiptWarning && !uartBaudSavedNotice}
     <div class="notice ok-panel" style="margin-top: 10px; margin-bottom: 0;">
-      <span>{saveMessage}</span>
-      <button class="small-btn" onclick={() => { saveMessage = ''; }}>关闭</button>
+      <span>{saveNotice === 'reset' ? $t('debugConfigRestored') : $t('debugConfigSaved', { count: saveNotice })}</span>
+      <button class="small-btn" onclick={() => { saveNotice = null; }}>{$t('debugDismiss')}</button>
     </div>
   {/if}
 
   {#if confirmingReset}
     <div class="panel warn-panel" style="margin-top: 10px;">
-      <strong>确认恢复默认配置（CONFIG_RESET）？</strong>
+      <strong>{$t('debugResetConfigPrompt')}</strong>
       <p class="subtle" style="margin-top: 4px;">
         {isUSBHost
-          ? '仅恢复 12 项运行配置为默认值，已学习的 usb.learned_baud（最多 4 条 VID:PID）将保留。非幂等命令，超时后不会自动重发。'
-          : '将所有持久化配置项恢复为默认值，并清除运行时 led_override。非幂等命令，超时后不会自动重发。'}
+          ? $t('debugResetUsbHostConfigDetails')
+          : $t('debugResetSlamConfigDetails')}
       </p>
       <div class="actions">
-        <button onclick={() => { confirmingReset = false; }} disabled={busy}>取消</button>
-        <button class="danger" onclick={confirmReset} disabled={busy || !unlocked}>确认恢复默认</button>
+        <button onclick={() => { confirmingReset = false; }} disabled={busy}>{$t('debugCancel')}</button>
+        <button class="danger" onclick={confirmReset} disabled={busy || !unlocked}>{$t('debugConfirmResetConfig')}</button>
       </div>
     </div>
   {/if}
 </section>
 
 {#if entries.length === 0}
-  <section class="panel"><p class="muted">{loading ? '正在通过 CONFIG_LIST 分页读取设备配置…' : '暂无配置条目，请点击「重新读取」。'}</p></section>
+  <section class="panel"><p class="muted">{loading ? $t('debugReadingConfig') : $t('debugConfigEmpty')}</p></section>
 {:else if isUSBHost}
-  {#each usbHostGroups as grp (grp.title)}
+  {#each usbHostGroups as grp (grp.titleKey)}
     <section class="panel cfg-group">
-      <h4>{grp.title}</h4>
+      <h4>{$t(grp.titleKey)}</h4>
       {#each grp.keys as k (k)}
         {@const entry = byKey[k]}
         {#if entry}
           {@const val = draft[k] ?? entry.Current}
           {@const dirty = val !== entry.Current}
-          {@const badge = timingBadge(k)}
+          {@const badge = timingBadge(k, $t)}
+          {@const error = validation.errors[k]}
           <div class="cfg-row">
             <div>
               <div>
                 <strong class="mono">{entry.Name}</strong>
                 <span class="subtle mono">#{k}</span>
-                {#if dirty}<span class="dirty-dot" title="已修改未保存"></span>{/if}
+                {#if dirty}<span class="dirty-dot" title={$t('debugConfigUnsaved')}></span>{/if}
               </div>
-              <div class="field-hint">默认 {entry.Default}{k === 3 && (draft[1] ?? 0) === 0 ? ' · auto 模式下仅 fixed 生效' : ''}{k === 10 ? ' · MAX3232 上限 250 kbps' : ''}</div>
+              <div class="field-hint">{$t('debugConfigDefaultValue', { value: entry.Default })}{k === 3 && (draft[1] ?? 0) === 0 ? ` · ${$t('debugConfigFixedOnly')}` : ''}{k === 10 ? ` · ${$t('debugConfigUartLimit')}` : ''}</div>
             </div>
 
             <div>
               {#if k === 1}
                 <div class="segmented" role="group" aria-label={entry.Name}>
-                  <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(1, 0)}>auto (0)</button>
-                  <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(1, 1)}>fixed (1)</button>
+                  <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(1, 0)}>{$t('debugConfigBaudAuto')}</button>
+                  <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(1, 1)}>{$t('debugConfigBaudFixed')}</button>
                 </div>
               {:else if k === 2 || k === 10}
                 <div class="cfg-input-stack">
@@ -350,19 +354,19 @@
                     />
                     <span class="subtle mono">bps</span>
                     <select
-                      aria-label={`${entry.Name} 快捷档位`}
+                      aria-label={$t('debugBaudPresetsFor', { name: entry.Name })}
                       disabled={!unlocked || busy}
                       value={!validation.errors[k] && (k === 2 ? usbBaudPresets : uartBaudPresets).includes(val) ? String(val) : ''}
                       onchange={e => { const v = Number((e.currentTarget as HTMLSelectElement).value); if (v) setDraft(k, v); }}
                     >
-                      <option value="">快捷档位</option>
+                      <option value="">{$t('debugBaudPresets')}</option>
                       {#each (k === 2 ? usbBaudPresets : uartBaudPresets) as b (b)}
                         <option value={String(b)}>{b}</option>
                       {/each}
                     </select>
                   </div>
-                  {#if validation.errors[k]}
-                    <span class="field-err">{validation.errors[k]}</span>
+                  {#if error}
+                    <span class="field-err">{$t(error.key, error.params)}</span>
                   {/if}
                 </div>
               {:else if k === 3}
@@ -373,7 +377,7 @@
                 </div>
               {:else if k === 4}
                 <div class="segmented" role="group" aria-label={entry.Name}>
-                  {#each [[0, 'none'], [1, 'odd'], [2, 'even']] as [pv, pl] (pv)}
+                  {#each [[0, $t('debugParityNone')], [1, $t('debugParityOdd')], [2, $t('debugParityEven')]] as [pv, pl] (pv)}
                     <button class:active={val === pv} aria-pressed={val === pv} disabled={!unlocked || busy} onclick={() => setDraft(4, Number(pv))}>{pl}</button>
                   {/each}
                 </div>
@@ -384,8 +388,8 @@
                 </div>
               {:else if k === 6 || k === 7}
                 <div class="segmented" role="group" aria-label={entry.Name}>
-                  <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(k, 0)}>off (0)</button>
-                  <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(k, 1)}>on (1)</button>
+                  <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(k, 0)}>{$t('debugConfigOff')}</button>
+                  <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(k, 1)}>{$t('debugConfigOn')}</button>
                 </div>
               {:else if k === 8}
                 <div class="chip-row" style="margin-top: 0;">
@@ -408,32 +412,32 @@
                 <div class="cfg-input-stack">
                   <div class="toolbar-group">
                     <select
-                      aria-label="usb.port_select 模式"
+                      aria-label={$t('debugPortSelectionMode')}
                       disabled={!unlocked || busy}
                       value={portMode}
                       onchange={e => syncPortSelect((e.currentTarget as HTMLSelectElement).value as 'first' | 'hub' | 'vidpid', portHubNum, portVidHex, portPidHex)}
                     >
-                      <option value="first">first (0)</option>
-                      <option value="hub">hub_port (1..4)</option>
-                      <option value="vidpid">vid_pid (XXXX:YYYY)</option>
+                      <option value="first">{$t('debugPortSelectionFirst')}</option>
+                      <option value="hub">{$t('debugPortSelectionHub')}</option>
+                      <option value="vidpid">{$t('debugPortSelectionIds')}</option>
                     </select>
                     {#if portMode === 'hub'}
                       <select
-                        aria-label="usb.port_select Hub 端口号"
+                        aria-label={$t('debugPortSelectionHubPort')}
                         disabled={!unlocked || busy}
                         value={String(portHubNum)}
                         onchange={e => syncPortSelect('hub', Number((e.currentTarget as HTMLSelectElement).value), portVidHex, portPidHex)}
                       >
-                        {#each [1, 2, 3, 4] as p (p)}<option value={String(p)}>Port {p}</option>{/each}
+                        {#each [1, 2, 3, 4] as p (p)}<option value={String(p)}>{$t('debugPortSelectionPort', { port: p })}</option>{/each}
                       </select>
                     {:else if portMode === 'vidpid'}
-                      <input class="mono" class:input-invalid={!!validation.errors[9]} aria-invalid={!!validation.errors[9]} aria-label="usb.port_select VID" style="width: 68px;" maxlength="4" value={portVidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, (e.currentTarget as HTMLInputElement).value, portPidHex)} placeholder="VID" />
+                      <input class="mono" class:input-invalid={!!validation.errors[9]} aria-invalid={!!validation.errors[9]} aria-label={$t('debugPortSelectionVid')} style="width: 68px;" maxlength="4" value={portVidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, (e.currentTarget as HTMLInputElement).value, portPidHex)} placeholder="VID" />
                       <span>:</span>
-                      <input class="mono" class:input-invalid={!!validation.errors[9]} aria-invalid={!!validation.errors[9]} aria-label="usb.port_select PID" style="width: 68px;" maxlength="4" value={portPidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, portVidHex, (e.currentTarget as HTMLInputElement).value)} placeholder="PID" />
+                      <input class="mono" class:input-invalid={!!validation.errors[9]} aria-invalid={!!validation.errors[9]} aria-label={$t('debugPortSelectionPid')} style="width: 68px;" maxlength="4" value={portPidHex} disabled={!unlocked || busy} oninput={e => syncPortSelect('vidpid', portHubNum, portVidHex, (e.currentTarget as HTMLInputElement).value)} placeholder="PID" />
                     {/if}
                   </div>
-                  {#if validation.errors[9]}
-                    <span class="field-err">{validation.errors[9]}</span>
+                  {#if error}
+                    <span class="field-err">{$t(error.key, error.params)}</span>
                   {/if}
                 </div>
               {:else if k === 11}
@@ -460,8 +464,8 @@
                     />
                     {#if unitLabel(entry.Unit) || k === 12}<span class="subtle mono">{unitLabel(entry.Unit) || 'ms'}</span>{/if}
                   </div>
-                  {#if validation.errors[k]}
-                    <span class="field-err">{validation.errors[k]}</span>
+                  {#if error}
+                    <span class="field-err">{$t(error.key, error.params)}</span>
                   {/if}
                 </div>
               {/if}
@@ -476,33 +480,34 @@
     </section>
   {/each}
   <p class="subtle" style="margin-top: 10px;">
-    固件锁定参数（不开放配置）：看门狗喂狗周期与截止时间、BulkTimeoutMs、4096 B 转发缓冲容量与 FreeRTOS 任务优先级。
+    {$t('debugUsbHostFirmwareLockedConfig')}
   </p>
 {:else}
   <section class="panel cfg-group">
-    <h4>SLAM 电源与调试配置</h4>
+    <h4>{$t('debugSlamPowerConfig')}</h4>
     {#each entries as entry (entry.Key)}
       {@const val = draft[entry.Key] ?? entry.Current}
       {@const dirty = val !== entry.Current}
-      {@const badge = timingBadge(entry.Key)}
+      {@const badge = timingBadge(entry.Key, $t)}
+      {@const error = validation.errors[entry.Key]}
       <div class="cfg-row">
         <div>
           <div>
             <strong class="mono">{entry.Name}</strong>
             <span class="subtle mono">#{entry.Key}</span>
-            {#if dirty}<span class="dirty-dot" title="已修改未保存"></span>{/if}
+            {#if dirty}<span class="dirty-dot" title={$t('debugConfigUnsaved')}></span>{/if}
           </div>
-          <div class="field-hint">{slamHint(entry)}</div>
+          <div class="field-hint">{slamHint(entry, $t)}</div>
         </div>
         <div>
           {#if entry.ValueType === 1}
             <div class="segmented" role="group" aria-label={entry.Name}>
-              <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 0)}>禁用 (0)</button>
-              <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 1)}>启用 (1)</button>
+              <button class:active={val === 0} aria-pressed={val === 0} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 0)}>{$t('debugConfigDisabled')}</button>
+              <button class:active={val === 1} aria-pressed={val === 1} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, 1)}>{$t('debugConfigEnabled')}</button>
             </div>
           {:else if entry.Name === 'led_override'}
             <div class="segmented" role="group" aria-label={entry.Name}>
-              {#each [[0, '正常'], [1, '熄灭'], [2, '红'], [3, '蓝'], [4, '红+蓝']] as [lv, ll] (lv)}
+              {#each [[0, $t('debugLedNormal')], [1, $t('debugLedOff')], [2, $t('debugLedRed')], [3, $t('debugLedBlue')], [4, $t('debugLedRedBlue')]] as [lv, ll] (lv)}
                 <button class:active={val === lv} aria-pressed={val === lv} disabled={!unlocked || busy} onclick={() => setDraft(entry.Key, Number(lv))}>{ll}</button>
               {/each}
             </div>
@@ -524,8 +529,8 @@
                 />
                 {#if unitLabel(entry.Unit)}<span class="subtle mono">{unitLabel(entry.Unit)}</span>{/if}
               </div>
-              {#if validation.errors[entry.Key]}
-                <span class="field-err">{validation.errors[entry.Key]}</span>
+              {#if error}
+                <span class="field-err">{$t(error.key, error.params)}</span>
               {/if}
             </div>
           {/if}

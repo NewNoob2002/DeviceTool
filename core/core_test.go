@@ -88,7 +88,7 @@ func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			fromPort := Candidate{Product: product.USBHost, Port: "fake-uart", SerialNumber: "ADAPTER"}
-			tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 57600}, fake.Step{Data: testRTCM()})
+			tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 57600})
 			tr.SetResponder(func(raw []byte) []fake.Step {
 				if req, err := dbg1.DecodeFrame(raw); err == nil {
 					return debugReply(t, req)
@@ -150,7 +150,7 @@ func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
 			defer c.Close()
 			d := c.Device()
 			if d.Mode != product.ModeApp || d.SerialNumber != expected || d.BaudRate != 57600 ||
-				d.BaudEvidence != baud.PassiveRTCM || d.DBG1.Capabilities != 0x1f7 || d.DebugError != "" || d.BaudCacheError != "" {
+				d.BaudEvidence != baud.ActiveHello || d.DBG1.Capabilities != 0x1f7 || d.DebugError != "" || d.BaudCacheError != "" {
 				t.Fatalf("device = %+v", d)
 			}
 			if !slices.ContainsFunc(d.VisibleFeatures(), func(f product.Feature) bool { return f.ID == "reprobe" }) {

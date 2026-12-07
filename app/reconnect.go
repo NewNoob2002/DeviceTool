@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/hc32-proj/devicetool/core"
@@ -16,7 +15,7 @@ import (
 const usbhostAppReconnectDelay = time.Second
 
 func (s *Service) SwitchMode(mode product.Mode) error {
-	end, err := s.begin("正在切换设备模式")
+	end, err := s.begin(i18nMessage("backend.busy.switchMode"))
 	if err != nil {
 		return err
 	}
@@ -37,20 +36,20 @@ func (s *Service) switchMode(ctx context.Context, mode product.Mode) error {
 
 func (s *Service) switchModeWithHook(ctx context.Context, mode product.Mode, onReconnecting func()) error {
 	if s.conn == nil {
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	if mode != product.ModeBoot && mode != product.ModeApp {
-		return errors.New("不支持的目标模式")
+		return i18nError("backend.reconnect.unsupportedMode")
 	}
 	d := s.conn.Device()
 	if d.Mode == mode {
 		return nil
 	}
 	if d.SerialNumber == "" {
-		return errors.New("设备序列号缺失，无法在复位后确认身份")
+		return i18nError("backend.reconnect.serialRequired")
 	}
 	if !d.FWUP.HasCapability(fwup.CapReboot) {
-		return errors.New("当前固件未声明 REBOOT 能力")
+		return i18nError("backend.reconnect.capabilityRequired")
 	}
 	target := fwup.RebootApplication
 	if mode == product.ModeBoot {
@@ -69,9 +68,9 @@ func (s *Service) switchModeWithHook(ctx context.Context, mode product.Mode, onR
 	if onReconnecting != nil {
 		onReconnecting()
 	}
-	s.setBusy("正在等待 " + string(mode) + " 重连")
+	s.setBusy(i18nMessage("backend.busy.waitMode", messageArgs{"mode": mode}))
 	if err := s.reconnect(ctx, d, mode); err != nil {
-		return errors.Join(rebootErr, err)
+		return joinI18nErrors(rebootErr, err)
 	}
 	return nil
 }
@@ -80,7 +79,7 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
 	if old.SerialNumber == "" && (old.Candidate.Product != product.USBHost || target != product.ModeUnknown) {
-		return errors.New("设备没有可核对的序列号")
+		return i18nError("backend.reconnect.noSerial")
 	}
 	if old.Candidate.Product == product.USBHost && target == product.ModeApp {
 		wait := time.NewTimer(usbhostAppReconnectDelay)
@@ -119,7 +118,7 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 				if options.CatchBootWindow {
 					tracker.startBootWindow()
 				} else {
-					// 自动匹配先监听所有候选波特率，再主动发 HELLO。
+					// 为首档快速 HELLO、全档被动监听和全档主动探测预留时间。
 					probeTimeout = 12 * time.Second
 					options.OnBaudProbe = tracker.onProbe
 				}
@@ -136,7 +135,7 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 			}
 			if target != product.ModeUnknown && conn.Device().Mode != target {
 				_ = conn.Close()
-				lastErr = fmt.Errorf("设备仍处于 %s 模式", conn.Device().Mode)
+				lastErr = i18nError("backend.reconnect.stillInMode", messageArgs{"mode": conn.Device().Mode})
 				continue
 			}
 			s.attach(conn)
@@ -147,7 +146,7 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 		select {
 		case <-ctx.Done():
 			wait.Stop()
-			return fmt.Errorf("同一设备未重连：%w", errors.Join(ctx.Err(), lastErr))
+			return wrapI18nError("backend.reconnect.sameDeviceTimeout", joinI18nErrors(ctx.Err(), lastErr))
 		case <-wait.C:
 		}
 	}

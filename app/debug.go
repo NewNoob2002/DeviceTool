@@ -104,6 +104,9 @@ type TelemetrySnapshot struct {
 	HasUSBUpdateErrors bool
 	I2CRecoveries      uint32
 	HasI2CRecoveries   bool
+	// I2CFaultTrigger：SLAM 0x43，bit31..24/23..16 为触发总线故障的 START 失败地址与 int8 错误码，bit15..0 为其前一次失败。
+	I2CFaultTrigger    uint32
+	HasI2CFaultTrigger bool
 	Battery0B          *dbg1.BatteryStatus
 	Battery0C          *dbg1.BatteryStatus
 
@@ -203,6 +206,10 @@ func decodeTelemetrySnapshot(fields []dbg1.TLV, at time.Time) TelemetrySnapshot 
 			if v, ok := f.Value.(uint32); ok {
 				snap.I2CRecoveries, snap.HasI2CRecoveries = v, true
 			}
+		case 0x43:
+			if v, ok := f.Value.(uint32); ok {
+				snap.I2CFaultTrigger, snap.HasI2CFaultTrigger = v, true
+			}
 		case 0x50:
 			if v, ok := f.Value.(dbg1.BatteryStatus); ok {
 				cp := v
@@ -285,17 +292,17 @@ func (s *Service) applyTelemetryLocked(fields []dbg1.TLV, at time.Time) Telemetr
 
 func (s *Service) requireDebugApp(capBit uint32) error {
 	if s.conn == nil {
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	d := s.conn.Device()
 	if d.Mode != product.ModeApp {
-		return errors.New("Debug 功能仅在 App 模式下可用")
+		return i18nError("backend.debug.appRequired")
 	}
 	if d.DebugError != "" {
-		return errors.New("DBG1 未连接：" + d.DebugError)
+		return i18nError("backend.debug.unavailable", messageArgs{"error": d.DebugError})
 	}
 	if capBit != 0 && d.DBG1.Capabilities&capBit == 0 {
-		return fmt.Errorf("当前固件未声明所需 DBG1 能力位（0x%08X）", capBit)
+		return i18nError("backend.debug.capabilityRequired", messageArgs{"capability": fmt.Sprintf("0x%08X", capBit)})
 	}
 	return nil
 }
@@ -336,7 +343,7 @@ func (s *Service) setDebugStreamStateLocked(setting debugStreamSetting) {
 
 // SetDebugStream 设置 DBG1 遥测流（bit0）与日志流（bit1）开关及推送周期（100..5000 ms）。
 func (s *Service) SetDebugStream(periodMs uint16, telemetry bool, logs bool) error {
-	end, err := s.begin("正在更新调试流配置")
+	end, err := s.begin(i18nMessage("backend.busy.debugStream"))
 	if err != nil {
 		return err
 	}
@@ -353,13 +360,13 @@ func (s *Service) SetDebugStream(periodMs uint16, telemetry bool, logs bool) err
 	}
 	d := s.conn.Device()
 	if mask&^d.DBG1.Capabilities != 0 {
-		return errors.New("当前固件未声明所选 DBG1 流能力")
+		return i18nError("backend.debug.streamCapabilityRequired")
 	}
 	effectivePeriod := periodMs
 	if mask == 0 {
 		effectivePeriod = 0
 	} else if effectivePeriod < 100 || effectivePeriod > 5000 {
-		return errors.New("遥测周期必须在 100..5000 ms 之间")
+		return i18nError("backend.debug.telemetryPeriod")
 	}
 	payload, err := dbg1.EncodeStreamSet(effectivePeriod, mask)
 	if err != nil {
@@ -388,7 +395,7 @@ func (s *Service) SetDebugStream(periodMs uint16, telemetry bool, logs bool) err
 
 // FetchTelemetry 单次拉取 DBG1 TELEMETRY_GET 并更新状态快照（包含 TLV 0x01 uptime 与 0x40 丢弃计数）。
 func (s *Service) FetchTelemetry() (TelemetrySnapshot, error) {
-	end, err := s.begin("正在读取设备遥测")
+	end, err := s.begin(i18nMessage("backend.busy.telemetry"))
 	if err != nil {
 		return TelemetrySnapshot{}, err
 	}
@@ -414,7 +421,7 @@ func (s *Service) FetchTelemetry() (TelemetrySnapshot, error) {
 
 // UnlockDebug 发送 DBG1 UNLOCK（需提供已产测序列号），解锁配置修改与控制命令（60 s 无操作自动回锁）。
 func (s *Service) UnlockDebug(serial string) (UnlockResult, error) {
-	end, err := s.begin("正在解锁维护模式")
+	end, err := s.begin(i18nMessage("backend.busy.debugUnlock"))
 	if err != nil {
 		return UnlockResult{}, err
 	}
@@ -427,7 +434,7 @@ func (s *Service) UnlockDebug(serial string) (UnlockResult, error) {
 		serial = s.conn.Device().SerialNumber
 	}
 	if serial == "" {
-		return UnlockResult{}, errors.New("设备序列号为空，请先在 Boot Recovery 完成产测配置")
+		return UnlockResult{}, i18nError("backend.debug.provisionRequired")
 	}
 	payload, err := dbg1.EncodeUnlock(serial)
 	if err != nil {
@@ -453,13 +460,13 @@ func (s *Service) UnlockDebug(serial string) (UnlockResult, error) {
 	s.state.Debug.UnlockExpiresAtUnixMs = expires
 	s.dirty = true
 	s.mu.Unlock()
-	s.note("INFO", fmt.Sprintf("已解锁维护模式（%d s 无操作自动回锁）", timeoutSec))
+	s.note("INFO", i18nMessage("backend.debug.unlocked", messageArgs{"seconds": timeoutSec}))
 	return UnlockResult{TimeoutSec: timeoutSec, ExpiresUnixMs: expires}, nil
 }
 
 // ListDebugConfig 分页读取设备全部 DBG1 运行时配置项。
 func (s *Service) ListDebugConfig() ([]dbg1.ConfigEntry, error) {
-	end, err := s.begin("正在读取设备配置")
+	end, err := s.begin(i18nMessage("backend.busy.debugReadConfig"))
 	if err != nil {
 		return nil, err
 	}
@@ -490,7 +497,7 @@ func (s *Service) ListDebugConfig() ([]dbg1.ConfigEntry, error) {
 
 // SetDebugConfig 写入单条 DBG1 配置项（非幂等，不自动重发），并返回存储值及 USBHost 吞吐告警（TLV 0x67）。
 func (s *Service) SetDebugConfig(key uint16, value int32) (ConfigWriteResult, error) {
-	end, err := s.begin("正在写入设备配置")
+	end, err := s.begin(i18nMessage("backend.busy.debugWriteConfig"))
 	if err != nil {
 		return ConfigWriteResult{}, err
 	}
@@ -524,9 +531,9 @@ func (s *Service) SetDebugConfig(key uint16, value int32) (ConfigWriteResult, er
 		}
 	}
 	if warnBaud {
-		s.note("WARN", fmt.Sprintf("配置 key=%d 已保存（值=%d），设备返回吞吐告警 TLV 0x67（usb.baud > uart.baud）", key, res.StoredValue))
+		s.note("WARN", i18nMessage("backend.debug.configSavedWithWarning", messageArgs{"key": key, "value": res.StoredValue}))
 	} else {
-		s.note("INFO", fmt.Sprintf("配置 key=%d 已保存（值=%d）", key, res.StoredValue))
+		s.note("INFO", i18nMessage("backend.debug.configSaved", messageArgs{"key": key, "value": res.StoredValue}))
 	}
 	return ConfigWriteResult{
 		Key:                       key,
@@ -537,7 +544,7 @@ func (s *Service) SetDebugConfig(key uint16, value int32) (ConfigWriteResult, er
 
 // ResetDebugConfig 恢复 DBG1 运行时配置为默认值（非幂等，需解锁；USBHost 保留已学习的波特率表）。
 func (s *Service) ResetDebugConfig() error {
-	end, err := s.begin("正在恢复默认配置")
+	end, err := s.begin(i18nMessage("backend.busy.debugResetConfig"))
 	if err != nil {
 		return err
 	}
@@ -550,13 +557,13 @@ func (s *Service) ResetDebugConfig() error {
 	if _, err := s.callDBG1(ctx, dbg1.CmdConfigReset, nil); err != nil {
 		return err
 	}
-	s.note("INFO", "已恢复默认配置")
+	s.note("INFO", i18nMessage("backend.debug.defaultsRestored"))
 	return nil
 }
 
 // GetDriverList 读取 USBHost 固件编入的下游 USB 串口驱动列表（DBG1 0x43，需 bit 6）。
 func (s *Service) GetDriverList() ([]dbg1.DriverInfo, error) {
-	end, err := s.begin("正在读取驱动列表")
+	end, err := s.begin(i18nMessage("backend.busy.debugReadDrivers"))
 	if err != nil {
 		return nil, err
 	}
@@ -586,7 +593,7 @@ func (s *Service) GetDriverList() ([]dbg1.DriverInfo, error) {
 
 // ClearDebugStats 清零 USBHost 转发计数、USB 错误与日志溢出计数（DBG1 0x42，非幂等，需 bit 7 且已解锁）。
 func (s *Service) ClearDebugStats() error {
-	end, err := s.begin("正在清零设备统计")
+	end, err := s.begin(i18nMessage("backend.busy.debugResetStats"))
 	if err != nil {
 		return err
 	}
@@ -599,13 +606,13 @@ func (s *Service) ClearDebugStats() error {
 	if _, err := s.callDBG1(ctx, dbg1.CmdClearStats, nil); err != nil {
 		return err
 	}
-	s.note("INFO", "已清零设备转发/错误统计计数")
+	s.note("INFO", i18nMessage("backend.debug.countersReset"))
 	return nil
 }
 
 // TriggerUSBReprobe 触发 USBHost 下游串口波特率重新探测（DBG1 0x44，非幂等，需 bit 8 且已解锁）。
 func (s *Service) TriggerUSBReprobe() error {
-	end, err := s.begin("正在触发 USB 波特率重新探测")
+	end, err := s.begin(i18nMessage("backend.busy.debugReprobe"))
 	if err != nil {
 		return err
 	}
@@ -618,13 +625,13 @@ func (s *Service) TriggerUSBReprobe() error {
 	if _, err := s.callDBG1(ctx, dbg1.CmdReprobe, nil); err != nil {
 		return err
 	}
-	s.note("INFO", "已触发下游 USB 串口重新探测")
+	s.note("INFO", i18nMessage("backend.debug.reprobeStarted"))
 	return nil
 }
 
 // ReadDebugRegisters 读取 SLAM 白名单电源芯片寄存器（DBG1 0x30，只读，需 bit 3）。
 func (s *Service) ReadDebugRegisters(device, startReg, length uint8) (RegisterReadResult, error) {
-	end, err := s.begin("正在读取芯片寄存器")
+	end, err := s.begin(i18nMessage("backend.busy.debugReadRegister"))
 	if err != nil {
 		return RegisterReadResult{}, err
 	}
@@ -643,7 +650,7 @@ func (s *Service) ReadDebugRegisters(device, startReg, length uint8) (RegisterRe
 		return RegisterReadResult{}, err
 	}
 	if len(body) != int(length) {
-		return RegisterReadResult{}, fmt.Errorf("REG_READ 返回长度 %d，期望 %d", len(body), length)
+		return RegisterReadResult{}, i18nError("backend.debug.registerLength", messageArgs{"actual": len(body), "expected": length})
 	}
 	values := make([]int, len(body))
 	for i, b := range body {
@@ -654,7 +661,7 @@ func (s *Service) ReadDebugRegisters(device, startReg, length uint8) (RegisterRe
 
 // DebugReboot 发送 DBG1 REBOOT(0) 正常重启（需解锁与 bit 4），随后尝试按同一序列号重连 App。
 func (s *Service) DebugReboot() error {
-	end, err := s.begin("正在执行 DBG1 正常重启")
+	end, err := s.begin(i18nMessage("backend.busy.debugReboot"))
 	if err != nil {
 		return err
 	}
@@ -674,16 +681,16 @@ func (s *Service) DebugReboot() error {
 	if errors.As(rebootErr, &devErr) {
 		return rebootErr
 	}
-	s.note("INFO", "已发送 DBG1 REBOOT(0)，等待设备复位重连")
+	s.note("INFO", i18nMessage("backend.debug.rebootSent"))
 	if err := s.detach(); err != nil {
 		s.note("WARN", err.Error())
 	}
 	if old.SerialNumber == "" {
 		return rebootErr
 	}
-	s.setBusy("正在等待 App 重连")
+	s.setBusy(i18nMessage("backend.busy.waitApp"))
 	if err := s.reconnect(s.ctx, old, product.ModeApp); err != nil {
-		return errors.Join(rebootErr, err)
+		return joinI18nErrors(rebootErr, err)
 	}
 	return nil
 }

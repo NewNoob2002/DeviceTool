@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -19,35 +18,35 @@ type ProvisionResult struct {
 
 // Provision 在 Boot Recovery 中写入一次性产品配置；已配置且参数完全一致时按幂等返回。
 func (s *Service) Provision(deviceSerial, hardwareVersion string, applicationPID uint16) (ProvisionResult, error) {
-	end, err := s.begin("正在写入产品配置")
+	end, err := s.begin(i18nMessage("backend.busy.provision"))
 	if err != nil {
 		return ProvisionResult{}, err
 	}
 	defer end()
 	if s.conn == nil {
-		return ProvisionResult{}, errors.New("请先连接设备")
+		return ProvisionResult{}, i18nError("backend.connection.required")
 	}
 	d := s.conn.Device()
 	if d.Mode != product.ModeBoot {
-		return ProvisionResult{}, errors.New("产品配置仅可在 Boot Recovery 模式下写入")
+		return ProvisionResult{}, i18nError("backend.provision.bootRequired")
 	}
 	if !d.FWUP.HasCapability(fwup.CapProductConfig) {
-		return ProvisionResult{}, errors.New("当前固件未声明 PRODUCT_CONFIG 能力（bit 3）")
+		return ProvisionResult{}, i18nError("backend.provision.capabilityRequired")
 	}
 
 	deviceSerial = strings.TrimSpace(deviceSerial)
 	hardwareVersion = strings.TrimSpace(hardwareVersion)
 	if !fwup.ValidDeviceSerial(deviceSerial) {
-		return ProvisionResult{}, errors.New("设备序列号必须为 1..32 位 ASCII 字母或数字")
+		return ProvisionResult{}, i18nError("backend.provision.serialFormat")
 	}
 	if !fwup.ValidHardwareVersion(hardwareVersion) {
-		return ProvisionResult{}, errors.New("硬件版本必须为 1..16 位 ASCII 字母、数字或 '.'")
+		return ProvisionResult{}, i18nError("backend.provision.hardwareVersionFormat")
 	}
 	if applicationPID == 0 {
 		applicationPID = 0x0002
 	}
 	if d.Candidate.Product == product.SLAM && (applicationPID < 0x0002 || applicationPID > 0x00ff) {
-		return ProvisionResult{}, errors.New("SLAM 应用 PID 必须在 0x0002..0x00FF 范围内")
+		return ProvisionResult{}, i18nError("backend.provision.slamPIDRange")
 	}
 
 	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
@@ -61,11 +60,10 @@ func (s *Service) Provision(deviceSerial, hardwareVersion string, applicationPID
 	if current.Provisioned {
 		if current.DeviceSerial == deviceSerial && current.HardwareVersion == hardwareVersion && current.ApplicationPID == applicationPID {
 			s.updateProductConfigState(current)
-			s.note("INFO", fmt.Sprintf("产品配置已存在且参数一致（%s / %s / 0x%04X）", current.DeviceSerial, current.HardwareVersion, current.ApplicationPID))
+			s.note("INFO", i18nMessage("backend.provision.alreadyConfigured", messageArgs{"serial": current.DeviceSerial, "hardware": current.HardwareVersion, "pid": fmt.Sprintf("0x%04X", current.ApplicationPID)}))
 			return ProvisionResult{Status: "already_provisioned_match", Config: current}, nil
 		}
-		return ProvisionResult{}, fmt.Errorf("设备已配置（序列号=%s，硬件版本=%s，PID=0x%04X），Boot 只允许写入一次且禁止覆盖",
-			current.DeviceSerial, current.HardwareVersion, current.ApplicationPID)
+		return ProvisionResult{}, i18nError("backend.provision.conflict", messageArgs{"serial": current.DeviceSerial, "hardware": current.HardwareVersion, "pid": fmt.Sprintf("0x%04X", current.ApplicationPID)})
 	}
 
 	written, err := s.conn.Provision(ctx, fwup.ProductConfig{
@@ -77,7 +75,7 @@ func (s *Service) Provision(deviceSerial, hardwareVersion string, applicationPID
 		return ProvisionResult{}, err
 	}
 	s.updateProductConfigState(written)
-	s.note("INFO", fmt.Sprintf("已写入产品配置：%s / %s / 0x%04X", written.DeviceSerial, written.HardwareVersion, written.ApplicationPID))
+	s.note("INFO", i18nMessage("backend.provision.written", messageArgs{"serial": written.DeviceSerial, "hardware": written.HardwareVersion, "pid": fmt.Sprintf("0x%04X", written.ApplicationPID)}))
 	return ProvisionResult{Status: "written", Config: written}, nil
 }
 

@@ -38,6 +38,49 @@ func (f *baudFake) SetBaudRate(rate int) error {
 	return nil
 }
 
+func TestMatchQuick(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		last, rate int
+	}{
+		{"default", 0, 115200},
+		{"last", 76800, 76800},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := &baudFake{Transport: fake.New(transport.Info{BaudRate: 115200})}
+			defer tr.Close()
+			tr.SetResponder(func(raw []byte) []fake.Step {
+				req, err := fwup.DecodeFrame(raw)
+				if err != nil || req.Command != fwup.CmdHello || tr.Info().BaudRate != tt.rate {
+					t.Fatalf("HELLO at %d: %+v, %v", tr.Info().BaudRate, req, err)
+				}
+				body := fwup.EncodeHelloResponse(fwup.HelloResponse{MaxPayload: 512})
+				resp, err := fwup.NewResponse(req.Command, req.Sequence, fwup.StatusOK, body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire, err := resp.Encode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return []fake.Step{{Data: wire}}
+			})
+			var events []ProbeEvent
+			got, err := Match(t.Context(), tr, Options{LastBaud: tt.last, OnProbe: func(ev ProbeEvent) {
+				events = append(events, ev)
+			}})
+			if err != nil || got != (Result{tt.rate, ActiveHello}) || len(tr.Sent()) != 1 {
+				t.Fatalf("quick match: %+v, %v, sends=%d", got, err, len(tr.Sent()))
+			}
+			if len(events) != 2 || events[0].Phase != PhaseQuick || events[0].Status != CandidateProbing ||
+				events[1].Phase != PhaseQuick || events[1].CurrentBaud != tt.rate ||
+				events[1].Status != CandidateMatched || events[1].Evidence != ActiveHello {
+				t.Fatalf("quick events: %+v", events)
+			}
+		})
+	}
+}
+
 func TestMatchPassive(t *testing.T) {
 	rtc := []byte{0xd3, 0, 2, 0x43, 0x50}
 	crc := rtcm.CRC24Q(rtc)
@@ -56,15 +99,14 @@ func TestMatchPassive(t *testing.T) {
 		t.Run(string(tt.want), func(t *testing.T) {
 			tr := &baudFake{Transport: fake.New(transport.Info{})}
 			defer tr.Close()
-			tr.onSwitch = func(rate int) {
-				if rate == 76800 {
-					tr.Enqueue(fake.Step{Data: tt.data[:3]}, fake.Step{Data: tt.data[3:]})
-				}
-			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			got, err := Match(ctx, tr, Options{LastBaud: 76800})
-			if err != nil || got != (Result{76800, tt.want}) || len(tr.Sent()) != 0 || !slices.Equal(tr.switches, []int{76800}) {
+			got, err := Match(ctx, tr, Options{LastBaud: 76800, HelloTimeout: time.Millisecond, OnProbe: func(ev ProbeEvent) {
+				if ev.Phase == PhasePassive && ev.CurrentBaud == 76800 && ev.Status == CandidateProbing {
+					tr.Enqueue(fake.Step{Data: tt.data[:3]}, fake.Step{Data: tt.data[3:]})
+				}
+			}})
+			if err != nil || got != (Result{76800, tt.want}) || len(tr.Sent()) != 1 || !slices.Equal(tr.switches, []int{76800}) {
 				t.Fatalf("passive probe: %+v %v sends=%d switches=%v", got, err, len(tr.Sent()), tr.switches)
 			}
 		})
@@ -111,7 +153,7 @@ func TestMatchActiveOrderAndHelloValidation(t *testing.T) {
 	}
 	wantPassive := []int{38400, 115200, 230400, 57600, 19200, 9600}
 	wantActive := []int{38400, 115200, 230400}
-	if !slices.Equal(tr.switches, append(wantPassive, wantActive...)) || !slices.Equal(helloRates, wantActive) {
+	if !slices.Equal(tr.switches, append(wantPassive, wantActive...)) || !slices.Equal(helloRates, []int{38400, 38400, 115200, 230400}) {
 		t.Fatalf("switches=%v HELLO=%v", tr.switches, helloRates)
 	}
 }
@@ -127,6 +169,20 @@ func TestMatchFailureAndCancel(t *testing.T) {
 	cancel()
 	if _, err := Match(ctx, tr, Options{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled probe: %v", err)
+	}
+
+	ctx, cancelQuick := context.WithCancel(t.Context())
+	defer cancelQuick()
+	tr.SetOnSend(func(context.Context, []byte) error {
+		cancelQuick()
+		return nil
+	})
+	var events []ProbeEvent
+	if _, err := Match(ctx, tr, Options{OnProbe: func(ev ProbeEvent) { events = append(events, ev) }}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled quick probe: %v", err)
+	}
+	if len(events) != 1 || events[0].Phase != PhaseQuick || events[0].Status != CandidateProbing {
+		t.Fatalf("probe continued after cancel: %+v", events)
 	}
 }
 
@@ -181,16 +237,29 @@ func TestMatchContinuesAfterCandidateErrors(t *testing.T) {
 	}
 	var failedRates []int
 	var diagnostics []error
+	var misses []string
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	got, err := Match(ctx, tr, Options{PassiveTimeout: time.Millisecond, OnAttemptError: func(rate int, err error) {
-		failedRates = append(failedRates, rate)
-		diagnostics = append(diagnostics, err)
-	}})
+	got, err := Match(ctx, tr, Options{
+		PassiveTimeout: time.Millisecond,
+		HelloTimeout:   time.Millisecond,
+		OnAttemptError: func(rate int, err error) {
+			failedRates = append(failedRates, rate)
+			diagnostics = append(diagnostics, err)
+		},
+		OnProbe: func(ev ProbeEvent) {
+			if ev.Phase == PhasePassive && ev.Status == CandidateNoData {
+				misses = append(misses, ev.Reason)
+			}
+		},
+	})
 	if err != nil || got != (Result{38400, PassiveFrame}) ||
 		!slices.Equal(failedRates, []int{230400, 57600}) ||
 		!errors.Is(diagnostics[0], switchErr) || !errors.Is(diagnostics[1], probeErr) {
 		t.Fatalf("match %+v, %v, failures=%v (%v)", got, err, failedRates, diagnostics)
+	}
+	if !slices.Equal(misses, []string{"no_valid_frame", "switch: unsupported baud", "temporary receive error"}) {
+		t.Fatalf("passive misses: %v", misses)
 	}
 }
 
@@ -209,7 +278,7 @@ func TestMatchExhaustedSwitchFailuresAndClosedTransport(t *testing.T) {
 				t.Fatalf("closed transport continued: %v, %v", err, tr.switches)
 			}
 		} else if !errors.Is(err, ErrNoMatch) || !errors.Is(err, switchErr) ||
-			len(tr.switches) != 2*len(Candidates(0)) {
+			len(tr.switches) != 1+2*len(Candidates(0)) {
 			t.Fatalf("switch errors not reported as exhausted: %v, %v", err, tr.switches)
 		}
 	}
@@ -285,20 +354,32 @@ func TestMatchOnProbeReportsPassiveAndActiveCandidates(t *testing.T) {
 		t.Fatalf("match=%+v err=%v", got, err)
 	}
 	wantRates := []int{230400, 115200, 57600, 38400, 19200, 9600}
-	if len(events) == 0 {
-		t.Fatal("expected OnProbe events")
-	}
-	// 被动阶段全部 6 档各有 probing + failed 共 12 条，主动阶段前 3 档各有 probing + failed/matched 共 6 条。
-	if len(events) != 18 {
+	// 快速阶段 1 档，被动阶段 6 档，主动阶段 3 档，每档各两条事件。
+	if len(events) != 20 {
 		t.Fatalf("unexpected probe event count %d: %+v", len(events), events)
 	}
 	for i, ev := range events {
 		if !slices.Equal(ev.Candidates, wantRates) {
 			t.Fatalf("event[%d] candidates=%v want=%v", i, ev.Candidates, wantRates)
 		}
+		phase, rate, status, reason := PhaseQuick, wantRates[0], CandidateFailed, "no_reply"
+		switch {
+		case i >= 14:
+			phase, rate = PhaseActive, wantRates[(i-14)/2]
+		case i >= 2:
+			phase, rate, status, reason = PhasePassive, wantRates[(i-2)/2], CandidateNoData, "no_valid_frame"
+		}
+		if i%2 == 0 {
+			status, reason = CandidateProbing, ""
+		} else if i == len(events)-1 {
+			status, reason = CandidateMatched, ""
+		}
+		if ev.Phase != phase || ev.CurrentBaud != rate || ev.Status != status || ev.Reason != reason {
+			t.Fatalf("unexpected event[%d]: %+v", i, ev)
+		}
 	}
 	last := events[len(events)-1]
-	if last.Phase != PhaseActive || last.CurrentBaud != 57600 || last.Status != CandidateMatched || last.Evidence != ActiveHello {
+	if last.Evidence != ActiveHello {
 		t.Fatalf("unexpected final event: %+v", last)
 	}
 }

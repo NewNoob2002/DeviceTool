@@ -16,6 +16,7 @@
   import SlotInfoPanel from './SlotInfoPanel.svelte';
   import UpgradePanel from './UpgradePanel.svelte';
   import { failure, formatUptime, modeName } from './display';
+  import { locale, setLocale, t, translateMessage } from './i18n';
 
   type ThemePref = 'dark' | 'light' | 'system';
 
@@ -35,14 +36,14 @@
     },
   };
   const pages = [
-    { id: 'info', title: '设备信息' },
-    { id: 'upgrade', title: '固件升级' },
-    { id: 'slots', title: '槽信息' },
-    { id: 'production', title: '产测配置' },
-    { id: 'admin', title: '管理员' },
-    { id: 'debug', title: 'Debug' },
-    { id: 'rtcm', title: 'RTCM 监视' },
-  ];
+    { id: 'info', title: 'shellInfo' },
+    { id: 'upgrade', title: 'shellUpgrade' },
+    { id: 'slots', title: 'shellSlots' },
+    { id: 'production', title: 'shellProduction' },
+    { id: 'admin', title: 'shellAdmin' },
+    { id: 'debug', title: 'shellDebug' },
+    { id: 'rtcm', title: 'shellRtcm' },
+  ] as const;
 
   let snapshot = $state.raw<State>(empty);
   let devices = $state.raw<Candidate[]>([]);
@@ -60,7 +61,7 @@
   let confirmingTopSwitch = $state(false);
   let error = $state('');
   let warning = $state('');
-  let exportMessage = $state('');
+  let logsExported = $state(false);
   const LOGS_PREF_KEY = 'devicetool-logs-open';
 
   let themePref = $state<ThemePref>('system');
@@ -93,6 +94,12 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = effectiveTheme;
+  });
+
+  $effect(() => {
+    document.documentElement.lang = $locale;
+    document.title = $t('shellTitle');
+    void Service.SetLocale($locale).catch(reason => { error = failure(reason); });
   });
 
   // 切换主功能页签时将内容区滚动条复位到顶部，避免沿用上一页的滚动位置。
@@ -191,9 +198,9 @@
   async function exportLogs() {
     exporting = true;
     error = '';
-    exportMessage = '';
+    logsExported = false;
     try {
-      if (await Service.ExportLogs()) exportMessage = '日志已导出';
+      logsExported = await Service.ExportLogs();
     } catch (reason) {
       error = failure(reason);
     } finally {
@@ -217,9 +224,9 @@
   }
 
   function themeLabel(pref: ThemePref): string {
-    if (pref === 'dark') return '主题：暗色';
-    if (pref === 'light') return '主题：亮色';
-    return `主题：跟随系统 (${systemDark ? '暗' : '亮'})`;
+    if (pref === 'dark') return $t('shellDark');
+    if (pref === 'light') return $t('shellLight');
+    return $t(systemDark ? 'shellSystemDark' : 'shellSystemLight');
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -292,21 +299,21 @@
     <span class="brand-mark" aria-hidden="true">DT</span>
     <strong>DeviceTool</strong>
     <span class="top-divider"></span>
-    <span class="muted">HC32 统一维护工作台</span>
+    <span class="muted">{$t('shellBrand')}</span>
   </div>
 
   <div class="session" aria-live="polite">
     {#if snapshot.Busy}
-      <span class="activity-dot"></span><span>{snapshot.Busy}</span>
+      <span class="activity-dot"></span><span>{translateMessage(snapshot.Busy, $t)}</span>
     {:else if device}
       <span class="badge">{device.Candidate.Product === 'slam' ? 'SLAM' : 'USBHost'}</span>
       <span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
-        {modeName(device.Mode)}
+        {modeName(device.Mode, $t)}
       </span>
       <span class="mono">{device.SerialNumber || device.Candidate.Port || device.Candidate.Name}</span>
       {#if device.BaudRate}<span class="subtle mono">{device.BaudRate}</span>{/if}
     {:else}
-      <span class="offline-dot"></span><span class="muted">未连接设备</span>
+      <span class="offline-dot"></span><span class="muted">{$t('shellDisconnected')}</span>
     {/if}
   </div>
 
@@ -314,17 +321,17 @@
     {#if device && device.CanReboot && device.SerialNumber}
       {#if !confirmingTopSwitch}
         <button class="small-btn" disabled={busy} onclick={() => { confirmingTopSwitch = true; }}>
-          {device.Mode === 'app' ? '进入 Boot Recovery' : '重启至 App'}
+          {$t(device.Mode === 'app' ? 'shellEnterBoot' : 'shellToApp')}
         </button>
       {:else}
         <span class="inline-confirm">
-          <span>确认切换至 {modeName(nextQuickMode)}？</span>
-          <button class="small-btn" onclick={() => { confirmingTopSwitch = false; }}>取消</button>
+          <span>{$t('shellConfirmMode', { mode: modeName(nextQuickMode, $t) })}</span>
+          <button class="small-btn" onclick={() => { confirmingTopSwitch = false; }}>{$t('uiCancel')}</button>
           <button
             class="primary small-btn"
             disabled={busy}
             onclick={() => { confirmingTopSwitch = false; void perform(() => Service.SwitchMode(nextQuickMode)); }}
-          >确认</button>
+          >{$t('uiConfirm')}</button>
         </span>
       {/if}
     {/if}
@@ -334,30 +341,35 @@
       onclick={toggleLogs}
       aria-expanded={logsOpen}
       aria-controls="log-panel"
-      title={logsOpen ? '收起右侧实时日志栏' : '展开右侧实时日志栏'}
+      title={$t(logsOpen ? 'shellHideLogRail' : 'shellShowLogRail')}
     >
-      {logsOpen ? '收起日志' : '展开日志'}
+      {$t(logsOpen ? 'shellHideLogs' : 'shellShowLogs')}
     </button>
-    <button class="small-btn" onclick={cycleTheme} title="切换亮色 / 暗色 / 跟随系统（Ctrl+T）">
+    <button class="small-btn" onclick={cycleTheme} title={$t('shellChangeTheme')}>
       {themeLabel(themePref)}
     </button>
+    <select class="small-btn" aria-label={$t('shellLanguage')} value={$locale}
+      onchange={event => setLocale(event.currentTarget.value === 'en' ? 'en' : 'zh-CN')}>
+      <option value="zh-CN" lang="zh-CN">简体中文</option>
+      <option value="en" lang="en">English</option>
+    </select>
   </div>
 </header>
 
 <div class="workspace" class:logs-collapsed={!logsOpen}>
-  <aside class="devices" aria-label="设备列表">
+  <aside class="devices" aria-label={$t('shellDevices')}>
     <div class="rail-header">
-      <h2>设备列表</h2>
-      <button onclick={scan} disabled={scanning || busy} title="扫描 USB 与串口（F5）">{scanning ? '扫描中…' : '扫描'}</button>
+      <h2>{$t('shellDevices')}</h2>
+      <button onclick={scan} disabled={scanning || busy} title={$t('shellScanHint')}>{$t(scanning ? 'shellScanning' : 'shellScan')}</button>
     </div>
-    <div class="rail-filter" role="group" aria-label="按传输类型筛选">
-      <button class:active={filterKind === 'all'} aria-pressed={filterKind === 'all'} onclick={() => { filterKind = 'all'; }}>全部 ({devices.length})</button>
+    <div class="rail-filter" role="group" aria-label={$t('shellFilter')}>
+      <button class:active={filterKind === 'all'} aria-pressed={filterKind === 'all'} onclick={() => { filterKind = 'all'; }}>{$t('shellAllCount', { count: devices.length })}</button>
       <button class:active={filterKind === 'slam'} aria-pressed={filterKind === 'slam'} onclick={() => { filterKind = 'slam'; }}>USB</button>
-      <button class:active={filterKind === 'usbhost'} aria-pressed={filterKind === 'usbhost'} onclick={() => { filterKind = 'usbhost'; }}>串口</button>
+      <button class:active={filterKind === 'usbhost'} aria-pressed={filterKind === 'usbhost'} onclick={() => { filterKind = 'usbhost'; }}>{$t('shellSerial')}</button>
     </div>
     <div class="device-list">
       {#if filteredDevices.length === 0}
-        <p class="rail-hint">{scanning ? '正在枚举设备…' : '未发现匹配设备或串口。'}</p>
+        <p class="rail-hint">{$t(scanning ? 'shellEnumerating' : 'shellNoCandidates')}</p>
       {/if}
       {#each filteredDevices as item (item.Key)}
         {@const active = item.Key === device?.Key}
@@ -367,23 +379,23 @@
           class:selected={item.Key === selectedKey}
           aria-pressed={item.Key === selectedKey}
           disabled={!!device || busy}
-          title={device && !active ? '请先断开当前连接再切换设备' : undefined}
+          title={device && !active ? $t('shellDisconnectFirst') : undefined}
           onclick={() => { selectedKey = item.Key; baud = 0; }}
         >
           <span class="device-label">
             <strong>{item.Product === 'slam' ? 'SLAM' : 'USBHost'}</strong>
             {#if baudProbe && !baudProbe.done && baudProbe.key === item.Key}
-              <span class="badge badge-info">匹配波特率</span>
+              <span class="badge badge-info">{$t('shellMatchingBaud')}</span>
             {:else}
               <span class="badge" class:app-mode={mode === 'app'} class:boot-mode={mode === 'boot'}>
-                {!active && item.Port ? '待探测' : modeName(mode)}
+                {!active && item.Port ? $t('shellAwaitingProbe') : modeName(mode, $t)}
               </span>
             {/if}
           </span>
           <span class="device-path mono">{item.Port || item.SerialNumber || item.Name}</span>
           {#if active && device}
             <span class="subtle mono">
-              {device.SerialNumber || '未产测'} · {device.BaudRate ? `${device.BaudRate} 8N1` : 'USB Bulk'}
+              {device.SerialNumber || $t('shellUnprovisioned')} · {device.BaudRate ? `${device.BaudRate} 8N1` : 'USB Bulk'}
             </span>
           {/if}
         </button>
@@ -391,28 +403,28 @@
     </div>
     <div class="connection">
       {#if !device && selected?.Port}
-        <label for="baud">波特率（0 为自动匹配）</label>
+        <label for="baud">{$t('shellBaudInput')}</label>
         <input id="baud" class="mono" type="number" min="0" max="2147483647" step="1" bind:value={baud} disabled={busy} />
       {/if}
       {#if device}
-        <button onclick={() => perform(Service.Disconnect)} disabled={busy}>断开连接</button>
+        <button onclick={() => perform(Service.Disconnect)} disabled={busy}>{$t('shellDisconnect')}</button>
       {:else}
         <button
           class="primary"
           onclick={() => connect(false)}
           disabled={!selected || busy || scanning || (!!selected.Port && (!Number.isInteger(baud) || (baud ?? 0) < 0 || (baud ?? 0) > 2147483647))}
-          title={!selected ? '请先在左侧列表选择设备或串口' : (selected.Port && (!Number.isInteger(baud) || (baud ?? 0) < 0 || (baud ?? 0) > 2147483647)) ? '波特率必须为 0 或有效正整数' : undefined}
-        >连接设备</button>
+          title={!selected ? $t('shellChooseTarget') : (selected.Port && (!Number.isInteger(baud) || (baud ?? 0) < 0 || (baud ?? 0) > 2147483647)) ? $t('shellInvalidBaud') : undefined}
+        >{$t('shellConnect')}</button>
         {#if selected?.Port}
-          <button onclick={() => connect(true)} disabled={busy || scanning}>捕获 Boot 窗口 (115200)</button>
+          <button onclick={() => connect(true)} disabled={busy || scanning}>{$t('shellCaptureBoot')}</button>
         {/if}
-        <p class="rail-hint">{selected?.Port ? '捕获时请重新上电或按复位键（300 ms 窗口）。' : '选择设备或串口后连接。'}</p>
+        <p class="rail-hint">{$t(selected?.Port ? 'shellBootHelp' : 'shellSelectHelp')}</p>
       {/if}
     </div>
   </aside>
 
   <main>
-    <nav class="tabs" aria-label="设备功能">
+    <nav class="tabs" aria-label={$t('shellFeatures')}>
       {#each showPages as item (item.id)}
         {@const rules = device?.Features?.filter(f => f.page === item.id) ?? []}
         {@const modeGated = rules.length > 0 && rules.every(f => f.mode && f.mode !== device?.Mode)}
@@ -426,7 +438,7 @@
             if (item.id !== 'debug') debugInitialSubtab = '';
           }}
         >
-          {item.title}{#if modeGated}<span class="tab-mark" title="需要切换运行模式">↔</span>{/if}
+          {$t(item.title)}{#if modeGated}<span class="tab-mark" title={$t('shellRequiresMode')}>↔</span>{/if}
         </button>
       {/each}
     </nav>
@@ -434,23 +446,23 @@
     <div class="body-scroll" bind:this={bodyScroll}>
       {#if error}
         <div role="alert" class="notice error-panel">
-          <span>{error}</span>
-          <button class="small-btn" onclick={() => { error = ''; }}>关闭</button>
+          <span>{translateMessage(error, $t)}</span>
+          <button class="small-btn" onclick={() => { error = ''; }}>{$t('uiClose')}</button>
         </div>
       {/if}
       {#if warning}
-        <div role="status" class="notice warn-panel">部分设备可能未列出：{warning}</div>
+        <div role="status" class="notice warn-panel">{$t('shellPartialScan', { detail: translateMessage(warning, $t) })}</div>
       {/if}
-      {#if exportMessage}
+      {#if logsExported}
         <div role="status" class="notice ok-panel">
-          <span>{exportMessage}</span>
-          <button class="small-btn" onclick={() => { exportMessage = ''; }}>关闭</button>
+          <span>{$t('shellExported')}</span>
+          <button class="small-btn" onclick={() => { logsExported = false; }}>{$t('uiClose')}</button>
         </div>
       {/if}
       {#if snapshot.ReceiveError}
         <div role="alert" class="notice error-panel">
-          <span>设备被动接收中断：{snapshot.ReceiveError}</span>
-          <button class="small-btn" disabled={busy} onclick={() => perform(Service.ResumeReceive)}>恢复接收</button>
+          <span>{$t('shellReceiveFailed', { detail: translateMessage(snapshot.ReceiveError, $t) })}</span>
+          <button class="small-btn" disabled={busy} onclick={() => perform(Service.ResumeReceive)}>{$t('shellResumeReceive')}</button>
         </div>
       {/if}
       {#if baudProbe && !baudProbe.done}
@@ -458,15 +470,15 @@
       {/if}
       {#if blocked && tab.id !== 'upgrade'}
         <div class="notice warn-panel">
-          <span>{snapshot.Upgrade.Status === 'unknown' ? '升级 COMMIT 结果未知，请核对' : '设备升级待核对'}</span>
-          <button class="small-btn" onclick={() => { page = 'upgrade'; }}>前往固件升级</button>
+          <span>{$t(snapshot.Upgrade.Status === 'unknown' ? 'shellCommitUnknown' : 'shellVerificationPending')}</span>
+          <button class="small-btn" onclick={() => { page = 'upgrade'; }}>{$t('shellGoUpgrade')}</button>
         </div>
       {/if}
 
       <div class="page-heading">
-        <h1>{tab.title}</h1>
+        <h1>{$t(tab.title)}</h1>
         {#if tab.id === 'info' && device}
-          <button class="small-btn" onclick={() => perform(Service.RefreshInfo)} disabled={busy}>刷新信息</button>
+          <button class="small-btn" onclick={() => perform(Service.RefreshInfo)} disabled={busy}>{$t('shellRefresh')}</button>
         {/if}
       </div>
 
@@ -485,24 +497,24 @@
         {/key}
       {:else if !device}
         <section class="panel welcome">
-          <h3>{devices.length > 0 ? '尚未连接设备' : '未检测到已连接设备'}</h3>
+          <h3>{$t(devices.length > 0 ? 'shellChooseConnection' : 'shellNoConnectionDetected')}</h3>
           <p class="muted">
             {devices.length > 0
-              ? `左侧已扫描到 ${devices.length} 个设备或串口，请在左侧列表选择目标并点击「连接设备」。`
-              : '在左侧选择 USB 设备或串口，然后点击连接。'}
+              ? $t('shellCandidatesFound', { count: devices.length })
+              : $t('shellWelcomeHelp')}
           </p>
           <div class="connection-help">
             <div>
               <strong>SLAM <span class="mono muted">USB 0xCAFE</span></strong>
-              <p>检查 USB 线连接与供电。Windows 确认 WinUSB 驱动，Linux 确认 udev 规则允许访问 VID 0xCAFE。</p>
+              <p>{$t('shellUsbHelp')}</p>
             </div>
             <div>
               <strong>USBHost <span class="mono muted">RS232 / UART</span></strong>
-              <p>检查 USB 转 RS232 适配器与 TX/RX 交叉接线，确认端口未被其他串口工具占用。</p>
+              <p>{$t('shellSerialHelp')}</p>
             </div>
           </div>
           <div class="actions">
-            <button class="primary" onclick={scan} disabled={scanning || busy}>重新扫描设备</button>
+            <button class="primary" onclick={scan} disabled={scanning || busy}>{$t('shellRescan')}</button>
           </div>
         </section>
       {:else if tab.id === 'info'}
@@ -564,26 +576,26 @@
     <footer class="statusbar">
       <div class="statusbar-group">
         {#if device}
-          <span class="mono">FWUP caps: 0x{device.FWUP.Capabilities.toString(16).toUpperCase().padStart(2, '0')}</span>
+          <span class="mono">{$t('infoFwupCaps')}: 0x{device.FWUP.Capabilities.toString(16).toUpperCase().padStart(2, '0')}</span>
           {#if device.Mode === 'app'}
-            <span class="mono">DBG1 caps: 0x{device.DBG1.Capabilities.toString(16).toUpperCase().padStart(3, '0')}</span>
+            <span class="mono">{$t('infoDbg1Caps')}: 0x{device.DBG1.Capabilities.toString(16).toUpperCase().padStart(3, '0')}</span>
           {/if}
           {#if snapshot.Debug.HasDeviceUptime}
-            <span class="mono">Uptime: {formatUptime(snapshot.Debug.DeviceUptimeMs)}</span>
+            <span class="mono">{$t('shellUptime', { uptime: formatUptime(snapshot.Debug.DeviceUptimeMs) })}</span>
           {/if}
         {:else}
-          <span>就绪 · 快捷键：F5 扫描 · Ctrl+1..7 切页 · Ctrl+T 切主题</span>
+          <span>{$t('shellShortcuts')}</span>
         {/if}
       </div>
       <div class="statusbar-group">
         {#if snapshot.Debug.HasFirmwareDropped}
           <span class:warn={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0} class="mono">
-            本次连接丢弃 {snapshot.Debug.FirmwareEventsDroppedSinceConnect}
-            <small class="muted">开机累计 {snapshot.Debug.FirmwareEventsDropped}</small>
+            {$t('shellDropped', { count: snapshot.Debug.FirmwareEventsDroppedSinceConnect })}
+            <small class="muted">{$t('shellDroppedTotal', { count: snapshot.Debug.FirmwareEventsDropped })}</small>
           </span>
         {/if}
         {#if snapshot.Debug.Unlocked}
-          <span class="ok">维护模式已解锁</span>
+          <span class="ok">{$t('shellUnlocked')}</span>
         {/if}
       </div>
     </footer>

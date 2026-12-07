@@ -411,10 +411,9 @@ progress { width: 100%; accent-color: var(--accent-primary); }
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .baud-capsule.failed {
-  border-color: var(--border-subtle);
-  background: var(--bg-inset);
-  color: var(--text-muted);
-  text-decoration: line-through;
+  border-color: var(--status-err);
+  background: var(--status-err-bg);
+  color: var(--status-err);
 }
 .baud-capsule.matched {
   border-color: var(--status-ok);

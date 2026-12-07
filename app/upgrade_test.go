@@ -144,7 +144,7 @@ func TestLostCommitBlocksInstallAfterReopen(t *testing.T) {
 	if got := reopened.Snapshot().Upgrade; got.Status != unknown || got.Target != meta.Version.String() {
 		t.Fatalf("Boot without SLOT_INFO cleared guard: %+v", got)
 	}
-	if err := reopened.Install(); err == nil || !strings.Contains(err.Error(), "请先核对前一次升级结果") || commitCount != 1 {
+	if err := reopened.Install(); err == nil || err.Error() != `i18n:["backend.upgrade.verifyPrevious"]` || commitCount != 1 {
 		t.Fatalf("repeat upgrade: error=%v COMMITs=%d", err, commitCount)
 	}
 	if err := reopened.Disconnect(); err != nil {
@@ -200,13 +200,13 @@ func TestLostCommitBlocksInstallAfterReopen(t *testing.T) {
 		if err := s.VerifyUpgrade(); err != nil {
 			t.Fatal(err)
 		}
-		if got := s.Snapshot().Upgrade; got.Status != unknown || !strings.Contains(got.Message, "版本号相同") {
+		if got := s.Snapshot().Upgrade; got.Status != unknown || got.Message != `i18n:["backend.upgrade.sameVersion"]` {
 			t.Fatalf("matching version resolved an unknown same-version COMMIT: %+v", got)
 		}
 		if err := s.ClearUpgradeGuard("WRONG"); err == nil {
 			t.Fatal("wrong serial allowed clear")
 		}
-		if err := s.Install(); err == nil || !strings.Contains(err.Error(), "请先核对前一次升级结果") {
+		if err := s.Install(); err == nil || err.Error() != `i18n:["backend.upgrade.verifyPrevious"]` {
 			t.Fatalf("wrong serial lifted install block: %v", err)
 		}
 		if err := s.ClearUpgradeGuard("SLAM1"); err != nil {
@@ -233,7 +233,7 @@ func TestLostCommitBlocksInstallAfterReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := open(t)
-		if got := s.Snapshot().Upgrade; got.Status != unknown || !strings.Contains(got.Message, "无法读取") {
+		if got := s.Snapshot().Upgrade; got.Status != unknown || got.Message != `i18n:["backend.upgrade.guardUnreadable"]` {
 			t.Fatalf("unreadable record did not block: %+v", got)
 		}
 		if err := s.ClearUpgradeGuard("SLAM1"); err == nil || !blocksInstall(s.Snapshot().Upgrade.Status) || hasWarning(s, "用户手动清除") {
@@ -287,7 +287,7 @@ func TestLostCommitBlocksInstallAfterReopen(t *testing.T) {
 
 func hasWarning(s *Service, text string) bool {
 	for _, entry := range s.ReadLogs(0).Entries {
-		if entry.Level == "WARN" && strings.Contains(entry.Text, text) {
+		if entry.Level == "WARN" && strings.Contains(plainMessage(entry.Text), text) {
 			return true
 		}
 	}

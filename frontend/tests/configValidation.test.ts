@@ -17,7 +17,7 @@ test('合法边界值与中间值校验通过', () => {
   for (const val of ['1200', '115200', '921600', ' 230400 ']) {
     const res = validateNumericConfigInput(val, usbBaudEntry, 'bps');
     assert.equal(res.valid, true, `expected ${val} to be valid`);
-    assert.equal(res.error, '');
+    assert.equal(res.error, null);
     assert.equal(res.value, Number(val.trim()));
   }
 });
@@ -25,23 +25,30 @@ test('合法边界值与中间值校验通过', () => {
 test('低于下限或高于上限返回带范围和单位的红字提示', () => {
   const low = validateNumericConfigInput('1199', usbBaudEntry, 'bps');
   assert.equal(low.valid, false);
-  assert.match(low.error, /1200\.\.921600 bps/);
+  assert.deepEqual(low.error, { key: 'debugValidationRange', params: { range: '1200..921600 bps' } });
 
   const high = validateNumericConfigInput('250000', uartBaudEntry, 'bps');
   assert.equal(high.valid, false);
-  assert.match(high.error, /9600\.\.230400 bps/);
+  assert.deepEqual(high.error, { key: 'debugValidationRange', params: { range: '9600..230400 bps' } });
 
   const slamHigh = validateNumericConfigInput('2500', slamCurrentEntry, 'mA');
   assert.equal(slamHigh.valid, false);
-  assert.match(slamHigh.error, /100\.\.2000 mA/);
+  assert.deepEqual(slamHigh.error, { key: 'debugValidationRange', params: { range: '100..2000 mA' } });
 });
 
 test('空串、小数、非数字与 int32 溢出均被拒绝', () => {
-  for (const bad of ['', '   ', '115200.5', '12e3', 'abc', '999999999999']) {
+  for (const [bad, key] of [
+    ['', 'debugValidationIntegerMissing'],
+    ['   ', 'debugValidationIntegerMissing'],
+    ['115200.5', 'debugValidationIntegerOnly'],
+    ['12e3', 'debugValidationIntegerOnly'],
+    ['abc', 'debugValidationIntegerOnly'],
+    ['999999999999', 'debugValidationInt32'],
+  ]) {
     const res = validateNumericConfigInput(bad, logPeriodEntry, 'ms');
     assert.equal(res.valid, false, `expected "${bad}" to be invalid`);
     assert.equal(res.value, null);
-    assert.ok(res.error.length > 0);
+    assert.deepEqual(res.error, { key, params: { range: '1000..60000 ms' } });
   }
 });
 
@@ -52,11 +59,11 @@ test('USBHost usb.port_select vid_pid 校验与 int32 打包', () => {
 
   const zeroVid = validatePortSelectVidPid('0000', '7523');
   assert.equal(zeroVid.valid, false);
-  assert.match(zeroVid.error, /0000/);
+  assert.deepEqual(zeroVid.error, { key: 'debugValidationVidZero' });
 
   const badPid = validatePortSelectVidPid('1A86', 'ZZZZ');
   assert.equal(badPid.valid, false);
-  assert.match(badPid.error, /PID/);
+  assert.deepEqual(badPid.error, { key: 'debugValidationPidHex' });
 });
 
 test('validateConfigDraft 汇总多项非法输入并允许合法表单通过', () => {

@@ -16,7 +16,7 @@ type SerialBaudCandidate struct {
 	Baud     int                  `json:"baud"`
 	Status   baud.CandidateStatus `json:"status"`
 	Evidence baud.Evidence        `json:"evidence,omitempty"`
-	Reason   string               `json:"reason,omitempty"`
+	Reason   string               `json:"reason,omitempty"` // 原因键或原始错误信息。
 }
 
 // SerialBaudProbeEvent 是 app 层推送给前端的 RS232 波特率自动匹配实时事件。

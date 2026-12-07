@@ -65,6 +65,7 @@ type Service struct {
 	guardDir string
 
 	mu              sync.Mutex
+	english         bool
 	ctx             context.Context
 	stop            context.CancelFunc
 	cancelUpgrade   context.CancelFunc
@@ -192,7 +193,7 @@ func (s *Service) begin(action string) (func(), error) {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
-		return nil, errors.New("DeviceTool 正在退出")
+		return nil, i18nError("backend.service.closing")
 	}
 	if s.state.Busy != "" {
 		s.mu.Unlock()
@@ -224,7 +225,7 @@ func (s *Service) startOperationLocked(action string) func() {
 }
 
 func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
-	end, err := s.begin("正在连接设备")
+	end, err := s.begin(i18nMessage("backend.busy.connect"))
 	if err != nil {
 		return err
 	}
@@ -239,10 +240,10 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 	}
 	s.mu.Unlock()
 	if candidate.Product == "" {
-		return errors.New("设备已不在扫描结果中，请重新扫描")
+		return i18nError("backend.connection.candidateMissing")
 	}
 	if s.conn != nil {
-		return errors.New("请先断开当前连接")
+		return i18nError("backend.connection.disconnectFirst")
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 	defer cancel()
@@ -261,7 +262,7 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 		tracker.finish(conn, err)
 	}
 	if err != nil {
-		s.note("ERROR", "连接失败："+err.Error())
+		s.note("ERROR", i18nMessage("backend.connection.failed", messageArgs{"error": err.Error()}))
 		return err
 	}
 	s.preferredBaud = baud
@@ -274,7 +275,7 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 }
 
 func (s *Service) Disconnect() error {
-	end, err := s.begin("正在断开设备")
+	end, err := s.begin(i18nMessage("backend.busy.disconnect"))
 	if err != nil {
 		return err
 	}
@@ -283,13 +284,13 @@ func (s *Service) Disconnect() error {
 }
 
 func (s *Service) RefreshInfo() error {
-	end, err := s.begin("正在读取设备信息")
+	end, err := s.begin(i18nMessage("backend.busy.readInfo"))
 	if err != nil {
 		return err
 	}
 	defer end()
 	if s.conn == nil {
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
 	defer cancel()
@@ -298,13 +299,13 @@ func (s *Service) RefreshInfo() error {
 }
 
 func (s *Service) ResumeReceive() error {
-	end, err := s.begin("正在恢复日志接收")
+	end, err := s.begin(i18nMessage("backend.busy.resumeReceive"))
 	if err != nil {
 		return err
 	}
 	defer end()
 	if s.conn == nil {
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	defer cancel()
@@ -342,12 +343,12 @@ func (s *Service) attach(conn *core.Connection) {
 	s.adminChallenge = [fwup.AdminChallengeSize]byte{}
 	s.state.Admin.ChallengeHex = ""
 	s.state.Admin.Authenticated = false
-	s.appendLog("INFO", "DeviceTool", fmt.Sprintf("已连接 %s · %s · %s", descriptor.Name, d.Mode, d.SerialNumber))
+	s.appendLog("INFO", "DeviceTool", i18nMessage("backend.connection.connected", messageArgs{"name": descriptor.Name, "mode": d.Mode, "serial": d.SerialNumber}))
 	if d.DebugError != "" {
-		s.appendLog("WARN", "DeviceTool", "DBG1 未连接："+d.DebugError)
+		s.appendLog("WARN", "DeviceTool", i18nMessage("backend.debug.unavailable", messageArgs{"error": d.DebugError}))
 	}
 	if d.BaudCacheError != "" {
-		s.appendLog("WARN", "DeviceTool", "波特率缓存："+d.BaudCacheError)
+		s.appendLog("WARN", "DeviceTool", i18nMessage("backend.connection.baudCache", messageArgs{"error": d.BaudCacheError}))
 	}
 	s.mu.Unlock()
 	go s.consume(conn, sub)
@@ -387,7 +388,7 @@ func (s *Service) detach() error {
 		return recErr
 	}
 	err := errors.Join(recErr, conn.Close())
-	s.note("INFO", "已断开设备连接")
+	s.note("INFO", i18nMessage("backend.connection.disconnected"))
 	return err
 }
 

@@ -207,6 +207,13 @@ export function SetDebugStream(periodMs: number, telemetry: boolean, logs: boole
 }
 
 /**
+ * SetLocale 更新下次打开原生对话框时使用的语言，默认使用简体中文。
+ */
+export function SetLocale(locale: string): $CancellablePromise<void> {
+    return $Call.ByID(2236087530, locale);
+}
+
+/**
  * SetRTCMMonitorEnabled 启停 RTCM 旁路解析监视。
  */
 export function SetRTCMMonitorEnabled(enabled: boolean): $CancellablePromise<void> {

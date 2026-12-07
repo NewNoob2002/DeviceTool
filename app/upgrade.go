@@ -93,21 +93,22 @@ type upgradeGuard struct {
 }
 
 func (s *Service) ChooseFirmware() error {
-	end, err := s.begin("正在选择固件")
+	end, err := s.begin(i18nMessage("backend.busy.chooseFirmware"))
 	if err != nil {
 		return err
 	}
 	defer end()
 	state := s.Snapshot()
 	if state.Info == nil || state.Info.ImageCapacity == 0 {
-		return errors.New("请先连接设备并读取镜像容量")
+		return i18nError("backend.upgrade.capacityRequired")
 	}
 	if blocksInstall(state.Upgrade.Status) {
-		return errors.New("请先核对前一次升级结果")
+		return i18nError("backend.upgrade.verifyPrevious")
 	}
+	title, filter := s.dialogLabels("选择已签名的 MCUboot 镜像", "MCUboot 镜像", "Choose a signed MCUboot image", "MCUboot image")
 	desktop := application.Get()
 	path, err := desktop.Dialog.OpenFile().AttachToWindow(desktop.Window.Current()).
-		SetTitle("选择已签名的 MCUboot 镜像").AddFilter("MCUboot 镜像", "*.bin").PromptForSingleSelection()
+		SetTitle(title).AddFilter(filter, "*.bin").PromptForSingleSelection()
 	if path == "" || err != nil {
 		return err
 	}
@@ -121,7 +122,7 @@ func (s *Service) ChooseFirmware() error {
 		return err
 	}
 	if uint64(len(data)) > uint64(state.Info.ImageCapacity) {
-		return errors.New("镜像超出设备槽容量")
+		return i18nError("backend.upgrade.capacityExceeded")
 	}
 	parsed, err := image.Parse(data)
 	if err != nil {
@@ -140,22 +141,22 @@ func (s *Service) ChooseFirmware() error {
 }
 
 func (s *Service) Install() error {
-	end, err := s.begin("正在升级固件")
+	end, err := s.begin(i18nMessage("backend.busy.install"))
 	if err != nil {
 		return err
 	}
 	defer end()
 	state := s.Snapshot()
 	if blocksInstall(state.Upgrade.Status) {
-		return errors.New("请先核对前一次升级结果")
+		return i18nError("backend.upgrade.verifyPrevious")
 	}
 	if s.conn == nil || s.prepared == nil {
-		return errors.New("请先连接设备并选择固件")
+		return i18nError("backend.upgrade.imageRequired")
 	}
 	selected := s.prepared
 	d := s.conn.Device()
 	if d.SerialNumber == "" {
-		return errors.New("设备序列号缺失，无法核对复位前后的设备身份")
+		return i18nError("backend.upgrade.serialRequired")
 	}
 	if err := checkPreflight(state, selected.preview); err != nil {
 		return err
@@ -189,25 +190,23 @@ func (s *Service) Install() error {
 	if startedInApp {
 		linkDesc := "USB Bulk"
 		if d.BaudRate > 0 {
-			linkDesc = fmt.Sprintf("串口 %d bps", d.BaudRate)
+			linkDesc = i18nMessage("backend.upgrade.serialLink", messageArgs{"baud": d.BaudRate})
 		}
 		s.appendUpgradeLogLocked(StepPrepareApp, "INFO",
-			fmt.Sprintf("已锁定基准设备（%s）：序列号 %s，当前 App %s → 目标 %s（%d B）",
-				linkDesc, d.SerialNumber, before, selected.preview.Version, selected.preview.Size))
+			i18nMessage("backend.upgrade.baseline", messageArgs{"link": linkDesc, "serial": d.SerialNumber, "before": before, "target": selected.preview.Version, "bytes": selected.preview.Size}))
 	} else {
 		s.appendUpgradeLogLocked(StepVerifyBoot, "INFO",
-			fmt.Sprintf("当前已处于 Boot Recovery，跳过步骤 1–3；序列号 %s，目标 %s（%d B）",
-				d.SerialNumber, selected.preview.Version, selected.preview.Size))
+			i18nMessage("backend.upgrade.bootBaseline", messageArgs{"serial": d.SerialNumber, "target": selected.preview.Version, "bytes": selected.preview.Size}))
 	}
 	s.dirty = true
 	s.mu.Unlock()
-	s.note("INFO", "开始升级："+before+" → "+selected.preview.Version)
+	s.note("INFO", i18nMessage("backend.upgrade.started", messageArgs{"before": before, "target": selected.preview.Version}))
 
 	if startedInApp {
-		s.advanceUpgradeStep(StepEnterRecovery, "INFO", "发送 FWUP REBOOT(1)，请求进入 Boot Recovery")
-		connectMsg := "REBOOT(1) 已发出，等待 USB 重枚举为 Boot PID 0x0001 并核对序列号"
+		s.advanceUpgradeStep(StepEnterRecovery, "INFO", i18nMessage("backend.upgrade.enterRecovery"))
+		connectMsg := i18nMessage("backend.upgrade.waitBootUsb")
 		if d.Candidate.Product == product.USBHost {
-			connectMsg = "REBOOT(1) 已发出，串口切换至 Boot 固定 115200 bps 并轮询 HELLO(seq=0)"
+			connectMsg = i18nMessage("backend.upgrade.waitBootSerial")
 		}
 		if err := s.switchModeWithHook(ctx, product.ModeBoot, func() {
 			s.advanceUpgradeStep(StepConnectBoot, "INFO", connectMsg)
@@ -216,23 +215,22 @@ func (s *Service) Install() error {
 		}
 		bootDev := s.conn.Device()
 		s.recordUpgradeLog(StepConnectBoot, "INFO",
-			fmt.Sprintf("Boot Recovery 握手成功（caps=0x%02X，序列号 %s）", bootDev.FWUP.Capabilities, bootDev.SerialNumber))
+			i18nMessage("backend.upgrade.bootHandshake", messageArgs{"capabilities": fmt.Sprintf("0x%02X", bootDev.FWUP.Capabilities), "serial": bootDev.SerialNumber}))
 	}
 	if s.conn.Device().Mode != product.ModeBoot || !s.conn.Device().FWUP.IsBootRecovery() {
-		return s.failInstall(errors.New("Boot 未声明安装能力"))
+		return s.failInstall(i18nError("backend.upgrade.installCapabilityRequired"))
 	}
 	bootSnap := s.Snapshot()
 	if err := checkPreflight(bootSnap, selected.preview); err != nil {
 		return s.failInstall(err)
 	}
 	s.advanceUpgradeStep(StepVerifyBoot, "INFO",
-		fmt.Sprintf("Boot 身份与容量核对通过（序列号 %s，镜像 %d / 容量 %d B）",
-			s.conn.Device().SerialNumber, selected.preview.Size, bootSnap.Info.ImageCapacity))
+		i18nMessage("backend.upgrade.bootIdentityVerified", messageArgs{"serial": s.conn.Device().SerialNumber, "bytes": selected.preview.Size, "capacity": bootSnap.Info.ImageCapacity}))
 	guard := upgradeGuard{Before: before, Target: selected.preview.Version}
 	path := s.guardPath(d)
 	// 进程在 COMMIT 应答处理前退出时，下次启动仍须核对该设备。
 	if err := writeGuard(path, guard); err != nil {
-		return s.failInstall(fmt.Errorf("无法保存升级核对记录：%w", err))
+		return s.failInstall(wrapI18nError("backend.upgrade.guardSaveFailed", err))
 	}
 	s.noPendingSerial = ""
 	_, installErr := s.conn.Install(ctx, selected.bytes)
@@ -240,7 +238,7 @@ func (s *Service) Install() error {
 		if err := removeGuard(path); err != nil {
 			s.mutateUpgrade(func(u *UpgradeState) {
 				u.Status = unknown
-				u.Message = "升级未确认，核对记录无法清理：" + err.Error()
+				u.Message = i18nMessage("backend.upgrade.guardCleanupFailed", messageArgs{"error": err.Error()})
 				s.appendUpgradeLogLocked(u.Step, "ERROR", u.Message)
 			})
 			return errors.Join(installErr, err)
@@ -252,75 +250,75 @@ func (s *Service) Install() error {
 	s.state.CanCancel = false
 	s.mu.Unlock()
 	if installErr != nil {
-		msg := "COMMIT 结果未知，请核对。设备可能已提交并复位。"
+		msg := i18nMessage("backend.upgrade.commitUnknown")
 		s.mutateUpgrade(func(u *UpgradeState) {
 			u.Stage = session.StageCommitting
 			u.Step = StepVerifyCommit
 			u.Sent = u.Total
 			u.Status = unknown
 			u.Message = msg
-			s.appendUpgradeLogLocked(StepVerifyCommit, "WARN", "COMMIT 应答丢失/超时，结果未知（严禁自动重发 COMMIT）："+installErr.Error())
+			s.appendUpgradeLogLocked(StepVerifyCommit, "WARN", i18nMessage("backend.upgrade.commitReplyLost", messageArgs{"error": installErr.Error()}))
 		})
-		s.note("WARN", msg+" "+installErr.Error())
+		s.note("WARN", i18nMessage("backend.upgrade.commitUnknownDetail", messageArgs{"summary": msg, "error": installErr.Error()}))
 		if err := s.detach(); err != nil {
-			s.note("WARN", "COMMIT 结果未知，关闭旧连接失败："+err.Error())
+			s.note("WARN", i18nMessage("backend.upgrade.commitDisconnectFailed", messageArgs{"error": err.Error()}))
 		}
 		return nil
 	}
 
 	guard.Confirmed = true
-	submittedMsg := "COMMIT 已确认，等待同一设备重连并核对 App 版本。"
+	submittedMsg := i18nMessage("backend.upgrade.commitConfirmed")
 	s.mutateUpgrade(func(u *UpgradeState) {
 		u.Stage = session.StageCommitting
 		u.Step = StepReconnectApp
 		u.Sent = u.Total
 		u.Status = submitted
 		u.Message = submittedMsg
-		s.appendUpgradeLogLocked(StepReconnectApp, "INFO", "COMMIT 已确认，等待 Boot 执行 boot_go() 镜像交换并重连 App")
+		s.appendUpgradeLogLocked(StepReconnectApp, "INFO", i18nMessage("backend.upgrade.waitSwap"))
 	})
 	s.note("INFO", submittedMsg)
 	if err := writeGuard(path, guard); err != nil {
-		s.note("ERROR", "无法保存 COMMIT 确认："+err.Error())
+		s.note("ERROR", i18nMessage("backend.upgrade.commitSaveFailed", messageArgs{"error": err.Error()}))
 	}
 	if err := s.detach(); err != nil {
 		s.note("WARN", err.Error())
 	}
-	s.setBusy("正在等待 App 重连")
+	s.setBusy(i18nMessage("backend.busy.waitApp"))
 	if err := s.reconnect(ctx, *s.reconnectFrom, product.ModeApp); err != nil {
 		s.mutateUpgrade(func(u *UpgradeState) {
-			u.Message = "COMMIT 已确认。请重连同一设备并核对 App 版本。" + err.Error()
-			s.appendUpgradeLogLocked(StepReconnectApp, "WARN", "自动重连 App 超时/失败："+err.Error())
+			u.Message = i18nMessage("backend.upgrade.commitReconnectionRequired", messageArgs{"error": err.Error()})
+			s.appendUpgradeLogLocked(StepReconnectApp, "WARN", i18nMessage("backend.upgrade.appReconnectFailed", messageArgs{"error": err.Error()}))
 		})
 		return nil
 	}
 	reconnected := s.conn.Device()
 	s.recordUpgradeLog(StepReconnectApp, "INFO",
-		fmt.Sprintf("已重连 %s 模式（序列号 %s），开始核对新版本", reconnected.Mode, reconnected.SerialNumber))
+		i18nMessage("backend.upgrade.appReconnected", messageArgs{"mode": reconnected.Mode, "serial": reconnected.SerialNumber}))
 	return s.verify(ctx)
 }
 
 func checkPreflight(state State, img ImagePreview) error {
 	if state.Info == nil {
-		return errors.New("无法读取设备信息：" + state.InfoError)
+		return i18nError("backend.upgrade.infoUnavailable", messageArgs{"error": state.InfoError})
 	}
 	if state.Config == nil || !state.Config.Provisioned {
-		return errors.New("设备未完成产品配置或无法读取配置：" + state.ConfigError)
+		return i18nError("backend.upgrade.configUnavailable", messageArgs{"error": state.ConfigError})
 	}
 	info := state.Info
 	if info.HardwareID != img.HardwareID || info.BoardID != img.BoardID || info.BoardRevision != img.BoardRevision {
-		return errors.New("镜像硬件 ID、板卡 ID 或板卡修订与设备不匹配")
+		return i18nError("backend.upgrade.hardwareMismatch")
 	}
 	if uint64(img.Size) > uint64(info.ImageCapacity) {
-		return errors.New("镜像超出设备槽容量")
+		return i18nError("backend.upgrade.capacityExceeded")
 	}
 	return nil
 }
 
 func (s *Service) failInstall(err error) error {
-	msg := "尚未提交更新。" + err.Error()
+	msg := i18nMessage("backend.upgrade.notSubmitted", messageArgs{"error": err.Error()})
 	level := "ERROR"
 	if errors.Is(err, context.Canceled) {
-		msg = "已取消升级，尚未提交更新。"
+		msg = i18nMessage("backend.upgrade.cancelled")
 		level = "WARN"
 	}
 	s.mutateUpgrade(func(u *UpgradeState) {
@@ -343,19 +341,19 @@ func (s *Service) CancelUpgrade() {
 }
 
 func (s *Service) VerifyUpgrade() error {
-	end, err := s.begin("正在核对升级结果")
+	end, err := s.begin(i18nMessage("backend.busy.verifyUpgrade"))
 	if err != nil {
 		return err
 	}
 	defer end()
 	if !blocksInstall(s.Snapshot().Upgrade.Status) {
-		return errors.New("没有待核对的升级")
+		return i18nError("backend.upgrade.noneToVerify")
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 	defer cancel()
 	if s.conn == nil {
 		if s.reconnectFrom == nil {
-			return errors.New("请先重连原设备")
+			return i18nError("backend.upgrade.reconnectOriginal")
 		}
 		if err := s.reconnect(ctx, *s.reconnectFrom, product.ModeUnknown); err != nil {
 			return err
@@ -366,28 +364,28 @@ func (s *Service) VerifyUpgrade() error {
 
 // ClearUpgradeGuard 由用户核对设备后手动解除阻断，清除记录不代表升级成功。
 func (s *Service) ClearUpgradeGuard(serial string) error {
-	end, err := s.begin("正在清除升级核对记录")
+	end, err := s.begin(i18nMessage("backend.busy.clearUpgradeGuard"))
 	if err != nil {
 		return err
 	}
 	defer end()
 	current := s.Snapshot().Upgrade
 	if !blocksInstall(current.Status) {
-		return errors.New("没有待核对的升级")
+		return i18nError("backend.upgrade.noneToVerify")
 	}
 	if s.conn == nil {
-		return errors.New("请先重连原设备")
+		return i18nError("backend.upgrade.reconnectOriginal")
 	}
 	d := s.conn.Device()
 	if serial == "" || serial != d.SerialNumber || serial != current.Serial {
-		return errors.New("输入的序列号与已连接设备及核对记录不匹配")
+		return i18nError("backend.upgrade.confirmSerialMismatch")
 	}
 	if err := removeGuard(s.guardPath(d)); err != nil {
-		return fmt.Errorf("无法清除升级核对记录：%w", err)
+		return wrapI18nError("backend.upgrade.guardClearFailed", err)
 	}
 	s.noPendingSerial = ""
 	s.updateUpgrade(UpgradeState{})
-	s.note("WARN", fmt.Sprintf("用户手动清除了 %s 设备 %s 的升级核对记录，升级结果未经确认。", d.Candidate.Product, serial))
+	s.note("WARN", i18nMessage("backend.upgrade.guardCleared", messageArgs{"product": d.Candidate.Product, "serial": serial}))
 	return nil
 }
 
@@ -399,13 +397,13 @@ func (s *Service) verify(ctx context.Context) error {
 	current := s.Snapshot().Upgrade
 	d := s.conn.Device()
 	if d.SerialNumber == "" || d.SerialNumber != current.Serial {
-		return errors.New("序列号不匹配，请重连原设备")
+		return i18nError("backend.upgrade.serialMismatch")
 	}
 	path := s.guardPath(d)
 	if d.Mode == product.ModeBoot {
 		s.noPendingSerial = ""
 		if !d.FWUP.HasCapability(fwup.CapSlotInfo) {
-			current.Message = "此设备 Boot 未提供 SLOT_INFO。请启动 App 并核对目标版本。"
+			current.Message = i18nMessage("backend.upgrade.slotInfoUnavailable")
 		} else {
 			slots, err := s.conn.SlotInfo(ctx)
 			if err != nil {
@@ -418,11 +416,11 @@ func (s *Service) verify(ctx context.Context) error {
 				if current.Status != submitted {
 					current.Status = pending
 				}
-				current.Message = "Secondary 已标记待交换。等待镜像交换完成后，重连 App 核对版本。"
+				current.Message = i18nMessage("backend.upgrade.secondaryPending")
 			} else if s.noPendingSerial == d.SerialNumber {
-				current.Message = "Secondary 未标记待交换。请启动 App 核对当前版本。"
+				current.Message = i18nMessage("backend.upgrade.secondaryNotPending")
 			} else {
-				current.Message = "Secondary 状态需继续核对。请启动 App 核对当前版本。"
+				current.Message = i18nMessage("backend.upgrade.secondaryUnclear")
 			}
 		}
 		s.mutateUpgrade(func(u *UpgradeState) {
@@ -434,7 +432,7 @@ func (s *Service) verify(ctx context.Context) error {
 		return nil
 	}
 	if d.Mode != product.ModeApp {
-		return errors.New("设备运行模式未知，无法核对升级结果")
+		return i18nError("backend.upgrade.modeUnknown")
 	}
 	info, err := s.conn.DeviceInfo(ctx)
 	if err != nil {
@@ -446,14 +444,14 @@ func (s *Service) verify(ctx context.Context) error {
 	s.mu.Unlock()
 	if current.Target != "" && current.Observed == current.Target && (current.Status == submitted || !current.sameVersion()) {
 		current.Status = verified
-		current.Message = "已核对设备序列号与目标 App 版本。"
+		current.Message = i18nMessage("backend.upgrade.targetVerified")
 	} else if s.noPendingSerial == d.SerialNumber && current.Status != submitted && current.Before != "" && current.Observed == current.Before && !current.sameVersion() {
 		current.Status = retryable
-		current.Message = "已核对原设备仍运行旧版本，且 Secondary 未标记待交换。可重新发起升级。"
+		current.Message = i18nMessage("backend.upgrade.retryable")
 	} else if current.sameVersion() {
-		current.Message = "升级前后版本号相同，当前 App 版本无法区分此次 COMMIT 是否生效。"
+		current.Message = i18nMessage("backend.upgrade.sameVersion")
 	} else {
-		current.Message = "当前 App 版本不足以确认升级结果，请继续核对。"
+		current.Message = i18nMessage("backend.upgrade.resultUnclear")
 	}
 	if !blocksInstall(current.Status) {
 		if err := removeGuard(path); err != nil {
@@ -470,7 +468,7 @@ func (s *Service) verify(ctx context.Context) error {
 			level = "WARN"
 		}
 		s.appendUpgradeLogLocked(StepReconnectApp, level,
-			fmt.Sprintf("DEVICE_INFO 核对（App=%s）：%s", current.Observed, current.Message))
+			i18nMessage("backend.upgrade.appVersionChecked", messageArgs{"version": current.Observed, "result": current.Message}))
 	})
 	s.note("INFO", current.Message)
 	return nil
@@ -541,18 +539,18 @@ func (s *Service) loadUpgradeGuard(d core.Device) {
 	if d.SerialNumber != "" {
 		data, err := os.ReadFile(s.guardPath(d))
 		if !errors.Is(err, os.ErrNotExist) {
-			current = UpgradeState{Status: unknown, Serial: d.SerialNumber, Message: "前一次升级结果未知，请核对。"}
+			current = UpgradeState{Status: unknown, Serial: d.SerialNumber, Message: i18nMessage("backend.upgrade.previousUnknown")}
 			var guard upgradeGuard
 			if err == nil {
 				err = json.Unmarshal(data, &guard)
 			}
 			if err != nil || guard.Before == "" || guard.Target == "" {
-				current.Message = "升级核对记录无法读取。请核对原设备，确认后可手动清除记录。"
+				current.Message = i18nMessage("backend.upgrade.guardUnreadable")
 			} else {
 				current.Before, current.Target = guard.Before, guard.Target
 				if guard.Confirmed {
 					current.Status = submitted
-					current.Message = "前一次 COMMIT 已确认，请核对 App 版本。"
+					current.Message = i18nMessage("backend.upgrade.previousConfirmed")
 				}
 			}
 		}

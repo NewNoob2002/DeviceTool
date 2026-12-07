@@ -12,6 +12,7 @@ export enum CandidateStatus {
 
     CandidatePending = "pending",
     CandidateProbing = "probing",
+    CandidateNoData = "no_data",
     CandidateFailed = "failed",
     CandidateMatched = "matched",
 };

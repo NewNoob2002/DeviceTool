@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +29,7 @@ type AdminKeyInfo struct {
 
 // RequestAdminChallenge 向具备 FWUP CapAdmin 的 Boot Recovery 请求 32 字节 TRNG 挑战。
 func (s *Service) RequestAdminChallenge() (string, error) {
-	end, err := s.begin("正在获取管理员挑战")
+	end, err := s.begin(i18nMessage("backend.busy.adminChallenge"))
 	if err != nil {
 		return "", err
 	}
@@ -53,20 +51,21 @@ func (s *Service) RequestAdminChallenge() (string, error) {
 	s.state.Admin.Authenticated = false
 	s.dirty = true
 	s.mu.Unlock()
-	s.note("INFO", "已获取 32 字节管理员 TRNG 挑战")
+	s.note("INFO", i18nMessage("backend.admin.challengeReceived"))
 	return challengeHex, nil
 }
 
 // ChooseAdminKey 打开文件选择框加载本地 ECDSA-P256 管理员私钥（仅保存在进程内存中，不落盘、不发送给设备）。
 func (s *Service) ChooseAdminKey() (AdminKeyInfo, error) {
-	end, err := s.begin("正在加载管理员私钥")
+	end, err := s.begin(i18nMessage("backend.busy.adminLoadKey"))
 	if err != nil {
 		return AdminKeyInfo{}, err
 	}
 	defer end()
+	title, filter := s.dialogLabels("选择管理员 ECDSA-P256 私钥 PEM", "PEM 私钥", "Choose an ECDSA-P256 administrator private key", "PEM private key")
 	desktop := application.Get()
 	path, err := desktop.Dialog.OpenFile().AttachToWindow(desktop.Window.Current()).
-		SetTitle("选择管理员 ECDSA-P256 私钥 PEM").AddFilter("PEM 私钥", "*.pem;*.key").PromptForSingleSelection()
+		SetTitle(title).AddFilter(filter, "*.pem;*.key").PromptForSingleSelection()
 	if path == "" || err != nil {
 		return AdminKeyInfo{}, err
 	}
@@ -107,7 +106,7 @@ func (s *Service) ClearAdminKey() {
 
 // AuthenticateAdminWithKey 使用内存中已加载的私钥对当前挑战签名并提交 ADMIN_AUTH。
 func (s *Service) AuthenticateAdminWithKey() error {
-	end, err := s.begin("正在执行管理员认证")
+	end, err := s.begin(i18nMessage("backend.busy.adminAuthenticate"))
 	if err != nil {
 		return err
 	}
@@ -121,10 +120,10 @@ func (s *Service) AuthenticateAdminWithKey() error {
 	challenge := s.adminChallenge
 	s.mu.Unlock()
 	if key == nil {
-		return errors.New("请先选择本地 ECDSA-P256 管理员私钥文件")
+		return i18nError("backend.admin.keyRequired")
 	}
 	if !hasChallenge {
-		return errors.New("请先获取管理员 TRNG 挑战")
+		return i18nError("backend.admin.challengeRequired")
 	}
 	sig, err := fwup.SignAdminChallenge(key, challenge)
 	if err != nil {
@@ -135,7 +134,7 @@ func (s *Service) AuthenticateAdminWithKey() error {
 
 // AuthenticateAdminWithSignature 提交外部生成的 64 字节 r||s 十六进制签名完成管理员认证。
 func (s *Service) AuthenticateAdminWithSignature(sigHex string) error {
-	end, err := s.begin("正在提交管理员签名认证")
+	end, err := s.begin(i18nMessage("backend.busy.adminSubmitSignature"))
 	if err != nil {
 		return err
 	}
@@ -147,7 +146,7 @@ func (s *Service) AuthenticateAdminWithSignature(sigHex string) error {
 	hasChallenge := s.adminHasChallenge
 	s.mu.Unlock()
 	if !hasChallenge {
-		return errors.New("请先获取管理员 TRNG 挑战")
+		return i18nError("backend.admin.challengeRequired")
 	}
 	cleaned := strings.Map(func(r rune) rune {
 		switch r {
@@ -159,7 +158,7 @@ func (s *Service) AuthenticateAdminWithSignature(sigHex string) error {
 	}, sigHex)
 	raw, err := hex.DecodeString(cleaned)
 	if err != nil || len(raw) != fwup.AdminSignatureSize {
-		return fmt.Errorf("签名必须为 64 字节（128 位十六进制）原始 r||s，当前解码长度 %d", len(raw))
+		return i18nError("backend.admin.signatureLength", messageArgs{"actual": len(raw)})
 	}
 	var sig [fwup.AdminSignatureSize]byte
 	copy(sig[:], raw)
@@ -183,16 +182,16 @@ func (s *Service) submitAdminAuth(sig [fwup.AdminSignatureSize]byte) error {
 	s.dirty = true
 	s.mu.Unlock()
 	if err != nil {
-		s.note("WARN", "管理员认证失败："+err.Error())
+		s.note("WARN", i18nMessage("backend.admin.authenticationFailed", messageArgs{"error": err.Error()}))
 		return err
 	}
-	s.note("INFO", "管理员认证已通过（当前会话有效）")
+	s.note("INFO", i18nMessage("backend.admin.authenticated"))
 	return nil
 }
 
 // FactoryErase 在已通过管理员认证的会话中执行出厂擦除，并要求手工确认设备序列号。
 func (s *Service) FactoryErase(confirmSerial string) error {
-	end, err := s.begin("正在执行出厂擦除")
+	end, err := s.begin(i18nMessage("backend.busy.factoryErase"))
 	if err != nil {
 		return err
 	}
@@ -205,7 +204,7 @@ func (s *Service) FactoryErase(confirmSerial string) error {
 	authed := s.state.Admin.Authenticated
 	s.mu.Unlock()
 	if !authed {
-		return errors.New("请先完成管理员签名认证")
+		return i18nError("backend.admin.authenticationRequired")
 	}
 	expected := d.SerialNumber
 	if expected == "" && s.state.Config != nil {
@@ -213,10 +212,10 @@ func (s *Service) FactoryErase(confirmSerial string) error {
 	}
 	confirmSerial = strings.TrimSpace(confirmSerial)
 	if expected != "" && confirmSerial != expected {
-		return errors.New("确认序列号与当前已连接设备不一致")
+		return i18nError("backend.admin.eraseSerialMismatch")
 	}
 	if expected == "" && confirmSerial != "FACTORY_ERASE" {
-		return errors.New("当前设备序列号为空，请输入 FACTORY_ERASE 以确认擦除")
+		return i18nError("backend.admin.eraseConfirmationRequired")
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
 	defer cancel()
@@ -225,27 +224,27 @@ func (s *Service) FactoryErase(confirmSerial string) error {
 		s.state.Admin.Authenticated = false
 		s.dirty = true
 		s.mu.Unlock()
-		s.note("ERROR", "出厂擦除失败："+err.Error())
+		s.note("ERROR", i18nMessage("backend.admin.eraseFailed", messageArgs{"error": err.Error()}))
 		return err
 	}
-	s.note("WARN", fmt.Sprintf("已对设备 %s 发出出厂擦除（Secondary→Scratch→Primary→product_kv，保留 app_kv），设备将复位并停留在 Boot Recovery。", expected))
+	s.note("WARN", i18nMessage("backend.admin.eraseSent", messageArgs{"serial": expected}))
 	s.resetAdminSession()
 	if err := s.detach(); err != nil {
-		s.note("WARN", "出厂擦除后断开旧连接失败："+err.Error())
+		s.note("WARN", i18nMessage("backend.admin.eraseDisconnectFailed", messageArgs{"error": err.Error()}))
 	}
 	return nil
 }
 
 func (s *Service) requireAdminBoot() error {
 	if s.conn == nil {
-		return errors.New("请先连接设备")
+		return i18nError("backend.connection.required")
 	}
 	d := s.conn.Device()
 	if d.Mode != product.ModeBoot {
-		return errors.New("管理员操作仅可在 Boot Recovery 模式下执行")
+		return i18nError("backend.admin.bootRequired")
 	}
 	if !d.FWUP.HasCapability(fwup.CapAdmin) {
-		return errors.New("当前 Boot 固件未启用管理员能力（FWUP bit 5）")
+		return i18nError("backend.admin.capabilityRequired")
 	}
 	return nil
 }

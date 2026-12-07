@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -48,20 +47,20 @@ func makeSlotView(r fwup.SlotRecord) SlotView {
 
 // ReadSlotInfo 从支持 FWUP bit 6 的 Boot Recovery 读取 Primary/Secondary 双槽状态。
 func (s *Service) ReadSlotInfo() (SlotInfoSnapshot, error) {
-	end, err := s.begin("正在校验双槽镜像签名")
+	end, err := s.begin(i18nMessage("backend.busy.readSlots"))
 	if err != nil {
 		return SlotInfoSnapshot{}, err
 	}
 	defer end()
 	if s.conn == nil {
-		return SlotInfoSnapshot{}, errors.New("请先连接设备")
+		return SlotInfoSnapshot{}, i18nError("backend.connection.required")
 	}
 	d := s.conn.Device()
 	if d.Mode != product.ModeBoot {
-		return SlotInfoSnapshot{}, errors.New("槽信息仅可在 Boot Recovery 模式下读取")
+		return SlotInfoSnapshot{}, i18nError("backend.slots.bootRequired")
 	}
 	if !d.FWUP.HasCapability(fwup.CapSlotInfo) {
-		return SlotInfoSnapshot{}, errors.New("当前 Boot 固件未声明 SLOT_INFO 能力（bit 6）")
+		return SlotInfoSnapshot{}, i18nError("backend.slots.capabilityRequired")
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer cancel()

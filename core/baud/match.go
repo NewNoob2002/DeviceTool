@@ -39,6 +39,7 @@ type Result struct {
 type ProbePhase string
 
 const (
+	PhaseQuick   ProbePhase = "quick"
 	PhasePassive ProbePhase = "passive"
 	PhaseActive  ProbePhase = "active"
 )
@@ -49,6 +50,7 @@ type CandidateStatus string
 const (
 	CandidatePending CandidateStatus = "pending"
 	CandidateProbing CandidateStatus = "probing"
+	CandidateNoData  CandidateStatus = "no_data"
 	CandidateFailed  CandidateStatus = "failed"
 	CandidateMatched CandidateStatus = "matched"
 )
@@ -101,12 +103,18 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 	var failures []error
 	rates := Candidates(opts.LastBaud)
 	currentRate := tr.Info().BaudRate
-	for _, active := range []bool{false, true} {
-		phase := PhasePassive
-		if active {
-			phase = PhaseActive
+	for _, phase := range [...]ProbePhase{PhaseQuick, PhasePassive, PhaseActive} {
+		phaseRates := rates
+		if phase == PhaseQuick {
+			// 只快速试首档，完整主动轮仍重试该档，覆盖设备晚于首轮就绪的情况。
+			phaseRates = rates[:1]
 		}
-		for _, rate := range rates {
+		active := phase != PhasePassive
+		timeout := opts.PassiveTimeout
+		if active {
+			timeout = opts.HelloTimeout
+		}
+		for _, rate := range phaseRates {
 			if err := ctx.Err(); err != nil {
 				return Result{}, err
 			}
@@ -130,10 +138,6 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 			}
 			switchFailed := err != nil
 			if !switchFailed {
-				timeout := opts.PassiveTimeout
-				if active {
-					timeout = opts.HelloTimeout
-				}
 				evidence, err = probe(ctx, tr, active, timeout)
 			}
 			if ctx.Err() != nil {
@@ -161,9 +165,11 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 				return Result{BaudRate: rate, Evidence: evidence}, nil
 			}
 			if opts.OnProbe != nil {
-				reason := "无有效帧"
+				status := CandidateNoData
+				reason := "no_valid_frame"
 				if active {
-					reason = "无应答"
+					status = CandidateFailed
+					reason = "no_reply"
 				}
 				if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 					reason = err.Error()
@@ -172,7 +178,7 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 					Phase:       phase,
 					Candidates:  append([]int(nil), rates...),
 					CurrentBaud: rate,
-					Status:      CandidateFailed,
+					Status:      status,
 					Reason:      reason,
 				})
 			}

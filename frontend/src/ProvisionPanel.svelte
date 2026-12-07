@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ProvisionResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
   import { hex, modeName } from './display';
+  import { t, translateMessage } from './i18n';
 
   let {
     state: snapshot,
@@ -78,32 +79,32 @@
 </script>
 
 {#if !device}
-  <section class="panel"><p class="muted">请先连接设备。</p></section>
+  <section class="panel"><p class="muted">{$t('provisionConnectDevice')}</p></section>
 {:else}
   <section class="panel">
     <div class="panel-header">
-      <h3>当前产品配置（只读）</h3>
+      <h3>{$t('provisionCurrentConfig')}</h3>
       <div class="actions" style="margin-top: 0;">
         {#if config}
           <span class="badge" class:badge-ok={config.Provisioned} class:badge-warn={!config.Provisioned}>
-            {config.Provisioned ? '已配置（已锁定）' : '未配置（待写入）'}
+            {config.Provisioned ? $t('provisionConfigLocked') : $t('provisionConfigPending')}
           </span>
         {/if}
-        <button class="small-btn" onclick={onrefresh} disabled={busy}>刷新</button>
+        <button class="small-btn" onclick={onrefresh} disabled={busy}>{$t('provisionRefresh')}</button>
       </div>
     </div>
     {#if config}
       <dl>
-        <dt>设备序列号 (DeviceSerial)</dt><dd>{config.DeviceSerial || '—'}</dd>
-        <dt>硬件版本 (HardwareVersion)</dt><dd>{config.HardwareVersion || '—'}</dd>
-        <dt>应用 PID (ApplicationPID)</dt>
+        <dt>{$t('provisionDeviceSerial')}</dt><dd>{config.DeviceSerial || '—'}</dd>
+        <dt>{$t('provisionHardwareVersion')}</dt><dd>{config.HardwareVersion || '—'}</dd>
+        <dt>{$t('provisionApplicationPID')}</dt>
         <dd>
           {hex(config.ApplicationPID, 4)}
-          {#if !isSLAM}<span class="subtle">（沿用统一配置格式，串口产品保留值）</span>{/if}
+          {#if !isSLAM}<span class="subtle">{$t('provisionReservedSerialPID')}</span>{/if}
         </dd>
       </dl>
     {:else}
-      <p class="inline-error">{snapshot.ConfigError || '当前设备未读取到产品配置。'}</p>
+      <p class="inline-error">{snapshot.ConfigError ? translateMessage(snapshot.ConfigError, $t) : $t('provisionConfigUnavailable')}</p>
     {/if}
   </section>
 
@@ -111,74 +112,78 @@
     <div class="notice ok-panel" style="margin-top: 10px;">
       <span>
         {lastResult.Status === 'already_provisioned_match'
-          ? '设备已配置且参数一致（already provisioned），无需重复写入。'
-          : `产品配置已一次性写入并回读确认：${lastResult.Config.DeviceSerial} / ${lastResult.Config.HardwareVersion} / ${hex(lastResult.Config.ApplicationPID, 4)}。`}
+          ? $t('provisionAlreadyMatched')
+          : $t('provisionWriteSuccess', {
+              serial: lastResult.Config.DeviceSerial,
+              hardwareVersion: lastResult.Config.HardwareVersion,
+              pid: hex(lastResult.Config.ApplicationPID, 4),
+            })}
       </span>
-      <button class="small-btn" onclick={() => { lastResult = null; }}>关闭</button>
+      <button class="small-btn" onclick={() => { lastResult = null; }}>{$t('provisionDismissResult')}</button>
     </div>
   {/if}
 
   <section class="panel">
     <div class="panel-header">
-      <h3>一次性产品参数写入</h3>
-      <span class="badge" class:boot-mode={isBoot} class:app-mode={!isBoot}>{modeName(device.Mode)}</span>
+      <h3>{$t('provisionWriteTitle')}</h3>
+      <span class="badge" class:boot-mode={isBoot} class:app-mode={!isBoot}>{modeName(device.Mode, $t)}</span>
     </div>
 
     {#if !isBoot}
-      <p class="muted" style="margin-top: 8px;">产品参数仅可在 Boot Recovery 中写入。当前处于 {modeName(device.Mode)}，表单已锁定为只读。</p>
+      <p class="muted" style="margin-top: 8px;">{$t('provisionReadOnlyInMode', { mode: modeName(device.Mode, $t) })}</p>
       <div class="actions">
         <button
           class="primary"
           disabled={busy || !device.CanReboot || !device.SerialNumber}
-          title={!device.CanReboot ? '当前固件未声明 REBOOT 能力' : !device.SerialNumber ? '未配置序列号的设备请手动复位进入 Boot Recovery' : undefined}
+          title={!device.CanReboot ? $t('provisionRebootUnsupported') : !device.SerialNumber ? $t('provisionManualBoot') : undefined}
           onclick={ontoBoot}
-        >进入 Boot Recovery</button>
+        >{$t('provisionEnterBoot')}</button>
         {#if !device.SerialNumber}
-          <span class="subtle">未配置序列号的设备请手动复位进入 Boot Recovery。</span>
+          <span class="subtle">{$t('provisionManualBoot')}</span>
         {/if}
       </div>
     {/if}
 
     <div class="form-grid">
       <div class="field">
-        <label for="prov-sn">设备序列号（1..32 位字母数字）</label>
+        <label for="prov-sn">{$t('provisionSerialLabel')}</label>
         <input
           id="prov-sn"
           class="mono"
           type="text"
           maxlength="32"
-          placeholder="例如 UH20260001"
+          placeholder={$t('provisionSerialPlaceholder')}
           bind:value={deviceSerial}
           disabled={!isBoot || busy}
           autocomplete="off"
           spellcheck="false"
         />
         {#if deviceSerial.length > 0 && !serialValid}
-          <span class="field-err">仅允许 ASCII 字母与数字（A-Z, a-z, 0-9），长度 1..32。</span>
+          <span class="field-err">{$t('provisionSerialInvalid')}</span>
         {/if}
       </div>
 
       <div class="field">
-        <label for="prov-hw">硬件版本（1..16 位字母数字或 '.'）</label>
+        <label for="prov-hw">{$t('provisionHardwareLabel')}</label>
         <input
           id="prov-hw"
           class="mono"
           type="text"
           maxlength="16"
-          placeholder="例如 1.1 或 V1.1"
+          placeholder={$t('provisionHardwarePlaceholder')}
           bind:value={hardwareVersion}
           disabled={!isBoot || busy}
           autocomplete="off"
           spellcheck="false"
         />
         {#if hardwareVersion.length > 0 && !hwValid}
-          <span class="field-err">仅允许 ASCII 字母、数字或 '.'，长度 1..16。</span>
+          <span class="field-err">{$t('provisionHardwareInvalid')}</span>
         {/if}
       </div>
 
       {#if isSLAM || showAdvancedPid}
         <div class="field">
-          <label for="prov-pid">应用 PID（十六进制{isSLAM ? '，范围 0x0002..0x00FF' : '，默认 0x0002'}）</label>
+          <label for="prov-pid">{isSLAM ? $t('provisionSLAMPIDLabel') : $t('provisionSerialPIDLabel')}</label>
           <input
             id="prov-pid"
             class="mono"
@@ -189,15 +194,15 @@
             autocomplete="off"
           />
           {#if !pidValid}
-            <span class="field-err">{isSLAM ? '请输入 0x0002..0x00FF 的合法十六进制 PID。' : '请输入 1..0xFFFF 的合法十六进制值。'}</span>
+            <span class="field-err">{isSLAM ? $t('provisionSLAMPIDInvalid') : $t('provisionSerialPIDInvalid')}</span>
           {/if}
         </div>
       {:else}
         <div class="field">
-          <span class="field-label">应用 PID（保留项）</span>
+          <span class="field-label">{$t('provisionReservedPIDLabel')}</span>
           <div>
             <span class="mono muted">0x{appPidHex}</span>
-            <button class="small-btn" style="margin-left: 8px;" onclick={() => { showAdvancedPid = true; }}>展开高级项</button>
+            <button class="small-btn" style="margin-left: 8px;" onclick={() => { showAdvancedPid = true; }}>{$t('provisionShowAdvanced')}</button>
           </div>
         </div>
       {/if}
@@ -205,31 +210,31 @@
 
     {#if exactMatch}
       <div class="notice ok-panel" style="margin-top: 12px; margin-bottom: 0;">
-        <span>设备已配置且输入参数与当前值完全一致（already provisioned），无需重复写入。</span>
+        <span>{$t('provisionAlreadyMatched')}</span>
       </div>
     {/if}
 
     {#if hasConflict && config}
       <div class="panel error-panel" style="margin-top: 12px;">
-        <strong>冲突拦截：Boot 只允许写入一次，禁止覆盖既有产品配置</strong>
+        <strong>{$t('provisionConflictTitle')}</strong>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>字段</th><th>当前设备值</th><th>输入值</th></tr></thead>
+            <thead><tr><th>{$t('provisionField')}</th><th>{$t('provisionDeviceValue')}</th><th>{$t('provisionInputValue')}</th></tr></thead>
             <tbody>
               <tr>
-                <td>DeviceSerial</td>
+                <td>{$t('provisionDeviceSerial')}</td>
                 <td class="mono">{config.DeviceSerial}</td>
                 <td class="mono" class:inline-error={config.DeviceSerial !== deviceSerial.trim()}>{deviceSerial.trim() || '—'}</td>
               </tr>
               <tr>
-                <td>HardwareVersion</td>
+                <td>{$t('provisionHardwareVersion')}</td>
                 <td class="mono">{config.HardwareVersion}</td>
                 <td class="mono" class:inline-error={config.HardwareVersion !== hardwareVersion.trim()}>{hardwareVersion.trim() || '—'}</td>
               </tr>
               <tr>
-                <td>ApplicationPID</td>
+                <td>{$t('provisionApplicationPID')}</td>
                 <td class="mono">{hex(config.ApplicationPID, 4)}</td>
-                <td class="mono" class:inline-error={config.ApplicationPID !== parsedPid}>{Number.isInteger(parsedPid) ? hex(parsedPid, 4) : '非法'}</td>
+                <td class="mono" class:inline-error={config.ApplicationPID !== parsedPid}>{Number.isInteger(parsedPid) ? hex(parsedPid, 4) : $t('provisionInvalidValue')}</td>
               </tr>
             </tbody>
           </table>
@@ -242,7 +247,7 @@
         <button
           class="primary"
           disabled={!canSubmit}
-          title={!isBoot ? '产品参数仅可在 Boot Recovery 中写入' : hasConflict ? '设备已配置且输入参数与当前值冲突，禁止覆盖' : (!serialValid || !hwValid || !pidValid) ? '请先修正标红的非法字段' : undefined}
+          title={!isBoot ? $t('provisionBootOnly') : hasConflict ? $t('provisionConflictHelp') : (!serialValid || !hwValid || !pidValid) ? $t('provisionCorrectInvalidFields') : undefined}
           onclick={() => {
             if (exactMatch) {
               void executeWrite();
@@ -251,17 +256,17 @@
             }
           }}
         >
-          {exactMatch ? '核对幂等状态' : '写入产品配置…'}
+          {exactMatch ? $t('provisionVerifyRepeat') : $t('provisionWriteConfig')}
         </button>
       {:else}
         <div class="panel warn-panel full-width" style="width: 100%;">
-          <strong>确认一次性写入产品配置？</strong>
+          <strong>{$t('provisionConfirmTitle')}</strong>
           <p class="subtle" style="margin-top: 4px;">
-            写入后 <span class="mono">{deviceSerial.trim()} / {hardwareVersion.trim()} / {hex(parsedPid, 4)}</span> 将锁定在 product_kv 分区，除管理员出厂擦除外不可更改。
+            <span class="mono">{deviceSerial.trim()} / {hardwareVersion.trim()} / {hex(parsedPid, 4)}</span> {$t('provisionConfirmLock')}
           </p>
           <div class="actions">
-            <button onclick={() => { confirming = false; }} disabled={busy}>取消</button>
-            <button class="primary" onclick={executeWrite} disabled={!canSubmit}>确认不可逆写入</button>
+            <button onclick={() => { confirming = false; }} disabled={busy}>{$t('provisionCancelWrite')}</button>
+            <button class="primary" onclick={executeWrite} disabled={!canSubmit}>{$t('provisionConfirmWrite')}</button>
           </div>
         </div>
       {/if}

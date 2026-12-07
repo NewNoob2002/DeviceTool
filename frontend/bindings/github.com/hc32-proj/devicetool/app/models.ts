@@ -221,6 +221,10 @@ export interface SerialBaudCandidate {
     "baud": number;
     "status": baud$0.CandidateStatus;
     "evidence"?: baud$0.Evidence;
+
+    /**
+     * 原因键或原始错误信息。
+     */
     "reason"?: string;
 }
 
@@ -334,6 +338,12 @@ export interface TelemetrySnapshot {
     "HasUSBUpdateErrors": boolean;
     "I2CRecoveries": number;
     "HasI2CRecoveries": boolean;
+
+    /**
+     * I2CFaultTrigger：SLAM 0x43，bit31..24/23..16 为触发总线故障的 START 失败地址与 int8 错误码，bit15..0 为其前一次失败。
+     */
+    "I2CFaultTrigger": number;
+    "HasI2CFaultTrigger": boolean;
     "Battery0B": dbg1$0.BatteryStatus | null;
     "Battery0C": dbg1$0.BatteryStatus | null;
     "UnknownTLVs": UnknownTLVView[] | null;

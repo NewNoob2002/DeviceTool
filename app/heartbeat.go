@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/hc32-proj/devicetool/core"
@@ -81,14 +80,14 @@ func (s *Service) checkHeartbeat(state *heartbeatState) {
 		s.mu.Unlock()
 		return
 	}
-	end := s.startOperationLocked("正在等待设备重连")
+	end := s.startOperationLocked(i18nMessage("backend.busy.waitDevice"))
 	s.mu.Unlock()
 	defer end()
 
 	if changed {
-		s.note("INFO", fmt.Sprintf("心跳检测到设备变化（%s / %s → %s / %s）", old.Mode, old.SerialNumber, observed.Mode, observed.SerialNumber))
+		s.note("INFO", i18nMessage("backend.heartbeat.deviceChanged", messageArgs{"oldMode": old.Mode, "oldSerial": old.SerialNumber, "mode": observed.Mode, "serial": observed.SerialNumber}))
 	} else {
-		s.note("WARN", fmt.Sprintf("心跳连续 %d 次失败，设备离线：%v", state.misses, err))
+		s.note("WARN", i18nMessage("backend.heartbeat.deviceOffline", messageArgs{"count": state.misses, "error": message(err)}))
 	}
 	if err := s.detach(); err != nil {
 		s.note("WARN", err.Error())
@@ -98,7 +97,7 @@ func (s *Service) checkHeartbeat(state *heartbeatState) {
 	}
 	if err := s.reconnect(s.ctx, old, product.ModeUnknown); err != nil {
 		if s.ctx.Err() == nil {
-			s.note("WARN", "自动重连失败："+err.Error())
+			s.note("WARN", i18nMessage("backend.heartbeat.reconnectFailed", messageArgs{"error": err.Error()}))
 		}
 		return
 	}
