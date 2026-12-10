@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -82,8 +83,8 @@ func debugReply(t *testing.T, req dbg1.Frame) []fake.Step {
 	})}}
 }
 
-func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
-	for _, expected := range []string{"USBHOST1", "WRONG"} {
+func TestSerialConnectAutoBaudAndEventSubscription(t *testing.T) {
+	for _, expected := range []string{"SERIAL1", "WRONG"} {
 		t.Run(expected, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -103,7 +104,7 @@ func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
 					body = fwup.EncodeHelloResponse(fwup.HelloResponse{MaxPayload: 512, Capabilities: 0x18})
 				case fwup.CmdProductConfigGet:
 					body = fwup.EncodeProductConfigResponse(fwup.ProductConfig{
-						Provisioned: true, DeviceSerial: "USBHOST1", HardwareVersion: "1.1", ApplicationPID: 2,
+						Provisioned: true, DeviceSerial: "SERIAL1", HardwareVersion: "1.1", ApplicationPID: 2,
 					})
 				case fwup.CmdAbort:
 					if expected == "WRONG" {
@@ -120,14 +121,14 @@ func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
 				t.Fatal(err)
 			}
 			backend := testBackend{candidates: []Candidate{fromPort}, open: func(d Candidate, k framing.Kind, rate int) (transport.Transport, error) {
-				if d != fromPort || k != framing.KindFWUP || rate != 57600 {
+				if !reflect.DeepEqual(d, fromPort) || k != framing.KindFWUP || rate != 57600 {
 					t.Fatalf("unexpected Open(%+v, %s, %d)", d, k, rate)
 				}
 				return tr, nil
 			}}
 			client := New(backend, store)
 			found, err := client.Discover(ctx)
-			if err != nil || !slices.Equal(found, []Candidate{fromPort}) {
+			if err != nil || !reflect.DeepEqual(found, []Candidate{fromPort}) {
 				t.Fatalf("discover: %+v %v", found, err)
 			}
 
@@ -225,10 +226,10 @@ func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
 	}
 }
 
-func TestSLAMAppRoutesDebugToSecondUSBInterface(t *testing.T) {
+func TestUSBAppRoutesDebugToSecondUSBInterface(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	d := Candidate{Product: testUSBProductID, VID: 0xcafe, PID: 0x08, SerialNumber: "SLAM1"}
+	d := Candidate{Product: testUSBProductID, VID: 0xcafe, PID: 0x08, SerialNumber: "USB-APP"}
 	control := fake.New(transport.Info{VID: d.VID, PID: d.PID, SerialNumber: d.SerialNumber})
 	control.SetResponder(func(raw []byte) []fake.Step {
 		req, err := fwup.DecodeFrame(raw)
@@ -261,7 +262,7 @@ func TestSLAMAppRoutesDebugToSecondUSBInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if c.Device().SerialNumber != "SLAM1" || c.Device().Mode != product.ModeApp || !slices.Equal(opened, []framing.Kind{framing.KindFWUP, framing.KindDBG1}) {
+	if c.Device().SerialNumber != "USB-APP" || c.Device().Mode != product.ModeApp || !slices.Equal(opened, []framing.Kind{framing.KindFWUP, framing.KindDBG1}) {
 		t.Fatalf("connected device = %+v, opened = %v", c.Device(), opened)
 	}
 	subCtx, cancelSub := context.WithCancel(ctx)
@@ -324,7 +325,7 @@ func TestBootRecoveryInstallEmitsProgressAndSerializesOperations(t *testing.T) {
 			body = fwup.EncodeHelloResponse(fwup.HelloResponse{MaxPayload: 512, Capabilities: 0x5f})
 		case fwup.CmdProductConfigGet:
 			body = fwup.EncodeProductConfigResponse(fwup.ProductConfig{
-				Provisioned: true, DeviceSerial: "USBHOST1", HardwareVersion: "1.1", ApplicationPID: 2,
+				Provisioned: true, DeviceSerial: "SERIAL1", HardwareVersion: "1.1", ApplicationPID: 2,
 			})
 		case fwup.CmdDeviceInfo:
 			body = fwup.EncodeDeviceInfoResponse(fwup.DeviceInfoResponse{
@@ -356,7 +357,7 @@ func TestBootRecoveryInstallEmitsProgressAndSerializesOperations(t *testing.T) {
 			t.Fatalf("unexpected recovery open: %s %d", k, rate)
 		}
 		return tr, nil
-	}}, nil).Connect(ctx, d, ConnectOptions{CatchBootWindow: true, ExpectedDeviceSerial: "USBHOST1"})
+	}}, nil).Connect(ctx, d, ConnectOptions{CatchBootWindow: true, ExpectedDeviceSerial: "SERIAL1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +513,7 @@ func TestConnectionInstallLostCommitOrConcurrentClose(t *testing.T) {
 						Capabilities: fwup.CapBootInstallMask | fwup.CapProductConfig})
 				case fwup.CmdProductConfigGet:
 					body = fwup.EncodeProductConfigResponse(fwup.ProductConfig{
-						Provisioned: true, DeviceSerial: "USBHOST1", HardwareVersion: "1.1",
+						Provisioned: true, DeviceSerial: "SERIAL1", HardwareVersion: "1.1",
 					})
 				case fwup.CmdDeviceInfo:
 					body = fwup.EncodeDeviceInfoResponse(fwup.DeviceInfoResponse{
@@ -604,7 +605,7 @@ XcpRWtCmw7QDX0U2vjpQ8xj7+aVHWQKiIVAr7w1X4IxTsswKVvF9n5NU
 	var currentChallenge [fwup.AdminChallengeSize]byte
 	var challengeActive, authed, erased bool
 	var helloCount, authAttempts int
-	d := Candidate{Product: testUSBProductID, VID: 0xcafe, PID: 1, SerialNumber: "SLAM-BOOT"}
+	d := Candidate{Product: testUSBProductID, VID: 0xcafe, PID: 1, SerialNumber: "USB-BOOT"}
 	tr := fake.New(transport.Info{Kind: transport.KindUSB, VID: d.VID, PID: d.PID, SerialNumber: d.SerialNumber})
 	tr.SetResponder(func(raw []byte) []fake.Step {
 		req, err := fwup.DecodeFrame(raw)

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// 与 SLAM Tools/updater/src/admin.rs 共用的测试私钥（标量 0x01..0x20，仅用于单元测试）。
+// 与固件协议测试共用的测试私钥（标量 0x01..0x20，仅用于单元测试）。
 const testAdminKeyPKCS8 = `-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAQIDBAUGBwgJCgsM
 DQ4PEBESExQVFhcYGRobHB0eHyChRANCAARRXD1uueOWuQTT/sp/VP3NDMHpl783

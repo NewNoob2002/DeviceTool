@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"devicetool/core/framing"
 	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/rtcm"
@@ -306,7 +307,7 @@ func TestActiveHelloSharesSendAndReceiveDeadline(t *testing.T) {
 		return []fake.Step{{Err: context.DeadlineExceeded}}
 	})
 	start := time.Now()
-	_, err := probe(t.Context(), tr, true, HelloWindow)
+	_, err := probe(t.Context(), tr, framing.KindFWUP, HelloWindow)
 	if !errors.Is(err, context.DeadlineExceeded) || tr.sendCtx == nil || tr.sendCtx != tr.recvCtx {
 		t.Fatalf("separate send and receive contexts: send=%v recv=%v err=%v", tr.sendCtx, tr.recvCtx, err)
 	}

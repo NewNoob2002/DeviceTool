@@ -7,6 +7,7 @@ import (
 
 	"devicetool/core"
 	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
 )
 
 const (
@@ -60,7 +61,13 @@ func (s *Service) checkHeartbeat(state *heartbeatState) {
 
 	old := conn.Device()
 	ctx, cancel := context.WithTimeout(s.ctx, heartbeatTimeout)
-	observed, err := conn.ProbeDevice(ctx)
+	observed := old
+	var err error
+	if conn.Descriptor().SupportsFWUP() {
+		observed, err = conn.ProbeDevice(ctx)
+	} else {
+		_, err = conn.RequestDBG1(ctx, dbg1.CmdHello, nil)
+	}
 	cancel()
 
 	s.mu.Lock()

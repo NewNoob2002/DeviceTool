@@ -33,7 +33,7 @@ export enum ConfigUnit {
 };
 
 /**
- * HelloInfo 表示 DBG1 HELLO 响应体（10 字节）。
+ * HelloInfo 表示 DBG1 HELLO 响应体，产品 ID 可省略。
  */
 export interface HelloInfo {
     "Major": number;
@@ -41,6 +41,7 @@ export interface HelloInfo {
     "MaxPayload": number;
     "Capabilities": number;
     "TelemetryVersion": number;
+    "ProductID": string;
 }
 
 /**

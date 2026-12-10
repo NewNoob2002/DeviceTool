@@ -1,6 +1,4 @@
 // Package dbg1 实现 Debug Link Protocol V1 的帧、命令载荷、配置项与遥测 TLV 编解码。
-//
-// 权威来源为 HC32F460xE_MCUBoot_SLAM/docs/protocol/DEBUG_LINK_V1.md 与 Tools/updater/src/debug_link.rs。
 package dbg1
 
 import (
@@ -392,8 +390,12 @@ func DecodeHelloInfo(body []byte) (HelloInfo, error) {
 	}
 	var id string
 	if len(body) > 10 {
+		n := int(body[10])
+		if n < 1 || n > 32 || len(body) != 11+n {
+			return HelloInfo{}, fmt.Errorf("%w: invalid HELLO product ID length", ErrInvalidPayload)
+		}
 		id = string(body[11:])
-		if int(body[10]) != len(id) || !validProductID(id) {
+		if !validProductID(id) {
 			return HelloInfo{}, fmt.Errorf("%w: invalid HELLO product ID", ErrInvalidPayload)
 		}
 	}

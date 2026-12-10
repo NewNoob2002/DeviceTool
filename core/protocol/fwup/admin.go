@@ -100,7 +100,7 @@ func VerifyAdminSignature(pub *ecdsa.PublicKey, challenge [AdminChallengeSize]by
 	return ecdsa.Verify(pub, digest[:], r, s)
 }
 
-// AdminKeyFingerprint 返回未压缩公钥点 SHA-256 的前 8 字节十六进制（与 SLAM updater 一致）。
+// AdminKeyFingerprint 返回未压缩公钥点 SHA-256 的前 8 字节十六进制。
 func AdminKeyFingerprint(pub *ecdsa.PublicKey) string {
 	if pub == nil || pub.Curve != elliptic.P256() || pub.X == nil || pub.Y == nil {
 		return ""

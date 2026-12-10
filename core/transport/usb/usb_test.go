@@ -25,13 +25,13 @@ func TestModeForPID(t *testing.T) {
 }
 
 func TestInterfaceStringMatches(t *testing.T) {
-	if !InterfaceStringMatches(InterfaceFWUP, "Slam-ChargerManager Firmware Update", true) {
+	if !InterfaceStringMatches(InterfaceFWUP, "Fixture Firmware Update", true, "Fixture Firmware Update") {
 		t.Fatalf("expected current FWUP interface string to match")
 	}
 	if !InterfaceStringMatches(InterfaceFWUP, "Vendor Bulk Firmware Update", true) {
 		t.Fatalf("expected legacy FWUP interface string to match")
 	}
-	if !InterfaceStringMatches(InterfaceDBG1, "Slam-ChargerManager Debug Monitor", true) {
+	if !InterfaceStringMatches(InterfaceDBG1, "Fixture Debug Monitor", true, "Fixture Debug Monitor") {
 		t.Fatalf("expected current DBG1 interface string to match")
 	}
 	if InterfaceStringMatches(InterfaceFWUP, "CDC Data", true) {

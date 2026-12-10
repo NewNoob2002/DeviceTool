@@ -1,9 +1,4 @@
-// Package usb 基于 github.com/google/gousb（libusb-1.0）实现 SLAM 设备 Bulk USB 传输。
-//
-// 依据 SLAM ProductIdentity.env、DEBUG_LINK_V1.md 与 nusb_transport.rs：
-//   - VID: 0xCAFE
-//   - Boot PID: 0x0001（单接口：接口 0 = FWUP）
-//   - App PID: 0x0002..0x00FF（双接口：接口 0 = FWUP，接口 1 = DBG1）
+// Package usb 基于 libusb-1.0 实现 Bulk USB 传输。
 package usb
 
 import (
@@ -18,7 +13,7 @@ import (
 )
 
 const (
-	// DefaultVID 为 SLAM 设备 USB Vendor ID。
+	// DefaultVID 为旧版调用方的默认 USB Vendor ID。
 	DefaultVID uint16 = 0xCAFE
 	// BootPID 为 Boot Recovery 模式 USB Product ID。
 	BootPID uint16 = 0x0001
@@ -31,7 +26,7 @@ const (
 	// InterfaceDBG1 为调试链路协议（Debug Link V1）Bulk 接口号。
 	InterfaceDBG1 = 1
 
-	// 默认 Bulk 端点地址（依据 SLAM 描述符）。
+	// 默认 Bulk 端点地址。
 	defaultFWUPOutEP = 0x02
 	defaultFWUPInEP  = 0x81
 	defaultDBG1OutEP = 0x04
@@ -41,12 +36,10 @@ const (
 var (
 	// FWUPInterfaceStrings 为接口 0 可接受的接口字符串描述符（兼容新旧固件）。
 	FWUPInterfaceStrings = []string{
-		"Slam-ChargerManager Firmware Update",
 		"Vendor Bulk Firmware Update",
 	}
 	// DBG1InterfaceStrings 为接口 1 可接受的接口字符串描述符。
 	DBG1InterfaceStrings = []string{
-		"Slam-ChargerManager Debug Monitor",
 		"Vendor Bulk Debug",
 	}
 )
@@ -91,13 +84,14 @@ type Location struct {
 
 // OpenConfig 指定打开 USB 传输的过滤与接口选择条件。
 type OpenConfig struct {
-	Location     *Location                 // 可选，本次 USB 枚举的总线与地址
-	VID          uint16                    // 默认 0xCAFE
-	PID          uint16                    // 非零时精确匹配 PID；为 0 时按 Mode 匹配
-	MatchPID     func(uint16) (Mode, bool) // 可选产品 PID 规则；nil 使用默认规则
-	Mode         Mode                      // ModeAny / ModeBoot / ModeApp
-	SerialNumber string                    // 可选 USB 序列号；多设备时必须指定
-	Interface    int                       // InterfaceFWUP (0) 或 InterfaceDBG1 (1)
+	Location       *Location                 // 可选，本次 USB 枚举的总线与地址
+	VID            uint16                    // 默认 0xCAFE
+	PID            uint16                    // 非零时精确匹配 PID；为 0 时按 Mode 匹配
+	MatchPID       func(uint16) (Mode, bool) // 可选产品 PID 规则；nil 使用默认规则
+	Mode           Mode                      // ModeAny / ModeBoot / ModeApp
+	SerialNumber   string                    // 可选 USB 序列号；多设备时必须指定
+	Interface      int                       // InterfaceFWUP (0) 或 InterfaceDBG1 (1)
+	InterfaceNames []string                  // 产品额外认可的接口名称
 }
 
 // ModeForPID 根据 PID 判定设备处于 Boot Recovery 还是 Application 模式。
@@ -112,8 +106,8 @@ func ModeForPID(pid uint16) (Mode, bool) {
 }
 
 // InterfaceStringMatches 校验接口字符串描述符。
-// 与 SLAM nusb_transport.rs 一致：Windows 下单接口 WinUSB 设备可能无法读出接口字符串，仅在非空时比对。
-func InterfaceStringMatches(intfNum int, ifaceStr string, hasStr bool) bool {
+// Windows 下单接口 WinUSB 设备可能无法读出接口字符串，仅在非空时比对。
+func InterfaceStringMatches(intfNum int, ifaceStr string, hasStr bool, additional ...string) bool {
 	if !hasStr {
 		return runtime.GOOS == "windows" && intfNum == InterfaceFWUP
 	}
@@ -125,6 +119,11 @@ func InterfaceStringMatches(intfNum int, ifaceStr string, hasStr bool) bool {
 		allowed = DBG1InterfaceStrings
 	default:
 		return false
+	}
+	for _, s := range additional {
+		if ifaceStr == s {
+			return true
+		}
 	}
 	for _, s := range allowed {
 		if ifaceStr == s {
@@ -185,7 +184,7 @@ type Transport struct {
 	closed       bool
 }
 
-// Enumerate 枚举当前连接的所有符合 SLAM VID/PID 与接口特征的 USB 设备。
+// Enumerate 按默认 VID/PID 与接口特征枚举 USB 设备。
 func Enumerate(vid uint16) ([]DeviceDesc, error) {
 	if vid == 0 {
 		vid = DefaultVID
@@ -195,15 +194,26 @@ func Enumerate(vid uint16) ([]DeviceDesc, error) {
 
 // EnumerateMatching 按 VID 和产品 PID 规则枚举具有 FWUP 接口的 USB 设备。
 func EnumerateMatching(vid uint16, matchPID func(uint16) (Mode, bool)) ([]DeviceDesc, error) {
+	return EnumerateInterface(OpenConfig{VID: vid, MatchPID: matchPID, Interface: InterfaceFWUP})
+}
+
+// EnumerateInterface 枚举匹配 VID、PID 和维护接口的 USB 设备。
+func EnumerateInterface(cfg OpenConfig) ([]DeviceDesc, error) {
+	if cfg.MatchPID == nil {
+		cfg.MatchPID = ModeForPID
+		if cfg.VID == 0 {
+			cfg.VID = DefaultVID
+		}
+	}
 	ctx := gousb.NewContext()
 	defer ctx.Close()
 
 	devs, err := ctx.OpenDevices(func(desc *gousb.DeviceDesc) bool {
-		if uint16(desc.Vendor) != vid {
+		if uint16(desc.Vendor) != cfg.VID {
 			return false
 		}
-		_, ok := matchPID(uint16(desc.Product))
-		return ok
+		mode, ok := cfg.MatchPID(uint16(desc.Product))
+		return ok && (cfg.Interface != InterfaceDBG1 || mode == ModeApp)
 	})
 	if err != nil {
 		// 即使部分设备打开失败，也尽量清理已打开句柄。
@@ -215,8 +225,8 @@ func EnumerateMatching(vid uint16, matchPID func(uint16) (Mode, bool)) ([]Device
 
 	var result []DeviceDesc
 	for _, d := range devs {
-		mode, ok := matchPID(uint16(d.Desc.Product))
-		if ok && hasExpectedInterface(d, InterfaceFWUP) {
+		mode, ok := cfg.MatchPID(uint16(d.Desc.Product))
+		if ok && hasExpectedInterface(d, cfg.Interface, cfg.InterfaceNames) {
 			sn, _ := d.SerialNumber()
 			prod, _ := d.Product()
 			mfg, _ := d.Manufacturer()
@@ -292,7 +302,7 @@ func Open(cfg OpenConfig) (*Transport, error) {
 			_ = d.Close()
 			continue
 		}
-		if !hasExpectedInterface(d, cfg.Interface) {
+		if !hasExpectedInterface(d, cfg.Interface, cfg.InterfaceNames) {
 			_ = d.Close()
 			continue
 		}
@@ -394,7 +404,7 @@ func Open(cfg OpenConfig) (*Transport, error) {
 	}, nil
 }
 
-func hasExpectedInterface(dev *gousb.Device, intfNum int) bool {
+func hasExpectedInterface(dev *gousb.Device, intfNum int, additional []string) bool {
 	if dev.Desc == nil {
 		return false
 	}
@@ -425,7 +435,7 @@ func hasExpectedInterface(dev *gousb.Device, intfNum int) bool {
 				continue
 			}
 			str, err := dev.InterfaceDescription(cfgDesc.Number, intfNum, 0)
-			if InterfaceStringMatches(intfNum, str, err == nil && str != "") {
+			if InterfaceStringMatches(intfNum, str, err == nil && str != "", additional...) {
 				return true
 			}
 		}

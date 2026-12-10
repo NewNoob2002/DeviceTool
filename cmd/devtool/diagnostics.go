@@ -92,10 +92,12 @@ func runScan(ctx context.Context, client *core.Client, args []string, stdout, st
 		}
 		if *probe {
 			probeCtx, cancel := context.WithTimeout(ctx, timeout)
-			result, err := probeCandidate(probeCtx, client, candidate, *baud)
+			result, id, err := probeCandidate(probeCtx, client, candidate, *baud)
 			cancel()
 			if err != nil {
 				result.Error = err.Error()
+			} else {
+				row.Product = id
 			}
 			row.Probe = &result
 		}
@@ -109,8 +111,12 @@ func runScan(ctx context.Context, client *core.Client, args []string, stdout, st
 		return err
 	}
 	for _, row := range rows {
+		id := row.Product
+		if id == "" {
+			id = "unknown"
+		}
 		line := fmt.Sprintf("product=%s name=%q port=%q vid=0x%04x pid=0x%04x serial=%q mode=%s",
-			row.Product, row.Name, row.Port, row.VID, row.PID, row.SerialNumber, row.Mode)
+			id, row.Name, row.Port, row.VID, row.PID, row.SerialNumber, row.Mode)
 		if row.Bus > 0 && row.Address > 0 {
 			line += fmt.Sprintf(" bus=%d address=%d", row.Bus, row.Address)
 		}
@@ -132,25 +138,29 @@ func runScan(ctx context.Context, client *core.Client, args []string, stdout, st
 	return nil
 }
 
-func probeCandidate(ctx context.Context, client *core.Client, candidate core.Candidate, baud int) (scanProbe, error) {
-	opts := core.ConnectOptions{SkipDBG1: true}
-	if candidate.Port != "" {
+func probeCandidate(ctx context.Context, client *core.Client, candidate core.Candidate, baud int) (scanProbe, product.ID, error) {
+	opts := core.ConnectOptions{SkipDBG1: candidate.Product != ""}
+	if candidate.TransportKind() == transport.KindSerial {
 		opts.BaudRate = baud
 	}
 	conn, err := client.Connect(ctx, candidate, opts)
 	if err != nil {
-		return scanProbe{}, err
+		return scanProbe{}, "", err
 	}
 	defer conn.Close()
 	device := conn.Device()
 	result := scanProbe{Mode: diagnosticMode(device.Mode), DeviceSerial: device.SerialNumber}
+	id := device.Candidate.Product
+	if !conn.Descriptor().SupportsFWUP() {
+		return result, id, nil
+	}
 	info, err := conn.DeviceInfo(ctx)
 	if err != nil {
-		return result, err
+		return result, id, err
 	}
 	result.ApplicationVersion = info.ApplicationVersion.String()
 	result.BootloaderVersion = info.BootloaderVersion.String()
-	return result, nil
+	return result, id, nil
 }
 
 func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) (core.Candidate, error) {
@@ -159,14 +169,7 @@ func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) 
 		if cf.port == "" {
 			return core.Candidate{}, errors.New("serial: port name is required")
 		}
-		p, err := core.SerialProduct()
-		if err != nil {
-			return core.Candidate{}, err
-		}
-		if p == nil {
-			return core.Candidate{}, errors.New("serial: no registered serial product")
-		}
-		return core.Candidate{Product: p.Descriptor().ID, Port: cf.port}, nil
+		return core.Candidate{Transport: transport.KindSerial, Port: cf.port}, nil
 	case "usb", "fake":
 	default:
 		return core.Candidate{}, fmt.Errorf("unsupported transport %q", cf.transportKind)
@@ -185,21 +188,21 @@ func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) 
 	}
 	candidates, discoverErr := client.Discover(ctx)
 	var selected core.Candidate
+	found := false
 	for _, candidate := range candidates {
-		descriptor, err := candidate.Descriptor()
-		if err != nil || descriptor.Transport.Kind != transport.KindUSB ||
+		if candidate.TransportKind() != transport.KindUSB ||
 			cf.serialNumber != "" && candidate.SerialNumber != cf.serialNumber ||
 			pid != 0 && candidate.PID != uint16(pid) ||
 			mode == usb.ModeBoot && candidate.Mode != product.ModeBoot ||
 			mode == usb.ModeApp && candidate.Mode != product.ModeApp {
 			continue
 		}
-		if selected.Product != "" {
+		if found {
 			return core.Candidate{}, fmt.Errorf("%w; use --serial or --pid", transport.ErrMultipleDevices)
 		}
-		selected = candidate
+		selected, found = candidate, true
 	}
-	if selected.Product == "" {
+	if !found {
 		return core.Candidate{}, errors.Join(transport.ErrNotFound, discoverErr)
 	}
 	return selected, nil

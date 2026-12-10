@@ -2,6 +2,8 @@
 package product
 
 import (
+	"slices"
+
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
 )
@@ -30,22 +32,37 @@ const (
 	IdentityFromProductConfig IdentitySource = "product_config"
 )
 
+type USBBridge struct {
+	VID uint16 `json:"vid"`
+	PID uint16 `json:"pid"`
+}
+
 type Transport struct {
-	Kind      transport.Kind `json:"kind"`
-	VID       uint16         `json:"vid,omitempty"`
-	BootPID   uint16         `json:"boot_pid,omitempty"`
-	AppPIDMin uint16         `json:"app_pid_min,omitempty"`
-	AppPIDMax uint16         `json:"app_pid_max,omitempty"`
-	AutoBaud  bool           `json:"auto_baud,omitempty"`
-	BootBaud  int            `json:"boot_baud,omitempty"`
+	Kind       transport.Kind `json:"kind"`
+	VID        uint16         `json:"vid,omitempty"`
+	BootPID    uint16         `json:"boot_pid,omitempty"`
+	AppPIDMin  uint16         `json:"app_pid_min,omitempty"`
+	AppPIDMax  uint16         `json:"app_pid_max,omitempty"`
+	AutoBaud   bool           `json:"auto_baud,omitempty"`
+	BootBaud   int            `json:"boot_baud,omitempty"`
+	USBBridges []USBBridge    `json:"usb_bridges,omitempty"`
+	Protocols  []string       `json:"protocols,omitempty"`
+}
+
+func (t Transport) SupportsFWUP() bool {
+	return len(t.Protocols) == 0 || slices.Contains(t.Protocols, "fwup")
+}
+
+func (t Transport) SupportsDBG1() bool {
+	return len(t.Protocols) == 0 || slices.Contains(t.Protocols, "dbg1")
 }
 
 // ModeForPID 按 USB 产品描述的 PID 判定 Boot 或 App。
 func (t Transport) ModeForPID(pid uint16) Mode {
-	if pid == t.BootPID {
+	if t.BootPID != 0 && pid == t.BootPID {
 		return ModeBoot
 	}
-	if pid >= t.AppPIDMin && pid <= t.AppPIDMax {
+	if t.AppPIDMin != 0 && pid >= t.AppPIDMin && pid <= t.AppPIDMax {
 		return ModeApp
 	}
 	return ModeUnknown
@@ -70,6 +87,9 @@ type Descriptor struct {
 	AppReconnectDelayMS int       `json:"app_reconnect_delay_ms,omitempty"`
 	Features            []Feature `json:"features"`
 }
+
+func (d Descriptor) SupportsFWUP() bool { return d.Transport.SupportsFWUP() }
+func (d Descriptor) SupportsDBG1() bool { return d.Transport.SupportsDBG1() }
 
 // SerialLink 表示两个维护协议共用串口传输。
 func (d Descriptor) SerialLink() bool {

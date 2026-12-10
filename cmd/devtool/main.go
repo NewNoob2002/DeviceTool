@@ -23,6 +23,7 @@ import (
 	"devicetool/core/transport/serial"
 	"devicetool/core/transport/usb"
 	_ "devicetool/products/builtin"
+	"devicetool/products/slam"
 )
 
 type connFlags struct {
@@ -150,12 +151,15 @@ func openSession(cf connFlags) (*session.Session, error) {
 			}
 			pid = uint16(v)
 		}
+		p, _ := product.Lookup(slam.ID)
+		fwupNames, _ := p.(product.USBInterfaceNamer).USBInterfaceNames()
 		tr, err = usb.Open(usb.OpenConfig{
-			VID:          usb.DefaultVID,
-			PID:          pid,
-			Mode:         mode,
-			SerialNumber: cf.serialNumber,
-			Interface:    usb.InterfaceFWUP,
+			VID:            p.Descriptor().Transport.VID,
+			InterfaceNames: fwupNames,
+			PID:            pid,
+			Mode:           mode,
+			SerialNumber:   cf.serialNumber,
+			Interface:      usb.InterfaceFWUP,
 		})
 	default:
 		return nil, fmt.Errorf("unsupported transport %q", cf.transportKind)

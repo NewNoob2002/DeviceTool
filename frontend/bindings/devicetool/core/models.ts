@@ -4,12 +4,17 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as product$0 from "./product/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as transport$0 from "./transport/models.js";
 
 /**
  * Candidate 标识一个可打开的 USB 设备或待用户选择的串口。
  */
 export interface Candidate {
     "Product": product$0.ID;
+    "Transport": transport$0.Kind;
+    "PossibleProducts": product$0.ID[] | null;
     "Name": string;
 
     /**

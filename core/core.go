@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"devicetool/core/baud"
 	"devicetool/core/framing"
@@ -20,48 +21,82 @@ import (
 var (
 	ErrBusy             = errors.New("core: device operation in progress")
 	ErrIdentityMismatch = errors.New("core: device serial number mismatch")
+	ErrProductUnknown   = errors.New("core: unknown product")
+	ErrProductAmbiguous = errors.New("core: ambiguous product")
+	ErrProductMismatch  = errors.New("core: product mismatch")
 )
 
 // Candidate 标识一个可打开的 USB 设备或待用户选择的串口。
 type Candidate struct {
-	Product      product.ID
-	Name         string
-	Mode         product.Mode // 串口在连接前未知
-	SerialNumber string       // USB 设备或串口转接器的 USB 序列号
-	Port         string
-	VID          uint16
-	PID          uint16
-	Bus          int
-	Address      int
+	Product          product.ID
+	Transport        transport.Kind
+	PossibleProducts []product.ID
+	Name             string
+	Mode             product.Mode // 串口在连接前未知
+	SerialNumber     string       // USB 设备或串口转接器的 USB 序列号
+	Port             string
+	VID              uint16
+	PID              uint16
+	Bus              int
+	Address          int
 }
 
 // Descriptor 返回候选产品描述。未注册的产品无法连接。
 func (c Candidate) Descriptor() (product.Descriptor, error) {
 	p, ok := product.Lookup(c.Product)
 	if !ok {
-		return product.Descriptor{}, fmt.Errorf("core: unknown product %q", c.Product)
+		return product.Descriptor{}, fmt.Errorf("%w: %q", ErrProductUnknown, c.Product)
 	}
 	return p.Descriptor(), nil
 }
 
+// TransportKind 返回候选链路，兼容未显式设置链路的调用方。
+func (c Candidate) TransportKind() transport.Kind {
+	if c.Transport != "" {
+		return c.Transport
+	}
+	if c.Port != "" {
+		return transport.KindSerial
+	}
+	if d, err := c.Descriptor(); err == nil {
+		return d.Transport.Kind
+	}
+	return ""
+}
+
+func (c Candidate) portInfo() product.PortInfo {
+	return product.PortInfo{
+		Kind: c.TransportKind(), Port: c.Port, Name: c.Name,
+		SerialNumber: c.SerialNumber, VID: c.VID, PID: c.PID,
+	}
+}
+
 // Backend 为系统和测试提供同一组枚举和打开入口。
-// 串口以 FWUP 请求打开，随后两个协议共用该传输。
+// 串口上的协议共用同一传输。
 type Backend interface {
 	Discover(context.Context) ([]Candidate, error)
 	Open(context.Context, Candidate, framing.Kind, int) (transport.Transport, error)
 }
 
 type Client struct {
-	backend Backend
-	store   baud.Store
+	backend  Backend
+	store    baud.Store
+	registry *product.Registry
 }
 
 // New 接受可注入的传输和本地波特率记录。backend 为 nil 时使用系统传输，store 为 nil 时禁用记录。
 func New(backend Backend, store baud.Store) *Client {
-	if backend == nil {
-		backend = systemBackend{}
+	return NewWithRegistry(backend, store, product.DefaultRegistry())
+}
+
+func NewWithRegistry(backend Backend, store baud.Store, registry *product.Registry) *Client {
+	if registry == nil {
+		registry = product.DefaultRegistry()
 	}
-	return &Client{backend: backend, store: store}
+	if backend == nil {
+		backend = systemBackend{registry: registry}
+	}
+	return &Client{backend: backend, store: store, registry: registry}
 }
 
 // NewLocal 创建使用系统传输和用户配置目录的客户端。
@@ -102,27 +137,86 @@ type Device struct {
 	FWUP           fwup.HelloResponse
 	DBG1           dbg1.HelloInfo
 	DebugError     string
+	descriptor     product.Descriptor
 }
 
 // VisibleFeatures 根据连接时协商的两套能力计算界面功能。
 func (d Device) VisibleFeatures() []product.Feature {
-	descriptor, err := d.Candidate.Descriptor()
+	descriptor, err := d.Descriptor()
 	if err != nil {
 		return nil
 	}
 	return descriptor.VisibleFeatures(d.Mode, d.FWUP.Capabilities, d.DBG1.Capabilities)
 }
 
-// Connect 协商 FWUP、核对身份并尝试协商 App DBG1；返回的 Connection 由调用方关闭。
-func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectOptions) (*Connection, error) {
-	descriptor, err := candidate.Descriptor()
-	if err != nil {
-		return nil, err
+// Descriptor 返回连接识别的产品描述，兼容调用方手动构造的设备快照。
+func (d Device) Descriptor() (product.Descriptor, error) {
+	if d.descriptor.ID != "" {
+		return cloneDescriptor(d.descriptor), nil
 	}
-	serialLink := descriptor.SerialLink()
-	if opts.BaudRate < 0 || (!serialLink && (opts.BaudRate != 0 || opts.CatchBootWindow)) ||
-		(opts.BaudRate != 0 && opts.CatchBootWindow) {
+	return d.Candidate.Descriptor()
+}
+
+func eligibleProducts(registry *product.Registry, candidate Candidate) []product.Product {
+	if candidate.Product != "" {
+		if p, ok := registry.Lookup(candidate.Product); ok {
+			return []product.Product{p}
+		}
+		return nil
+	}
+	var eligible []product.Product
+	if len(candidate.PossibleProducts) > 0 {
+		seen := make(map[product.ID]bool)
+		for _, id := range candidate.PossibleProducts {
+			if p, ok := registry.Lookup(id); ok && !seen[id] {
+				eligible = append(eligible, p)
+				seen[id] = true
+			}
+		}
+		return eligible
+	}
+	info := candidate.portInfo()
+	for _, p := range registry.All() {
+		if product.MatchPort(p, info) {
+			eligible = append(eligible, p)
+		}
+	}
+	return eligible
+}
+
+// Connect 协商设备协议、识别产品并核对身份；返回的 Connection 由调用方关闭。
+func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectOptions) (*Connection, error) {
+	eligible := eligibleProducts(c.registry, candidate)
+	if len(eligible) == 0 {
+		return nil, fmt.Errorf("%w: candidate %q (%q)", ErrProductUnknown, candidate.Name, candidate.Product)
+	}
+	kind := candidate.Transport
+	if kind == "" {
+		if candidate.Port != "" {
+			kind = transport.KindSerial
+		} else {
+			kind = eligible[0].Descriptor().Transport.Kind
+		}
+	}
+	serialLink := kind == transport.KindSerial
+	var tryFWUP, tryDBG1, hasDBG1Only bool
+	var bootBaud int
+	var fwupErr error
+	for _, p := range eligible {
+		d := p.Descriptor()
+		tryFWUP = tryFWUP || d.SupportsFWUP()
+		tryDBG1 = tryDBG1 || d.SupportsDBG1()
+		hasDBG1Only = hasDBG1Only || (!d.SupportsFWUP() && d.SupportsDBG1())
+		if bootBaud == 0 && d.SupportsFWUP() {
+			bootBaud = d.Transport.BootBaud
+		}
+	}
+	if opts.BaudRate < 0 || (!serialLink && opts.BaudRate != 0) ||
+		(opts.CatchBootWindow && (!serialLink || !tryFWUP || opts.BaudRate != 0)) {
 		return nil, errors.New("core: invalid baud or recovery options")
+	}
+	if !tryFWUP && !tryDBG1 {
+		return nil, session.ErrCapability
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -140,24 +234,27 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 			d.BaudCacheError = err.Error()
 		}
 	}
-	if serialLink && initial == 0 {
-		initial = descriptor.Transport.BootBaud
-		if auto {
-			initial = baud.Candidates(last)[0]
+	if auto {
+		initial = baud.Candidates(last)[0]
+	} else if opts.CatchBootWindow {
+		initial = bootBaud
+		if initial == 0 {
+			initial = session.BootUARTBaudRate
 		}
 	}
-	tr, err := c.backend.Open(ctx, candidate, framing.KindFWUP, initial)
+	protocol := framing.KindFWUP
+	if !tryFWUP {
+		protocol = framing.KindDBG1
+	}
+	tr, err := c.backend.Open(ctx, candidate, protocol, initial)
 	if err != nil {
 		return nil, err
 	}
 	conn := newConnection()
-	conn.descriptor = descriptor
-	p, _ := product.Lookup(descriptor.ID)
-	conn.tags = product.TagTableFor(p)
 	success := false
 	defer func() {
 		if !success {
-			if conn.fw == nil {
+			if conn.fw == nil && conn.debug == nil {
 				_ = tr.Close()
 			} else {
 				_ = conn.close(false)
@@ -166,30 +263,88 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	}()
 
 	if auto {
-		match, err := baud.Match(ctx, tr, baud.Options{LastBaud: last, OnProbe: opts.OnBaudProbe})
+		match, err := baud.Match(ctx, tr, baud.Options{
+			LastBaud: last, EnableFWUP: tryFWUP, EnableDBG1: hasDBG1Only, OnProbe: opts.OnBaudProbe,
+		})
 		if err != nil {
 			return nil, err
 		}
 		d.BaudEvidence = match.Evidence
 	}
 
-	conn.fw = session.New(tr, conn.sessionOptions())
-	if opts.CatchBootWindow {
-		d.FWUP, err = conn.fw.CatchBootWindow(ctx, 0)
-	} else {
-		d.FWUP, err = conn.fw.Hello(ctx)
+	link := session.New(tr, conn.sessionOptions())
+	conn.fw = link
+	probe := product.ProbeResult{Transport: tr.Info()}
+	switch {
+	case opts.CatchBootWindow:
+		probe.FWUP, fwupErr = link.CatchBootWindow(ctx, 0)
+	case tryFWUP:
+		probe.FWUP, fwupErr = link.Hello(ctx)
 	}
+	if tryFWUP {
+		if fwupErr != nil && (opts.CatchBootWindow || !hasDBG1Only || ctx.Err() != nil) {
+			return nil, fwupErr
+		}
+		probe.HasFWUP = fwupErr == nil
+	}
+	if !probe.HasFWUP {
+		probe.DBG1, err = debugHello(ctx, link)
+		if err != nil {
+			return nil, err
+		}
+		probe.HasDBG1 = true
+		conn.debug = link
+	} else if !opts.SkipDBG1 && tryDBG1 && probeApp(eligible, probe, serialLink) {
+		probe.DBG1, err = conn.openDebug(ctx, c.backend, candidate, serialLink)
+		probe.HasDBG1 = err == nil
+		if err != nil {
+			d.DebugError = err.Error()
+		}
+	}
+
+	resolved, err := c.resolveProduct(ctx, candidate, eligible, conn, probe)
 	if err != nil {
 		return nil, err
 	}
-	info := tr.Info()
-	d.Mode = descriptor.ModeFor(info, d.FWUP)
-	d.BaudRate = info.BaudRate
+	descriptor := cloneDescriptor(resolved.Descriptor())
+	if descriptor.SupportsFWUP() && !probe.HasFWUP {
+		return nil, fmt.Errorf("%w: %q requires FWUP: %w", ErrProductMismatch, descriptor.ID, fwupErr)
+	}
+	if !descriptor.SupportsFWUP() && conn.debug == nil {
+		return nil, fmt.Errorf("%w: %q requires DBG1", ErrProductMismatch, descriptor.ID)
+	}
+	conn.descriptor = descriptor
+	conn.tags = product.TagTableFor(resolved)
+	link.SetTagTable(conn.tags)
+	if conn.debug != nil && conn.debug != link {
+		conn.debug.SetTagTable(conn.tags)
+	}
+	d.descriptor = descriptor
+	d.Candidate.Product = descriptor.ID
+	d.Candidate.Transport = descriptor.Transport.Kind
+	d.Candidate.PossibleProducts = slices.Clone(candidate.PossibleProducts)
+	d.FWUP, d.DBG1 = probe.FWUP, probe.DBG1
+	d.BaudRate = probe.Transport.BaudRate
+
+	if descriptor.SupportsFWUP() {
+		d.Mode = descriptor.ModeFor(probe.Transport, d.FWUP)
+	} else {
+		if conn.debug != link {
+			if err := link.Close(); err != nil {
+				return nil, err
+			}
+		}
+		conn.fw = nil
+		d.Mode = product.ModeApp
+	}
 	switch descriptor.IdentitySource {
 	case product.IdentityFromUSB:
-		d.SerialNumber = info.SerialNumber
+		d.SerialNumber = probe.Transport.SerialNumber
+		if serialLink && d.SerialNumber == "" {
+			d.SerialNumber = candidate.SerialNumber
+		}
 	case product.IdentityFromProductConfig:
-		if d.FWUP.HasCapability(fwup.CapProductConfig) {
+		if conn.fw != nil && d.FWUP.HasCapability(fwup.CapProductConfig) {
 			cfg, err := conn.fw.ProductConfigGet(ctx)
 			if err != nil {
 				return nil, err
@@ -200,15 +355,14 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	if opts.ExpectedDeviceSerial != "" && opts.ExpectedDeviceSerial != d.SerialNumber {
 		return nil, fmt.Errorf("%w: expected %q, got %q", ErrIdentityMismatch, opts.ExpectedDeviceSerial, d.SerialNumber)
 	}
-	if d.Mode == product.ModeApp && !opts.SkipDBG1 {
-		d.DBG1, err = conn.openDebug(ctx, c.backend, candidate, serialLink)
-		if err != nil {
-			d.DebugError = err.Error()
-		}
-		if serialLink {
-			if err := conn.fw.SetPassiveReceive(ctx, true); err != nil {
-				return nil, err
-			}
+
+	passive := conn.debug
+	if serialLink && conn.fw != nil && d.Mode == product.ModeApp && !opts.SkipDBG1 {
+		passive = conn.fw
+	}
+	if passive != nil {
+		if err := passive.SetPassiveReceive(ctx, true); err != nil {
+			return nil, err
 		}
 	}
 	if ctx.Err() != nil {
@@ -225,6 +379,58 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	return conn, nil
 }
 
+func probeApp(eligible []product.Product, probe product.ProbeResult, serialLink bool) bool {
+	if serialLink {
+		return !probe.FWUP.IsBootRecovery()
+	}
+	return slices.ContainsFunc(eligible, func(p product.Product) bool {
+		d := p.Descriptor()
+		return d.SupportsFWUP() && d.ModeFor(probe.Transport, probe.FWUP) == product.ModeApp
+	})
+}
+
+func (c *Client) resolveProduct(ctx context.Context, candidate Candidate, eligible []product.Product, conn *Connection, probe product.ProbeResult) (product.Product, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if probe.HasDBG1 && probe.DBG1.ProductID != "" {
+		id := product.ID(probe.DBG1.ProductID)
+		p, ok := c.registry.Lookup(id)
+		if !ok {
+			return nil, fmt.Errorf("%w: DBG1 HELLO reported %q", ErrProductUnknown, id)
+		}
+		if !slices.ContainsFunc(eligible, func(p product.Product) bool { return p.Descriptor().ID == id }) {
+			return nil, fmt.Errorf("%w: DBG1 HELLO reported %q for candidate %q", ErrProductMismatch, id, candidate.Product)
+		}
+		return p, nil
+	}
+
+	matches := slices.DeleteFunc(slices.Clone(eligible), func(p product.Product) bool { return !product.MatchProbe(p, probe) })
+	if len(matches) > 1 && probe.HasFWUP && !probe.HasDevice {
+		info, err := conn.fw.DeviceInfo(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("core: identify product with DEVICE_INFO: %w", err)
+		}
+		probe.HasDevice, probe.DeviceInfo = true, info
+		matches = slices.DeleteFunc(matches, func(p product.Product) bool { return !product.MatchProbe(p, probe) })
+	}
+	switch len(matches) {
+	case 0:
+		if candidate.Product != "" {
+			return nil, fmt.Errorf("%w: %q", ErrProductMismatch, candidate.Product)
+		}
+		return nil, fmt.Errorf("%w: candidate %q", ErrProductUnknown, candidate.Name)
+	case 1:
+		return matches[0], nil
+	default:
+		ids := make([]product.ID, 0, len(matches))
+		for _, p := range matches {
+			ids = append(ids, p.Descriptor().ID)
+		}
+		return nil, fmt.Errorf("%w: %v", ErrProductAmbiguous, ids)
+	}
+}
+
 func (c *Connection) openDebug(ctx context.Context, backend Backend, d Candidate, serialLink bool) (dbg1.HelloInfo, error) {
 	debug := c.fw
 	if !serialLink {
@@ -234,14 +440,7 @@ func (c *Connection) openDebug(ctx context.Context, backend Backend, d Candidate
 		}
 		debug = session.New(tr, c.sessionOptions())
 	}
-	body, err := debug.RequestDBG1(ctx, dbg1.CmdHello, nil)
-	var info dbg1.HelloInfo
-	if err == nil {
-		info, err = dbg1.DecodeHelloInfo(body)
-	}
-	if err == nil && !serialLink {
-		err = debug.SetPassiveReceive(ctx, true)
-	}
+	info, err := debugHello(ctx, debug)
 	if err != nil {
 		if !serialLink {
 			_ = debug.Close()
@@ -250,4 +449,12 @@ func (c *Connection) openDebug(ctx context.Context, backend Backend, d Candidate
 	}
 	c.debug = debug
 	return info, nil
+}
+
+func debugHello(ctx context.Context, link *session.Session) (dbg1.HelloInfo, error) {
+	body, err := link.RequestDBG1(ctx, dbg1.CmdHello, nil)
+	if err != nil {
+		return dbg1.HelloInfo{}, err
+	}
+	return dbg1.DecodeHelloInfo(body)
 }

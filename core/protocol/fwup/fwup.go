@@ -1,7 +1,4 @@
-// Package fwup 实现 Firmware Update Protocol V1 的帧与载荷编解码。
-//
-// 权威来源为 HC32F460xE_MCUBoot_SLAM 的 PROTOCOL_V1.md、components/fw_update 源码、
-// golden_vectors.csv 以及 USBHost/docs/design/maintenance_and_host_tool.md（SLOT_INFO 扩展）。
+// Package fwup 实现固件更新协议的帧与命令载荷。
 package fwup
 
 import (

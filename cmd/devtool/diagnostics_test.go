@@ -11,6 +11,7 @@ import (
 
 	"devicetool/core"
 	"devicetool/core/framing"
+	"devicetool/core/product"
 	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
@@ -99,6 +100,39 @@ func TestScanPassiveAndPortFilter(t *testing.T) {
 	}
 	if out.String() != "[]\n" {
 		t.Fatalf("scan filtered output = %q", &out)
+	}
+}
+
+func TestScanIdentifiesUnlabeledSerialCandidate(t *testing.T) {
+	candidate := diagnosticApp
+	candidate.Product = ""
+	candidate.Transport = transport.KindSerial
+	candidate.PossibleProducts = []product.ID{usbhost.ID}
+	client := core.New(diagnosticBackend{
+		candidates: []core.Candidate{candidate},
+		open: func(context.Context, core.Candidate) (transport.Transport, error) {
+			return diagnosticAppTransport(dbg1.CapTelemetry), nil
+		},
+	}, nil)
+	var out, stderr bytes.Buffer
+	if err := runScan(t.Context(), client, nil, &out, &stderr); err != nil || !strings.Contains(out.String(), "product=unknown") {
+		t.Fatalf("passive scan = %q, %v", &out, err)
+	}
+	for _, probe := range []bool{false, true} {
+		out.Reset()
+		args := []string{"--json"}
+		var want product.ID
+		if probe {
+			args = append(args, "--probe")
+			want = usbhost.ID
+		}
+		if err := runScan(t.Context(), client, args, &out, &stderr); err != nil {
+			t.Fatal(err)
+		}
+		var got []scanRow
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got) != 1 || got[0].Product != want {
+			t.Fatalf("scan JSON = %q, want product %q, err=%v", &out, want, err)
+		}
 	}
 }
 

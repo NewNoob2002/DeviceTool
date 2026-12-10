@@ -16,6 +16,7 @@ import (
 	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/session"
+	"devicetool/core/transport"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -165,8 +166,7 @@ func (s *Service) Snapshot() State {
 }
 
 func key(c core.Candidate) string {
-	descriptor, _ := c.Descriptor()
-	if descriptor.SerialLink() {
+	if c.TransportKind() == transport.KindSerial {
 		return "serial:" + c.Port
 	}
 	if c.SerialNumber != "" {
@@ -233,14 +233,15 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 	defer end()
 	s.mu.Lock()
 	var candidate core.Candidate
+	found := false
 	for _, item := range s.candidates {
 		if item.Key == candidateKey {
-			candidate = item.Candidate
+			candidate, found = item.Candidate, true
 			break
 		}
 	}
 	s.mu.Unlock()
-	if candidate.Product == "" {
+	if !found {
 		return i18nError("backend.connection.candidateMissing")
 	}
 	if s.conn != nil {
@@ -250,11 +251,7 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 	defer cancel()
 	opts := core.ConnectOptions{BaudRate: baud, CatchBootWindow: catchBoot}
 	var tracker *baudProbeTracker
-	descriptor, err := candidate.Descriptor()
-	if err != nil {
-		return err
-	}
-	if descriptor.SerialLink() && (catchBoot || baud == 0) {
+	if candidate.TransportKind() == transport.KindSerial && (catchBoot || baud == 0) {
 		tracker = s.newBaudProbeTracker(candidateKey, candidate.Port)
 		if catchBoot {
 			tracker.startBootWindow()
@@ -398,21 +395,25 @@ func (s *Service) detach() error {
 }
 
 func (s *Service) refreshInfo(ctx context.Context, conn *core.Connection) {
-	info, infoErr := conn.DeviceInfo(ctx)
+	var info *fwup.DeviceInfoResponse
 	var config *fwup.ProductConfig
-	var configErr error
-	if conn.Device().FWUP.HasCapability(fwup.CapProductConfig) {
-		value, err := conn.ProductConfig(ctx)
-		configErr = err
+	var infoErr, configErr error
+	if conn.Descriptor().SupportsFWUP() {
+		value, err := conn.DeviceInfo(ctx)
+		infoErr = err
 		if err == nil {
-			config = &value
+			info = &value
+		}
+		if conn.Device().FWUP.HasCapability(fwup.CapProductConfig) {
+			value, err := conn.ProductConfig(ctx)
+			configErr = err
+			if err == nil {
+				config = &value
+			}
 		}
 	}
 	s.mu.Lock()
-	s.state.Info = nil
-	if infoErr == nil {
-		s.state.Info = &info
-	}
+	s.state.Info = info
 	s.state.Config = config
 	s.state.InfoError, s.state.ConfigError = message(infoErr), message(configErr)
 	s.dirty = true

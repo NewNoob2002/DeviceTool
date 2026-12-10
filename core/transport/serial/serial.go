@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	// DefaultBaudRate 为 USBHost Boot 与 App 默认的串口波特率。
+	// DefaultBaudRate 为默认串口波特率。
 	DefaultBaudRate = 115200
 	// DefaultReadSlice 为单次串口读超时切片，用于及时响应上下文取消与超时。
 	DefaultReadSlice = 50 * time.Millisecond

@@ -202,15 +202,22 @@ func (c *Connection) recordLogUptime(uptimeMs uint32) {
 
 // Descriptor 返回连接所使用的产品描述副本。
 func (c *Connection) Descriptor() product.Descriptor {
-	d := c.descriptor
+	return cloneDescriptor(c.descriptor)
+}
+
+func cloneDescriptor(d product.Descriptor) product.Descriptor {
 	d.Features = slices.Clone(d.Features)
+	d.Transport.USBBridges = slices.Clone(d.Transport.USBBridges)
+	d.Transport.Protocols = slices.Clone(d.Transport.Protocols)
 	return d
 }
 
 func (c *Connection) Device() Device {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.device
+	d := c.device
+	d.Candidate.PossibleProducts = slices.Clone(d.Candidate.PossibleProducts)
+	return d
 }
 
 func (c *Connection) RTCMStats() []rtcm.TypeStats { return c.rtcm.Snapshot() }
@@ -298,10 +305,10 @@ func (c *Connection) TelemetryState() TelemetryState {
 
 // SessionStats 返回底层 FWUP/DBG1 会话的分帧错误、旁路字节与已剥离维护帧计数。
 func (c *Connection) SessionStats() session.Stats {
-	if c.fw == nil {
-		return session.Stats{}
+	var stats session.Stats
+	if c.fw != nil {
+		stats = c.fw.Stats()
 	}
-	stats := c.fw.Stats()
 	if c.debug != nil && c.debug != c.fw {
 		ds := c.debug.Stats()
 		stats.FramingErrors += ds.FramingErrors
@@ -322,7 +329,7 @@ func (c *Connection) SetPassiveReceive(ctx context.Context, enabled bool) error 
 	}
 	defer c.end()
 	link := c.debug
-	if c.descriptor.SerialLink() {
+	if c.descriptor.SerialLink() && c.fw != nil {
 		link = c.fw
 	}
 	if link == nil {
@@ -388,12 +395,14 @@ func (c *Connection) close(graceful bool) error {
 		}
 		c.mu.Unlock()
 
-		if graceful {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			c.closeErr = c.fw.CloseGracefully(ctx)
-		} else {
-			c.closeErr = c.fw.Close()
+		if c.fw != nil {
+			if graceful {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				c.closeErr = c.fw.CloseGracefully(ctx)
+			} else {
+				c.closeErr = c.fw.Close()
+			}
 		}
 		if c.debug != nil && c.debug != c.fw {
 			c.closeErr = errors.Join(c.closeErr, c.debug.Close())
@@ -426,8 +435,19 @@ func (c *Connection) end() {
 	c.mu.Unlock()
 }
 
-func (c *Connection) DeviceInfo(ctx context.Context) (fwup.DeviceInfoResponse, error) {
+func (c *Connection) beginFWUP() error {
 	if err := c.begin(); err != nil {
+		return err
+	}
+	if c.fw == nil {
+		c.end()
+		return session.ErrCapability
+	}
+	return nil
+}
+
+func (c *Connection) DeviceInfo(ctx context.Context) (fwup.DeviceInfoResponse, error) {
+	if err := c.beginFWUP(); err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
 	defer c.end()
@@ -436,7 +456,7 @@ func (c *Connection) DeviceInfo(ctx context.Context) (fwup.DeviceInfoResponse, e
 
 // ProbeDevice 读取设备状态。USB 串口的模式和产品序列号可以在端口仍打开时变化。
 func (c *Connection) ProbeDevice(ctx context.Context) (Device, error) {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return Device{}, err
 	}
 	defer c.end()
@@ -463,7 +483,7 @@ func (c *Connection) ProbeDevice(ctx context.Context) (Device, error) {
 }
 
 func (c *Connection) ProductConfig(ctx context.Context) (fwup.ProductConfig, error) {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return fwup.ProductConfig{}, err
 	}
 	defer c.end()
@@ -472,7 +492,7 @@ func (c *Connection) ProductConfig(ctx context.Context) (fwup.ProductConfig, err
 
 // Provision 在 Recovery 中写一次性产品配置。重新连接后可读取新身份。
 func (c *Connection) Provision(ctx context.Context, config fwup.ProductConfig) (fwup.ProductConfig, error) {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return fwup.ProductConfig{}, err
 	}
 	defer c.end()
@@ -489,7 +509,7 @@ func (c *Connection) Provision(ctx context.Context, config fwup.ProductConfig) (
 }
 
 func (c *Connection) SlotInfo(ctx context.Context) (fwup.SlotInfoResponse, error) {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return fwup.SlotInfoResponse{}, err
 	}
 	defer c.end()
@@ -498,7 +518,7 @@ func (c *Connection) SlotInfo(ctx context.Context) (fwup.SlotInfoResponse, error
 
 // Reboot 请求复位。调用方应关闭并重新发现、连接，随后核对产品序列号。
 func (c *Connection) Reboot(ctx context.Context, target fwup.RebootTarget) error {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return err
 	}
 	defer c.end()
@@ -508,7 +528,7 @@ func (c *Connection) Reboot(ctx context.Context, target fwup.RebootTarget) error
 // AdminChallenge 获取 Boot 管理员 TRNG 32 字节挑战（需要 Boot Recovery 且声明 FWUP CapAdmin）。
 func (c *Connection) AdminChallenge(ctx context.Context) ([fwup.AdminChallengeSize]byte, error) {
 	var zero [fwup.AdminChallengeSize]byte
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return zero, err
 	}
 	defer c.end()
@@ -520,7 +540,7 @@ func (c *Connection) AdminChallenge(ctx context.Context) ([fwup.AdminChallengeSi
 
 // AdminAuth 使用 64 字节 r||s ECDSA-P256 签名在同一会话内完成管理员认证。
 func (c *Connection) AdminAuth(ctx context.Context, signature [fwup.AdminSignatureSize]byte) error {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return err
 	}
 	defer c.end()
@@ -532,7 +552,7 @@ func (c *Connection) AdminAuth(ctx context.Context, signature [fwup.AdminSignatu
 
 // FactoryErase 在已认证的 Boot 会话内触发出厂擦除（擦除双槽、Scratch 与 product_kv，保留 app_kv）。
 func (c *Connection) FactoryErase(ctx context.Context) error {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return err
 	}
 	defer c.end()
@@ -589,7 +609,7 @@ func (c *Connection) Install(ctx context.Context, data []byte) (fwup.DeviceInfoR
 // InstallWithProgress 在安装返回前同步报告进度，并继续向订阅发送事件。
 // 回调需迅速返回且不能同步调用此连接。
 func (c *Connection) InstallWithProgress(ctx context.Context, data []byte, onProgress func(session.InstallProgress)) (fwup.DeviceInfoResponse, error) {
-	if err := c.begin(); err != nil {
+	if err := c.beginFWUP(); err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
 	defer c.end()

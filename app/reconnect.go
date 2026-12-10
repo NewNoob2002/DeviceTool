@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"devicetool/core"
@@ -75,7 +76,7 @@ func (s *Service) switchModeWithHook(ctx context.Context, mode product.Mode, onR
 func (s *Service) reconnect(ctx context.Context, old core.Device, target product.Mode) error {
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
-	descriptor, err := old.Candidate.Descriptor()
+	descriptor, err := old.Descriptor()
 	if err != nil {
 		return err
 	}
@@ -102,6 +103,7 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 			if !reconnectCandidate(old.Candidate, c, target, serialLink) {
 				continue
 			}
+			c.Product = old.Candidate.Product
 			options := core.ConnectOptions{ExpectedDeviceSerial: old.SerialNumber}
 			if serialLink {
 				switch {
@@ -155,12 +157,13 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 }
 
 func reconnectCandidate(old, candidate core.Candidate, target product.Mode, serialLink bool) bool {
-	if old.Product != candidate.Product {
+	if candidate.Product != "" && candidate.Product != old.Product {
 		return false
 	}
 	if serialLink {
 		return candidate.Port == old.Port && (old.SerialNumber == "" || old.SerialNumber == candidate.SerialNumber)
 	}
-	return old.SerialNumber != "" && old.SerialNumber == candidate.SerialNumber &&
+	return (candidate.Product != "" || slices.Contains(candidate.PossibleProducts, old.Product)) &&
+		old.SerialNumber != "" && old.SerialNumber == candidate.SerialNumber &&
 		(target == product.ModeUnknown || candidate.Mode == target)
 }

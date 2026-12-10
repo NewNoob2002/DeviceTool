@@ -13,8 +13,7 @@ import (
 	"devicetool/core/framing"
 )
 
-// TestGoldenVectors 验证编码与解码完全匹配 SLAM 权威测试向量：
-// 来源：HC32F460xE_MCUBoot_SLAM/Tests/Protocol/golden_vectors.csv
+// TestGoldenVectors 验证编码与解码完全匹配固件协议测试向量：
 func TestGoldenVectors(t *testing.T) {
 	path := filepath.Join("testdata", "golden_vectors.csv")
 	f, err := os.Open(path)

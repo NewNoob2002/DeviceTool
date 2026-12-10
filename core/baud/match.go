@@ -1,4 +1,4 @@
-// Package baud 实现 USBHost RS232 波特率匹配与本地记录。
+// Package baud 实现 RS232 波特率匹配与本地记录。
 package baud
 
 import (
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"devicetool/core/framing"
+	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/rtcm"
 	"devicetool/core/transport"
@@ -66,6 +67,10 @@ type ProbeEvent struct {
 }
 
 type Options struct {
+	// 两者均未启用时，仅主动探测 FWUP。
+	EnableFWUP bool
+	EnableDBG1 bool
+
 	// LastBaud 为最近验证的 App 波特率，0 表示没有记录。
 	LastBaud       int
 	PassiveTimeout time.Duration
@@ -99,6 +104,9 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 	}
 	if opts.HelloTimeout <= 0 {
 		opts.HelloTimeout = HelloWindow
+	}
+	if !opts.EnableFWUP && !opts.EnableDBG1 {
+		opts.EnableFWUP = true
 	}
 	var failures []error
 	rates := Candidates(opts.LastBaud)
@@ -138,7 +146,17 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 			}
 			switchFailed := err != nil
 			if !switchFailed {
-				evidence, err = probe(ctx, tr, active, timeout)
+				protocol := framing.Kind(0)
+				if active {
+					protocol = framing.KindFWUP
+					if !opts.EnableFWUP {
+						protocol = framing.KindDBG1
+					}
+				}
+				evidence, err = probe(ctx, tr, protocol, timeout)
+				if active && opts.EnableFWUP && opts.EnableDBG1 && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					evidence, err = probe(ctx, tr, framing.KindDBG1, timeout)
+				}
 			}
 			if ctx.Err() != nil {
 				return Result{}, ctx.Err()
@@ -190,7 +208,8 @@ func Match(ctx context.Context, tr transport.Transport, opts Options) (Result, e
 	return Result{}, errors.Join(append([]error{ErrNoMatch}, failures...)...)
 }
 
-func probe(ctx context.Context, tr transport.Transport, active bool, timeout time.Duration) (Evidence, error) {
+func probe(ctx context.Context, tr transport.Transport, protocol framing.Kind, timeout time.Duration) (Evidence, error) {
+	active := protocol != 0
 	var rtc rtcm.Parser
 	var validRTCM bool
 	parser := framing.NewParser(framing.Options{OnBypass: func(data []byte) {
@@ -201,7 +220,13 @@ func probe(ctx context.Context, tr transport.Transport, active bool, timeout tim
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if active {
-		req, err := fwup.NewRequest(fwup.CmdHello, 0, nil).Encode()
+		var req []byte
+		var err error
+		if protocol == framing.KindDBG1 {
+			req, err = dbg1.NewRequest(dbg1.CmdHello, 0, nil).Encode()
+		} else {
+			req, err = fwup.NewRequest(fwup.CmdHello, 0, nil).Encode()
+		}
 		if err != nil {
 			return "", err
 		}
@@ -225,7 +250,7 @@ func probe(ctx context.Context, tr transport.Transport, active bool, timeout tim
 		}
 		if active {
 			for _, f := range frames {
-				if isHelloResponse(f) {
+				if f.Kind == protocol && isHelloResponse(f) {
 					return ActiveHello, nil
 				}
 			}
@@ -244,6 +269,13 @@ func probe(ctx context.Context, tr transport.Transport, active bool, timeout tim
 }
 
 func isHelloResponse(ff framing.Frame) bool {
+	if ff.Kind == framing.KindDBG1 {
+		if ff.Command != uint8(dbg1.CmdHello) || ff.Sequence != 0 {
+			return false
+		}
+		frame, err := dbg1.FromFraming(ff)
+		return err == nil && (frame.Flags == dbg1.FlagResponse || frame.Flags == dbg1.FlagErrorResponse)
+	}
 	if ff.Kind != framing.KindFWUP || ff.Command != uint8(fwup.CmdHello) || ff.Sequence != 0 {
 		return false
 	}

@@ -8,6 +8,7 @@ import (
 
 	"devicetool/core/product"
 	"devicetool/core/protocol/dbg1"
+	"devicetool/core/transport"
 )
 
 const ID product.ID = "usbhost"
@@ -29,6 +30,18 @@ func (p profile) Descriptor() product.Descriptor {
 }
 
 func (profile) TelemetryTags() *dbg1.TagTable { return telemetryTags }
+
+func (profile) MatchPort(info product.PortInfo) bool {
+	return info.Kind == transport.KindSerial
+}
+
+func (p profile) MatchProbe(res product.ProbeResult) bool {
+	if !res.HasFWUP || p.descriptor.ModeFor(res.Transport, res.FWUP) == product.ModeUnknown {
+		return false
+	}
+	return !res.HasDevice || res.DeviceInfo.HardwareID == 0 ||
+		(res.DeviceInfo.HardwareID == 0x00004601 && res.DeviceInfo.BoardID == 2)
+}
 
 func init() {
 	var d product.Descriptor

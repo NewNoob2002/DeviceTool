@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	// DefaultAttempts 为可重试传输/CRC 错误的默认总尝试次数（与 SLAM lib.rs 一致）。
+	// DefaultAttempts 为可重试传输/CRC 错误的默认总尝试次数。
 	DefaultAttempts = 3
 	// DefaultNonSerialTimeout 为 USB/Fake 等非串口传输的默认单次请求超时。
 	DefaultNonSerialTimeout = 2 * time.Second
@@ -547,7 +547,7 @@ func (s *Session) reopenFWUP(ctx context.Context) ([]byte, error) {
 		!hasStatus(err, fwup.StatusInvalidState) && !hasStatus(err, fwup.StatusUnsupportedCommand) {
 		return nil, err
 	}
-	// Boot 只在 IDLE 接受 HELLO，USBHost App 的 HELLO(0) 可以重置会话。
+	// Boot 只在 IDLE 接受 HELLO，App 的 HELLO(0) 可以重置会话。
 	previousHello, previousSeq := s.hello, s.fwupSeq
 	s.hello = nil
 	body, err := s.execFWUPHello(requestOp{ctx: ctx, expectedRx: fwup.HeaderSize + 12 + fwup.CRCSize})

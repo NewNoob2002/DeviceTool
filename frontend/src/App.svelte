@@ -50,7 +50,7 @@
   let logs = $state.raw<LogEntry[]>([]);
   let dropped = $state(0);
   let selectedKey = $state('');
-  let filterKind = $state<'all' | 'slam' | 'usbhost'>('all');
+  let filterKind = $state<'all' | 'usb' | 'serial'>('all');
   let page = $state('info');
   let debugInitialSubtab = $state('');
   let baud = $state<number | undefined>(0);
@@ -74,9 +74,15 @@
   let mounted = false;
   let bodyScroll: HTMLDivElement | undefined;
 
+  function productName(id: string): string {
+    if (id === 'slam') return 'SLAM';
+    if (id === 'usbhost') return 'USBHost';
+    return id;
+  }
+
   const device = $derived(snapshot.Device);
   const filteredDevices = $derived(
-    devices.filter(item => filterKind === 'all' || item.Product === filterKind),
+    devices.filter(item => filterKind === 'all' || (filterKind === 'usb' ? !item.Port : !!item.Port)),
   );
   const selected = $derived(devices.find(item => item.Key === selectedKey));
   const busy = $derived(acting || !!snapshot.Busy);
@@ -306,7 +312,7 @@
     {#if snapshot.Busy}
       <span class="activity-dot"></span><span>{translateMessage(snapshot.Busy, $t)}</span>
     {:else if device}
-      <span class="badge">{device.Candidate.Product === 'slam' ? 'SLAM' : 'USBHost'}</span>
+      <span class="badge">{productName(device.Candidate.Product)}</span>
       <span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
         {modeName(device.Mode, $t)}
       </span>
@@ -364,8 +370,8 @@
     </div>
     <div class="rail-filter" role="group" aria-label={$t('shellFilter')}>
       <button class:active={filterKind === 'all'} aria-pressed={filterKind === 'all'} onclick={() => { filterKind = 'all'; }}>{$t('shellAllCount', { count: devices.length })}</button>
-      <button class:active={filterKind === 'slam'} aria-pressed={filterKind === 'slam'} onclick={() => { filterKind = 'slam'; }}>USB</button>
-      <button class:active={filterKind === 'usbhost'} aria-pressed={filterKind === 'usbhost'} onclick={() => { filterKind = 'usbhost'; }}>{$t('shellSerial')}</button>
+      <button class:active={filterKind === 'usb'} aria-pressed={filterKind === 'usb'} onclick={() => { filterKind = 'usb'; }}>USB</button>
+      <button class:active={filterKind === 'serial'} aria-pressed={filterKind === 'serial'} onclick={() => { filterKind = 'serial'; }}>{$t('shellSerial')}</button>
     </div>
     <div class="device-list">
       {#if filteredDevices.length === 0}
@@ -374,6 +380,7 @@
       {#each filteredDevices as item (item.Key)}
         {@const active = item.Key === device?.Key}
         {@const mode = active ? device?.Mode : item.Mode}
+        {@const productID = active && device ? device.Candidate.Product : item.Product}
         <button
           class="device-item"
           class:selected={item.Key === selectedKey}
@@ -383,7 +390,7 @@
           onclick={() => { selectedKey = item.Key; baud = 0; }}
         >
           <span class="device-label">
-            <strong>{item.Product === 'slam' ? 'SLAM' : 'USBHost'}</strong>
+            <strong>{productID ? productName(productID) : item.Port ? $t('shellSerial') : 'USB'}</strong>
             {#if baudProbe && !baudProbe.done && baudProbe.key === item.Key}
               <span class="badge badge-info">{$t('shellMatchingBaud')}</span>
             {:else}

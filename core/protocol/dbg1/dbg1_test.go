@@ -11,7 +11,7 @@ import (
 )
 
 func TestGoldenHelloAndFrames(t *testing.T) {
-	// 与 SLAM Tools/updater/tests/debug_link.rs 完全一致的 HELLO 请求黄金向量。
+	// 与固件协议测试共用的 HELLO 请求黄金向量。
 	goldenHello := []byte{
 		0x44, 0x42, 0x47, 0x31, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0x90, 0x75, 0xdf, 0x32,
 	}

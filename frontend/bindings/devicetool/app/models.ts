@@ -21,6 +21,9 @@ import * as fwup$0 from "../core/protocol/fwup/models.js";
 import * as session$0 from "../core/session/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as transport$0 from "../core/transport/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as slam$0 from "../products/slam/models.js";
 
 /**
@@ -61,6 +64,8 @@ export interface BaudProbeView {
 
 export interface Candidate {
     "Product": product$0.ID;
+    "Transport": transport$0.Kind;
+    "PossibleProducts": product$0.ID[] | null;
     "Name": string;
 
     /**

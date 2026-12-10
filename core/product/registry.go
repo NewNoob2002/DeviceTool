@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/transport"
 )
 
 // Product 提供产品发现与连接所需的静态描述。
@@ -35,37 +37,109 @@ func TagTableFor(p Product) *dbg1.TagTable {
 	return dbg1.CommonTags()
 }
 
-var registry = struct {
-	sync.RWMutex
+// USBInterfaceNamer 提供产品额外认可的 USB 接口名称。
+type USBInterfaceNamer interface {
+	USBInterfaceNames() (fwup, dbg1 []string)
+}
+
+type PortInfo struct {
+	Kind         transport.Kind
+	Port         string
+	Name         string
+	SerialNumber string
+	VID, PID     uint16
+}
+
+type ProbeResult struct {
+	Transport  transport.Info
+	HasFWUP    bool
+	FWUP       fwup.HelloResponse
+	HasDevice  bool
+	DeviceInfo fwup.DeviceInfoResponse
+	HasDBG1    bool
+	DBG1       dbg1.HelloInfo
+}
+
+type Matcher interface {
+	MatchPort(PortInfo) bool
+	MatchProbe(ProbeResult) bool
+}
+
+func MatchPort(p Product, info PortInfo) bool {
+	if m, ok := p.(Matcher); ok {
+		return m.MatchPort(info)
+	}
+	t := p.Descriptor().Transport
+	if info.Kind != t.Kind {
+		return false
+	}
+	switch t.Kind {
+	case transport.KindUSB:
+		return info.VID == t.VID && t.ModeForPID(info.PID) != ModeUnknown
+	case transport.KindSerial:
+		return len(t.USBBridges) == 0 || slices.Contains(t.USBBridges, USBBridge{VID: info.VID, PID: info.PID})
+	}
+	return false
+}
+
+func MatchProbe(p Product, res ProbeResult) bool {
+	d := p.Descriptor()
+	if res.HasDBG1 && res.DBG1.ProductID != "" {
+		return ID(res.DBG1.ProductID) == d.ID
+	}
+	if m, ok := p.(Matcher); ok {
+		return m.MatchProbe(res)
+	}
+	if d.SupportsFWUP() {
+		return res.HasFWUP && d.ModeFor(res.Transport, res.FWUP) != ModeUnknown
+	}
+	return d.SupportsDBG1() && !res.HasFWUP && res.HasDBG1
+}
+
+type Registry struct {
+	mu      sync.RWMutex
 	byID    map[ID]Product
 	ordered []Product
-}{byID: make(map[ID]Product)}
+}
+
+var registry = NewRegistry()
+
+func NewRegistry() *Registry { return &Registry{byID: make(map[ID]Product)} }
+
+func DefaultRegistry() *Registry { return registry }
+
+func Register(p Product)           { DefaultRegistry().Register(p) }
+func Lookup(id ID) (Product, bool) { return DefaultRegistry().Lookup(id) }
+func All() []Product               { return DefaultRegistry().All() }
 
 // Register 注册产品。产品包通常在 init 中调用。
-func Register(p Product) {
+func (r *Registry) Register(p Product) {
 	id := p.Descriptor().ID
 	if id == "" {
 		panic("product: empty ID")
 	}
-	registry.Lock()
-	defer registry.Unlock()
-	if _, exists := registry.byID[id]; exists {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.byID[id]; exists {
 		panic(fmt.Sprintf("product: duplicate ID %q", id))
 	}
-	registry.byID[id] = p
-	registry.ordered = append(registry.ordered, p)
+	if r.byID == nil {
+		r.byID = make(map[ID]Product)
+	}
+	r.byID[id] = p
+	r.ordered = append(r.ordered, p)
 }
 
-func Lookup(id ID) (Product, bool) {
-	registry.RLock()
-	defer registry.RUnlock()
-	p, ok := registry.byID[id]
+func (r *Registry) Lookup(id ID) (Product, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	p, ok := r.byID[id]
 	return p, ok
 }
 
 // All 按注册顺序返回产品列表的副本。
-func All() []Product {
-	registry.RLock()
-	defer registry.RUnlock()
-	return slices.Clone(registry.ordered)
+func (r *Registry) All() []Product {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.ordered)
 }
