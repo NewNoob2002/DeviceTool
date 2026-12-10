@@ -11,15 +11,15 @@ import (
 
 	"devicetool/core"
 	"devicetool/core/framing"
-	"devicetool/core/product"
 	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
+	"devicetool/products/usbhost"
 )
 
 var diagnosticApp = core.Candidate{
-	Product: product.USBHost, Name: "USBHost adapter", Port: "app", SerialNumber: "ADAPTER01", VID: 0x1a86, PID: 0x55d3,
+	Product: usbhost.ID, Name: "USBHost adapter", Port: "app", SerialNumber: "ADAPTER01", VID: 0x1a86, PID: 0x55d3,
 }
 
 type diagnosticBackend struct {
@@ -107,7 +107,7 @@ func TestScanProbeContinuesAfterTimeout(t *testing.T) {
 	defer cancel()
 	tr := diagnosticAppTransport(dbg1.CapTelemetry)
 	client := core.New(diagnosticBackend{
-		candidates: []core.Candidate{{Product: product.USBHost, Port: "silent"}, diagnosticApp},
+		candidates: []core.Candidate{{Product: usbhost.ID, Port: "silent"}, diagnosticApp},
 		open: func(ctx context.Context, candidate core.Candidate) (transport.Transport, error) {
 			if candidate.Port == "silent" {
 				<-ctx.Done()

@@ -1,20 +1,12 @@
-// Package product 提供界面使用的内置产品、传输和能力规则。
+// Package product 提供产品描述、传输和能力规则。
 package product
 
 import (
-	_ "embed"
-	"encoding/json"
-
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
 )
 
 type ID string
-
-const (
-	SLAM    ID = "slam"
-	USBHost ID = "usbhost"
-)
 
 type Mode string
 
@@ -48,6 +40,17 @@ type Transport struct {
 	BootBaud  int            `json:"boot_baud,omitempty"`
 }
 
+// ModeForPID 按 USB 产品描述的 PID 判定 Boot 或 App。
+func (t Transport) ModeForPID(pid uint16) Mode {
+	if pid == t.BootPID {
+		return ModeBoot
+	}
+	if pid >= t.AppPIDMin && pid <= t.AppPIDMax {
+		return ModeApp
+	}
+	return ModeUnknown
+}
+
 // Feature 声明功能所属页面、运行模式与两个协议各自所需的能力位。
 type Feature struct {
 	Page string `json:"page"`
@@ -58,33 +61,18 @@ type Feature struct {
 }
 
 type Descriptor struct {
-	ID             ID             `json:"id"`
-	Name           string         `json:"name"`
-	Transport      Transport      `json:"transport"`
-	ModeSource     ModeSource     `json:"mode_source"`
-	IdentitySource IdentitySource `json:"identity_source"`
-	Features       []Feature      `json:"features"`
+	ID                  ID             `json:"id"`
+	Name                string         `json:"name"`
+	Transport           Transport      `json:"transport"`
+	ModeSource          ModeSource     `json:"mode_source"`
+	IdentitySource      IdentitySource `json:"identity_source"`
+	AppReconnectDelayMS int            `json:"app_reconnect_delay_ms,omitempty"`
+	Features            []Feature      `json:"features"`
 }
 
-//go:embed catalog.json
-var catalogJSON []byte
-
-// Builtins 返回内置产品描述的独立副本。
-func Builtins() []Descriptor {
-	var descriptors []Descriptor
-	if err := json.Unmarshal(catalogJSON, &descriptors); err != nil {
-		panic(err)
-	}
-	return descriptors
-}
-
-func Lookup(id ID) (Descriptor, bool) {
-	for _, d := range Builtins() {
-		if d.ID == id {
-			return d, true
-		}
-	}
-	return Descriptor{}, false
+// SerialLink 表示两个维护协议共用串口传输。
+func (d Descriptor) SerialLink() bool {
+	return d.Transport.Kind == transport.KindSerial
 }
 
 // ModeFor 使用描述声明的状态来源；信息不足时返回 ModeUnknown。
@@ -92,12 +80,7 @@ func (d Descriptor) ModeFor(info transport.Info, hello fwup.HelloResponse) Mode 
 	switch d.ModeSource {
 	case ModeFromUSBPID:
 		if info.VID == d.Transport.VID {
-			if info.PID == d.Transport.BootPID {
-				return ModeBoot
-			}
-			if info.PID >= d.Transport.AppPIDMin && info.PID <= d.Transport.AppPIDMax {
-				return ModeApp
-			}
+			return d.Transport.ModeForPID(info.PID)
 		}
 	case ModeFromHELLO:
 		if hello.IsBootRecovery() {

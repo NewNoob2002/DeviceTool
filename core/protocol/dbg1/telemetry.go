@@ -63,12 +63,3 @@ func DecodeUnlockResponse(body []byte) (uint16, error) {
 	}
 	return binary.LittleEndian.Uint16(body), nil
 }
-
-// USBHostDriverName 将驱动索引映射为 USBHost 固件驱动名。
-func USBHostDriverName(index uint8) string {
-	names := [...]string{"ch34x", "cp210x", "ftdi", "pl2303", "cdc_acm", "ch9102"}
-	if int(index) < len(names) {
-		return names[index]
-	}
-	return fmt.Sprintf("driver_%d", index)
-}

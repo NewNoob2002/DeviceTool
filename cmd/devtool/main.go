@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,11 +16,13 @@ import (
 
 	"devicetool/core"
 	"devicetool/core/image"
+	"devicetool/core/product"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/session"
 	"devicetool/core/transport"
 	"devicetool/core/transport/serial"
 	"devicetool/core/transport/usb"
+	_ "devicetool/products/builtin"
 )
 
 type connFlags struct {
@@ -49,6 +52,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 	rest := args[1:]
 
 	switch subcmd {
+	case "catalog":
+		if len(rest) != 0 {
+			return errors.New("catalog takes no arguments")
+		}
+		products := product.All()
+		descriptors := make([]product.Descriptor, 0, len(products))
+		for _, p := range products {
+			descriptors = append(descriptors, p.Descriptor())
+		}
+		encoder := json.NewEncoder(stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(descriptors)
 	case "scan":
 		return runScan(context.Background(), core.New(nil, nil), rest, stdout, stderr)
 	case "dbg":
@@ -76,6 +91,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "devtool - DeviceTool CLI")
 	fmt.Fprintln(w, "用法:")
+	fmt.Fprintln(w, "  devtool catalog")
 	fmt.Fprintln(w, "  devtool scan [--json] [--probe] [--port <path>] [--baud <rate>] [--timeout <sec>]")
 	fmt.Fprintln(w, "  devtool dbg [--json] [--watch <间隔如 1s>] [flags]")
 	fmt.Fprintln(w, "  devtool hello [--catch-window] [flags]")

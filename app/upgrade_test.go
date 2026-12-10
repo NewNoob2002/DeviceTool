@@ -65,7 +65,7 @@ func TestLostCommitBlocksInstallAfterReopen(t *testing.T) {
 		HardwareID: meta.HardwareID, BoardID: meta.BoardID, BoardRevision: meta.BoardRevision,
 		ImageCapacity: 196608, ApplicationVersion: fwup.Version{Major: 99},
 	}
-	candidate := core.Candidate{Product: product.SLAM, Mode: product.ModeBoot, SerialNumber: "SLAM1", VID: 0xcafe, PID: 1}
+	candidate := core.Candidate{Product: testUSBProductID, Mode: product.ModeBoot, SerialNumber: "SLAM1", VID: 0xcafe, PID: 1}
 	commitCount := 0
 	slotInfo, closeFailure := false, false
 	backend := &upgradeBackend{candidate: candidate, open: func() transport.Transport {
@@ -322,7 +322,7 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 		commitCount := 0
 		var backend *upgradeBackend
 		backend = &upgradeBackend{
-			candidate: core.Candidate{Product: product.SLAM, Mode: mode, SerialNumber: "SLAM8STEP", VID: 0xcafe, PID: pid},
+			candidate: core.Candidate{Product: testUSBProductID, Mode: mode, SerialNumber: "SLAM8STEP", VID: 0xcafe, PID: pid},
 			open: func() transport.Transport {
 				curMode := backend.candidate.Mode
 				tr := fake.New(transport.Info{

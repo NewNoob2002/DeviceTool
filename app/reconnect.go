@@ -11,9 +11,6 @@ import (
 	"devicetool/core/session"
 )
 
-// USBHost 在 boot_go 之后监听 300 ms。为镜像检查和监听窗口留出时间，避免主动 HELLO 把正常启动留在 Recovery。
-const usbhostAppReconnectDelay = time.Second
-
 func (s *Service) SwitchMode(mode product.Mode) error {
 	end, err := s.begin(i18nMessage("backend.busy.switchMode"))
 	if err != nil {
@@ -78,11 +75,16 @@ func (s *Service) switchModeWithHook(ctx context.Context, mode product.Mode, onR
 func (s *Service) reconnect(ctx context.Context, old core.Device, target product.Mode) error {
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
-	if old.SerialNumber == "" && (old.Candidate.Product != product.USBHost || target != product.ModeUnknown) {
+	descriptor, err := old.Candidate.Descriptor()
+	if err != nil {
+		return err
+	}
+	serialLink := descriptor.SerialLink()
+	if old.SerialNumber == "" && (descriptor.IdentitySource != product.IdentityFromProductConfig || target != product.ModeUnknown) {
 		return i18nError("backend.reconnect.noSerial")
 	}
-	if old.Candidate.Product == product.USBHost && target == product.ModeApp {
-		wait := time.NewTimer(usbhostAppReconnectDelay)
+	if delay := descriptor.AppReconnectDelayMS; delay > 0 && target == product.ModeApp {
+		wait := time.NewTimer(time.Duration(delay) * time.Millisecond)
 		defer wait.Stop()
 		select {
 		case <-ctx.Done():
@@ -97,11 +99,11 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 			lastErr = err
 		}
 		for _, c := range candidates {
-			if !reconnectCandidate(old.Candidate, c, target) {
+			if !reconnectCandidate(old.Candidate, c, target, serialLink) {
 				continue
 			}
 			options := core.ConnectOptions{ExpectedDeviceSerial: old.SerialNumber}
-			if c.Product == product.USBHost {
+			if serialLink {
 				switch {
 				case target == product.ModeBoot:
 					options.CatchBootWindow = true
@@ -113,7 +115,7 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 			}
 			probeTimeout := 4 * time.Second
 			var tracker *baudProbeTracker
-			if c.Product == product.USBHost && (options.CatchBootWindow || options.BaudRate == 0) {
+			if serialLink && (options.CatchBootWindow || options.BaudRate == 0) {
 				tracker = s.newBaudProbeTracker(key(c), c.Port)
 				if options.CatchBootWindow {
 					tracker.startBootWindow()
@@ -152,11 +154,11 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 	}
 }
 
-func reconnectCandidate(old, candidate core.Candidate, target product.Mode) bool {
+func reconnectCandidate(old, candidate core.Candidate, target product.Mode, serialLink bool) bool {
 	if old.Product != candidate.Product {
 		return false
 	}
-	if old.Product == product.USBHost {
+	if serialLink {
 		return candidate.Port == old.Port && (old.SerialNumber == "" || old.SerialNumber == candidate.SerialNumber)
 	}
 	return old.SerialNumber != "" && old.SerialNumber == candidate.SerialNumber &&

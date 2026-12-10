@@ -5,6 +5,7 @@ import (
 
 	"devicetool/app"
 	"devicetool/frontend"
+	_ "devicetool/products/builtin"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

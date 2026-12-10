@@ -7,7 +7,7 @@
 - `USBHost/docs/notes_p2.md`（DBG1 线上约定、配置项 1–12、TLV `0x60`–`0x66`、波特率警告 `67 01 01`）
 - `USBHost/docs/spec/requirements.md`（`FR-USB-*`、`FR-BAUD-*`、`FR-FWD-*`、`FR-MNT-*`、`FR-CFG-*`、`FR-BOOT-*`）
 - `DeviceTool/docs/notes.md` & `DeviceTool/docs/notes_p3_core.md`（P0/P1/provision 与 P3 Go `core` 门面交接）
-- `DeviceTool/core/core.go`、`DeviceTool/core/connection.go`、`DeviceTool/core/product/catalog.json`
+- `DeviceTool/core/core.go`、`DeviceTool/core/connection.go`、`DeviceTool/products/`
 - `HC32F460xE_MCUBoot_SLAM/docs/protocol/PROTOCOL_V1.md` & `DEBUG_LINK_V1.md`
 
 > **已确认的实现范围**：采用三栏布局。模式不匹配的页签保留，并提供一键切换引导。未知串口默认不自动打开。本期暂不实现产线连续扫码模式。正式 `frontend/` 采用 Svelte 5 + TypeScript，由 Vite 构建。
@@ -359,9 +359,9 @@ Debug 仅存在于 **App 运行态**（Boot Recovery 无 DBG1 接口；若当前
 
 ## 5. 按产品描述与 Capability 的显隐规则
 
-### 5.1 产品描述模型（与 `core/product/catalog.json` 对齐）
+### 5.1 产品描述模型（与 `devtool catalog` 对齐）
 
-每类产品在后端 `core/product/catalog.json` 中内置静态描述，连接协商后直接调用 `Device.VisibleFeatures()` 将当前运行模式与 `FWUP`、`DBG1` 两套 capability 位分别匹配，按 `Feature.Page` 分组即可驱动前端装配：
+各产品从各自的 `descriptor.json` 注册静态描述，连接协商后直接调用 `Device.VisibleFeatures()` 将当前运行模式与 `FWUP`、`DBG1` 两套 capability 位分别匹配，按 `Feature.Page` 分组即可驱动前端装配：
 
 ```json
 {

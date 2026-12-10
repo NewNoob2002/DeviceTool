@@ -159,7 +159,14 @@ func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) 
 		if cf.port == "" {
 			return core.Candidate{}, errors.New("serial: port name is required")
 		}
-		return core.Candidate{Product: product.USBHost, Port: cf.port}, nil
+		p, err := core.SerialProduct()
+		if err != nil {
+			return core.Candidate{}, err
+		}
+		if p == nil {
+			return core.Candidate{}, errors.New("serial: no registered serial product")
+		}
+		return core.Candidate{Product: p.Descriptor().ID, Port: cf.port}, nil
 	case "usb", "fake":
 	default:
 		return core.Candidate{}, fmt.Errorf("unsupported transport %q", cf.transportKind)
@@ -179,7 +186,8 @@ func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) 
 	candidates, discoverErr := client.Discover(ctx)
 	var selected core.Candidate
 	for _, candidate := range candidates {
-		if candidate.Product != product.SLAM ||
+		descriptor, err := candidate.Descriptor()
+		if err != nil || descriptor.Transport.Kind != transport.KindUSB ||
 			cf.serialNumber != "" && candidate.SerialNumber != cf.serialNumber ||
 			pid != 0 && candidate.PID != uint16(pid) ||
 			mode == usb.ModeBoot && candidate.Mode != product.ModeBoot ||

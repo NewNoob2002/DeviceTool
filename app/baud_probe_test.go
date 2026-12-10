@@ -9,7 +9,6 @@ import (
 
 	"devicetool/core"
 	"devicetool/core/baud"
-	"devicetool/core/product"
 	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/rtcm"
@@ -41,7 +40,7 @@ func TestConnectEmitsSerialBaudProbeEvents(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			t.Cleanup(cancel)
-			candidate := core.Candidate{Product: product.USBHost, Port: "/dev/ttyFAKE0", Name: "USBHost", SerialNumber: "ADAPTER"}
+			candidate := core.Candidate{Product: testSerialProductID, Port: "/dev/ttyFAKE0", Name: "USBHost", SerialNumber: "ADAPTER"}
 			tr := &baudProbeReadScript{Transport: fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: initial})}
 			t.Cleanup(func() { _ = tr.Close() })
 			dropFirstHello := tt.evidence == baud.PassiveRTCM
@@ -161,7 +160,7 @@ func (tr *baudProbeReadScript) Recv(ctx context.Context, buf []byte) (int, error
 }
 
 func TestConnectEmitsBootWindowEventsOnCatchBootFailure(t *testing.T) {
-	candidate := core.Candidate{Product: product.USBHost, Port: "/dev/ttyFAKE1", Name: "USBHost"}
+	candidate := core.Candidate{Product: testSerialProductID, Port: "/dev/ttyFAKE1", Name: "USBHost"}
 	backend := upgradeBackend{candidate: candidate, open: func() transport.Transport {
 		tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 115200})
 		tr.SetResponder(func([]byte) []fake.Step {

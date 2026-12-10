@@ -1,0 +1,20 @@
+{
+  "id": "slam",
+  "name": "SLAM",
+  "transport": {"kind":"usb","vid":51966,"boot_pid":1,"app_pid_min":2,"app_pid_max":255},
+  "mode_source":"usb_pid",
+  "identity_source":"usb_serial",
+  "features":[
+    {"page":"upgrade","id":"install","mode":"boot","fwup":7},
+    {"page":"upgrade","id":"enter_recovery","mode":"app","fwup":16},
+    {"page":"production","id":"identity","fwup":8},
+    {"page":"production","id":"provision","mode":"boot","fwup":8},
+    {"page":"admin","id":"admin","mode":"boot","fwup":32},
+    {"page":"debug","id":"telemetry","mode":"app","dbg1":1},
+    {"page":"debug","id":"logs","mode":"app","dbg1":2},
+    {"page":"debug","id":"config","mode":"app","dbg1":4},
+    {"page":"debug","id":"registers","mode":"app","dbg1":8},
+    {"page":"debug","id":"debug_reboot","mode":"app","dbg1":16},
+    {"page":"debug","id":"stats","mode":"app","dbg1":32}
+  ]
+}

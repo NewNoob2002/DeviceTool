@@ -45,7 +45,9 @@ func (s *Service) Provision(deviceSerial, hardwareVersion string, applicationPID
 	if applicationPID == 0 {
 		applicationPID = 0x0002
 	}
-	if d.Candidate.Product == product.SLAM && (applicationPID < 0x0002 || applicationPID > 0x00ff) {
+	descriptor := s.conn.Descriptor()
+	if descriptor.ModeSource == product.ModeFromUSBPID &&
+		(applicationPID < descriptor.Transport.AppPIDMin || applicationPID > descriptor.Transport.AppPIDMax) {
 		return ProvisionResult{}, i18nError("backend.provision.slamPIDRange")
 	}
 
@@ -85,7 +87,7 @@ func (s *Service) updateProductConfigState(cfg fwup.ProductConfig) {
 	copied := cfg
 	s.state.Config = &copied
 	s.state.ConfigError = ""
-	if s.state.Device != nil && s.state.Device.Candidate.Product == product.USBHost && cfg.Provisioned && cfg.DeviceSerial != "" {
+	if s.state.Device != nil && s.conn.Descriptor().IdentitySource == product.IdentityFromProductConfig && cfg.Provisioned && cfg.DeviceSerial != "" {
 		s.state.Device.SerialNumber = cfg.DeviceSerial
 		if s.reconnectFrom != nil {
 			s.reconnectFrom.SerialNumber = cfg.DeviceSerial

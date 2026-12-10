@@ -19,6 +19,9 @@ import * as fwup$0 from "../core/protocol/fwup/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as session$0 from "../core/session/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as slam$0 from "../products/slam/models.js";
 
 /**
  * AdminKeyInfo 为加载本地管理员私钥后的摘要信息。
@@ -66,7 +69,7 @@ export interface Candidate {
     "Mode": product$0.Mode;
 
     /**
-     * SLAM USB 序列号或 USBHost 转接器 USB 序列号
+     * USB 设备或串口转接器的 USB 序列号
      */
     "SerialNumber": string;
     "Port": string;
@@ -321,11 +324,11 @@ export interface TelemetrySnapshot {
      */
     "PowerProbeMask": number;
     "HasPowerProbeMask": boolean;
-    "BqIdentity": dbg1$0.BqIdentity | null;
-    "Charger": dbg1$0.ChargerStatus | null;
-    "ChargerConfig": dbg1$0.ChargerConfig | null;
-    "ChargeControl": dbg1$0.ChargeControl | null;
-    "PdStatus": dbg1$0.PdStatus | null;
+    "BqIdentity": slam$0.BqIdentity | null;
+    "Charger": slam$0.ChargerStatus | null;
+    "ChargerConfig": slam$0.ChargerConfig | null;
+    "ChargeControl": slam$0.ChargeControl | null;
+    "PdStatus": slam$0.PdStatus | null;
     "ChargerPG": number;
     "HasChargerPG": boolean;
     "ChargerInt": number;
@@ -344,8 +347,8 @@ export interface TelemetrySnapshot {
      */
     "I2CFaultTrigger": number;
     "HasI2CFaultTrigger": boolean;
-    "Battery0B": dbg1$0.BatteryStatus | null;
-    "Battery0C": dbg1$0.BatteryStatus | null;
+    "Battery0B": slam$0.BatteryStatus | null;
+    "Battery0C": slam$0.BatteryStatus | null;
     "UnknownTLVs": UnknownTLVView[] | null;
 }
 

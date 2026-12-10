@@ -4,7 +4,7 @@
   import { DevicetoolChanged, SerialBaudProbe } from '../bindings/events';
   import * as Service from '../bindings/devicetool/app/service';
   import { UpgradeStep, type Candidate, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../bindings/devicetool/app/models';
-  import { ID, Mode } from '../bindings/devicetool/core/product/models';
+  import { Mode } from '../bindings/devicetool/core/product/models';
   import { InstallStage } from '../bindings/devicetool/core/session/models';
   import AdminPanel from './AdminPanel.svelte';
   import BaudProbePanel from './BaudProbePanel.svelte';
@@ -31,7 +31,7 @@
     },
     Telemetry: null, Image: null,
     Upgrade: {
-      Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, Product: ID.$zero,
+      Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, Product: '',
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
   };

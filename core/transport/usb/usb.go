@@ -91,12 +91,13 @@ type Location struct {
 
 // OpenConfig 指定打开 USB 传输的过滤与接口选择条件。
 type OpenConfig struct {
-	Location     *Location // 可选，本次 USB 枚举的总线与地址
-	VID          uint16    // 默认 0xCAFE
-	PID          uint16    // 非零时精确匹配 PID；为 0 时按 Mode 匹配
-	Mode         Mode      // ModeAny / ModeBoot / ModeApp
-	SerialNumber string    // 可选 USB 序列号；多设备时必须指定
-	Interface    int       // InterfaceFWUP (0) 或 InterfaceDBG1 (1)
+	Location     *Location                 // 可选，本次 USB 枚举的总线与地址
+	VID          uint16                    // 默认 0xCAFE
+	PID          uint16                    // 非零时精确匹配 PID；为 0 时按 Mode 匹配
+	MatchPID     func(uint16) (Mode, bool) // 可选产品 PID 规则；nil 使用默认规则
+	Mode         Mode                      // ModeAny / ModeBoot / ModeApp
+	SerialNumber string                    // 可选 USB 序列号；多设备时必须指定
+	Interface    int                       // InterfaceFWUP (0) 或 InterfaceDBG1 (1)
 }
 
 // ModeForPID 根据 PID 判定设备处于 Boot Recovery 还是 Application 模式。
@@ -189,6 +190,11 @@ func Enumerate(vid uint16) ([]DeviceDesc, error) {
 	if vid == 0 {
 		vid = DefaultVID
 	}
+	return EnumerateMatching(vid, ModeForPID)
+}
+
+// EnumerateMatching 按 VID 和产品 PID 规则枚举具有 FWUP 接口的 USB 设备。
+func EnumerateMatching(vid uint16, matchPID func(uint16) (Mode, bool)) ([]DeviceDesc, error) {
 	ctx := gousb.NewContext()
 	defer ctx.Close()
 
@@ -196,7 +202,7 @@ func Enumerate(vid uint16) ([]DeviceDesc, error) {
 		if uint16(desc.Vendor) != vid {
 			return false
 		}
-		_, ok := ModeForPID(uint16(desc.Product))
+		_, ok := matchPID(uint16(desc.Product))
 		return ok
 	})
 	if err != nil {
@@ -209,7 +215,7 @@ func Enumerate(vid uint16) ([]DeviceDesc, error) {
 
 	var result []DeviceDesc
 	for _, d := range devs {
-		mode, ok := ModeForPID(uint16(d.Desc.Product))
+		mode, ok := matchPID(uint16(d.Desc.Product))
 		if ok && hasExpectedInterface(d, InterfaceFWUP) {
 			sn, _ := d.SerialNumber()
 			prod, _ := d.Product()
@@ -235,9 +241,12 @@ func Open(cfg OpenConfig) (*Transport, error) {
 	if cfg.Interface != InterfaceFWUP && cfg.Interface != InterfaceDBG1 {
 		return nil, fmt.Errorf("usb: unsupported interface %d (want 0 or 1)", cfg.Interface)
 	}
-	vid := cfg.VID
-	if vid == 0 {
-		vid = DefaultVID
+	vid, matchPID := cfg.VID, cfg.MatchPID
+	if matchPID == nil {
+		matchPID = ModeForPID
+		if vid == 0 {
+			vid = DefaultVID
+		}
 	}
 
 	usbCtx := gousb.NewContext()
@@ -255,7 +264,7 @@ func Open(cfg OpenConfig) (*Transport, error) {
 		if cfg.PID != 0 && uint16(desc.Product) != cfg.PID {
 			return false
 		}
-		mode, ok := ModeForPID(uint16(desc.Product))
+		mode, ok := matchPID(uint16(desc.Product))
 		if !ok {
 			return false
 		}
@@ -277,7 +286,7 @@ func Open(cfg OpenConfig) (*Transport, error) {
 	var matched []*gousb.Device
 	var matchedDescs []DeviceDesc
 	for _, d := range devs {
-		mode, _ := ModeForPID(uint16(d.Desc.Product))
+		mode, _ := matchPID(uint16(d.Desc.Product))
 		sn, _ := d.SerialNumber()
 		if cfg.SerialNumber != "" && sn != cfg.SerialNumber {
 			_ = d.Close()

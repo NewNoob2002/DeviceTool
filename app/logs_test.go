@@ -18,7 +18,7 @@ import (
 func TestReconnectEnablesLogsAfterInfoContextExpires(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	candidate := core.Candidate{Product: product.SLAM, Mode: product.ModeApp, VID: 0xcafe, PID: 8, SerialNumber: "SLAM1"}
+	candidate := core.Candidate{Product: testUSBProductID, Mode: product.ModeApp, VID: 0xcafe, PID: 8, SerialNumber: "SLAM1"}
 	control := fake.New(transport.Info{Kind: transport.KindUSB, VID: candidate.VID, PID: candidate.PID, SerialNumber: candidate.SerialNumber})
 	control.SetResponder(func(raw []byte) []fake.Step {
 		req, err := fwup.DecodeFrame(raw)

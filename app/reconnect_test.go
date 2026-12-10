@@ -14,7 +14,7 @@ import (
 )
 
 func TestReconnectUSBHostAppWithSilentSerialLink(t *testing.T) {
-	candidate := core.Candidate{Product: product.USBHost, Port: "fake-uart"}
+	candidate := core.Candidate{Product: testSerialProductID, Port: "fake-uart"}
 	backend := upgradeBackend{candidate: candidate, open: func() transport.Transport {
 		tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 115200})
 		tr.SetResponder(func(raw []byte) []fake.Step {

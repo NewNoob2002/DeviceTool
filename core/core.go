@@ -27,7 +27,7 @@ type Candidate struct {
 	Product      product.ID
 	Name         string
 	Mode         product.Mode // 串口在连接前未知
-	SerialNumber string       // SLAM USB 序列号或 USBHost 转接器 USB 序列号
+	SerialNumber string       // USB 设备或串口转接器的 USB 序列号
 	Port         string
 	VID          uint16
 	PID          uint16
@@ -35,8 +35,17 @@ type Candidate struct {
 	Address      int
 }
 
+// Descriptor 返回候选产品描述。未注册的产品无法连接。
+func (c Candidate) Descriptor() (product.Descriptor, error) {
+	p, ok := product.Lookup(c.Product)
+	if !ok {
+		return product.Descriptor{}, fmt.Errorf("core: unknown product %q", c.Product)
+	}
+	return p.Descriptor(), nil
+}
+
 // Backend 为系统和测试提供同一组枚举和打开入口。
-// USBHost 只有一个串口，Open 以 FWUP 请求打开，随后两个协议共用该传输。
+// 串口以 FWUP 请求打开，随后两个协议共用该传输。
 type Backend interface {
 	Discover(context.Context) ([]Candidate, error)
 	Open(context.Context, Candidate, framing.Kind, int) (transport.Transport, error)
@@ -70,7 +79,7 @@ func (c *Client) Discover(ctx context.Context) ([]Candidate, error) {
 }
 
 type ConnectOptions struct {
-	// BaudRate 为 USBHost 手动波特率，0 表示自动匹配。
+	// BaudRate 为串口手动波特率，0 表示自动匹配。
 	BaudRate int
 	// CatchBootWindow 以 115200 重复发送 HELLO，直至捕获 Boot 或 ctx 结束。
 	CatchBootWindow bool
@@ -97,17 +106,20 @@ type Device struct {
 
 // VisibleFeatures 根据连接时协商的两套能力计算界面功能。
 func (d Device) VisibleFeatures() []product.Feature {
-	descriptor, _ := product.Lookup(d.Candidate.Product)
+	descriptor, err := d.Candidate.Descriptor()
+	if err != nil {
+		return nil
+	}
 	return descriptor.VisibleFeatures(d.Mode, d.FWUP.Capabilities, d.DBG1.Capabilities)
 }
 
 // Connect 协商 FWUP、核对身份并尝试协商 App DBG1；返回的 Connection 由调用方关闭。
 func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectOptions) (*Connection, error) {
-	descriptor, ok := product.Lookup(candidate.Product)
-	if !ok {
-		return nil, fmt.Errorf("core: unknown product %q", candidate.Product)
+	descriptor, err := candidate.Descriptor()
+	if err != nil {
+		return nil, err
 	}
-	serialLink := descriptor.Transport.Kind == transport.KindSerial
+	serialLink := descriptor.SerialLink()
 	if opts.BaudRate < 0 || (!serialLink && (opts.BaudRate != 0 || opts.CatchBootWindow)) ||
 		(opts.BaudRate != 0 && opts.CatchBootWindow) {
 		return nil, errors.New("core: invalid baud or recovery options")

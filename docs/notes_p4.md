@@ -21,7 +21,7 @@ wails3 task package:linux
 
 两个任务共用 Wails bindings 和 Vite 生产构建。Windows 用 `uv` 运行固定版本 `ziglang==0.15.2`，通过 `x86_64-windows-gnu` 编译 amd64 cgo。`pkg-config` 定位目标 libusb 导入库。脚本下载上游 libusb 1.0.30 Windows 二进制和对应源码，核对固定的 SHA-256 后缓存到 `dist/.cache/`。本机已有 Go、Node.js、Wails、uv、curl、pkg-config 和 bsdtar，未安装系统级交叉编译器。Windows 桌面端运行需要 WebView2 Evergreen Runtime，SLAM 的 USB 接口需要 WinUSB。
 
-Linux 在本机构建并动态链接系统库。Linux udev 规则对 SLAM 原生 USB（`cafe:0001` 和 `cafe:0002`–`cafe:00ff`）授予本地活动席位访问权限，USBHost 的 FWUP 走串口。规则覆盖固件列出的 CH34x（`1a86:7522/7523/5523/e523`、`4348:5523`）、WCH CH343/CH9102（`1a86:55d3/55d4`）和绑定 `cdc_acm` 驱动的 tty。ID 来源为 `core/product/catalog.json`、SLAM `Config/Product/ProductIdentity.env`、USBHost `External/cherryusb/class/serial/usbh_ch34x.c` 和 `Vendor/HC32/Ports/cherryusb/usbh_ch9102.c`。
+Linux 在本机构建并动态链接系统库。Linux udev 规则对 SLAM 原生 USB（`cafe:0001` 和 `cafe:0002`–`cafe:00ff`）授予本地活动席位访问权限，USBHost 的 FWUP 走串口。规则覆盖固件列出的 CH34x（`1a86:7522/7523/5523/e523`、`4348:5523`）、WCH CH343/CH9102（`1a86:55d3/55d4`）和绑定 `cdc_acm` 驱动的 tty。ID 来源为 `products/slam/descriptor.json`、SLAM `Config/Product/ProductIdentity.env`、USBHost `External/cherryusb/class/serial/usbh_ch34x.c` 和 `Vendor/HC32/Ports/cherryusb/usbh_ch9102.c`。
 
 ## 校验方法和结果
 

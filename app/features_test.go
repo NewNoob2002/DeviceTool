@@ -17,6 +17,7 @@ import (
 	"devicetool/core/rtcm"
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
+	"devicetool/products/usbhost" // TODO(P3): 产品遥测视图随前端页面注册表一起迁到 products/usbhost。
 )
 
 const testAdminPEM = `-----BEGIN PRIVATE KEY-----
@@ -64,7 +65,7 @@ func makeFWUPReply(t *testing.T, req fwup.Frame, status fwup.Status, body []byte
 func TestSlotInfoAndProvisionFlow(t *testing.T) {
 	cfg := fwup.ProductConfig{Provisioned: false, ApplicationPID: 2}
 	setCalls := 0
-	candidate := core.Candidate{Product: product.USBHost, Port: "fake-boot", SerialNumber: "ADP1"}
+	candidate := core.Candidate{Product: testSerialProductID, Port: "fake-boot", SerialNumber: "ADP1"}
 	slotsResp := fwup.SlotInfoResponse{
 		Primary: fwup.SlotRecord{
 			State: 1, ValidFlags: 0x07, SwapMagic: 1, ImageOK: 1, CopyDone: 1,
@@ -170,7 +171,7 @@ func TestAdminAuthAndFactoryEraseFlow(t *testing.T) {
 	var challengeActive, authed, erased bool
 	round := byte(0)
 
-	candidate := core.Candidate{Product: product.SLAM, Mode: product.ModeBoot, VID: 0xcafe, PID: 1, SerialNumber: "SLAMBOOT01"}
+	candidate := core.Candidate{Product: testUSBProductID, Mode: product.ModeBoot, VID: 0xcafe, PID: 1, SerialNumber: "SLAMBOOT01"}
 	backend := upgradeBackend{candidate: candidate, open: func() transport.Transport {
 		tr := fake.New(transport.Info{Kind: transport.KindUSB, VID: candidate.VID, PID: candidate.PID, SerialNumber: candidate.SerialNumber})
 		tr.SetResponder(func(raw []byte) []fake.Step {
@@ -271,7 +272,7 @@ func TestAdminAuthAndFactoryEraseFlow(t *testing.T) {
 }
 
 func TestUSBHostDebugAndRTCMFlow(t *testing.T) {
-	candidate := core.Candidate{Product: product.USBHost, Port: "fake-app", SerialNumber: "ADP2"}
+	candidate := core.Candidate{Product: testSerialProductID, Port: "fake-app", SerialNumber: "ADP2"}
 	var tr *fake.Transport
 	unlocked := false
 	clearedStats, reprobed, resetCfg := false, false, false
@@ -395,7 +396,7 @@ func TestUSBHostDebugAndRTCMFlow(t *testing.T) {
 	if _, err := s.UnlockDebug("UHAPP001"); err != nil {
 		t.Fatal(err)
 	}
-	cfgRes, err := s.SetDebugConfig(dbg1.KeyUSBBaud, 460800)
+	cfgRes, err := s.SetDebugConfig(usbhost.KeyUSBBaud, 460800)
 	if err != nil || !cfgRes.BaudWarningUSBExceedsUART || cfgRes.StoredValue != 460800 {
 		t.Fatalf("SetDebugConfig = %+v, %v", cfgRes, err)
 	}
@@ -464,7 +465,7 @@ func TestUSBHostDebugAndRTCMFlow(t *testing.T) {
 }
 
 func TestSLAMDebugTelemetryConfigAndRegistersFlow(t *testing.T) {
-	candidate := core.Candidate{Product: product.SLAM, Mode: product.ModeApp, VID: 0xcafe, PID: 2, SerialNumber: "SLAMAPP01"}
+	candidate := core.Candidate{Product: testUSBProductID, Mode: product.ModeApp, VID: 0xcafe, PID: 2, SerialNumber: "SLAMAPP01"}
 	control := fake.New(transport.Info{Kind: transport.KindUSB, VID: candidate.VID, PID: candidate.PID, SerialNumber: candidate.SerialNumber})
 	control.SetResponder(func(raw []byte) []fake.Step {
 		req, err := fwup.DecodeFrame(raw)

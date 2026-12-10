@@ -1,4 +1,4 @@
-package dbg1
+package usbhost
 
 import (
 	"bytes"
@@ -6,24 +6,27 @@ import (
 	"errors"
 	"math"
 	"testing"
+
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
 )
 
 func TestUSBHostCommands(t *testing.T) {
 	for _, tt := range []struct {
-		command Command
+		command dbg1.Command
 		wire    byte
 		payload []byte
 		retry   bool
 	}{
-		{CmdClearStats, 0x42, nil, false},
-		{CmdDriverList, 0x43, []byte{4}, true},
-		{CmdReprobe, 0x44, nil, false},
+		{dbg1.CmdClearStats, 0x42, nil, false},
+		{dbg1.CmdDriverList, 0x43, []byte{4}, true},
+		{dbg1.CmdReprobe, 0x44, nil, false},
 	} {
-		raw, err := NewRequest(tt.command, 13, tt.payload).Encode()
+		raw, err := dbg1.NewRequest(tt.command, 13, tt.payload).Encode()
 		if err != nil || raw[6] != tt.wire || tt.command.Idempotent() != tt.retry {
 			t.Fatalf("bad command %s: %x (%v)", tt.command, raw, err)
 		}
-		if frame, err := DecodeFrame(raw); err != nil || !bytes.Equal(frame.Payload, tt.payload) {
+		if frame, err := dbg1.DecodeFrame(raw); err != nil || !bytes.Equal(frame.Payload, tt.payload) {
 			t.Fatalf("round trip: %+v %v", frame, err)
 		}
 	}
@@ -39,7 +42,7 @@ func TestUSBHostCommands(t *testing.T) {
 	if err != nil || ch.Enabled || len(ch.IDs) != 1 || ch.IDs[0] != (VIDPID{0x1a86, 0x7523}) {
 		t.Fatalf("CH34x: %+v %v", ch, err)
 	}
-	if _, err := DecodeDriverInfo(body[:len(body)-1]); !errors.Is(err, ErrInvalidPayload) {
+	if _, err := DecodeDriverInfo(body[:len(body)-1]); !errors.Is(err, dbg1.ErrInvalidPayload) {
 		t.Fatalf("expected truncated driver error, got %v", err)
 	}
 }
@@ -57,7 +60,7 @@ func TestUSBHostTelemetry(t *testing.T) {
 		0x66, 4, 5, 0, 0, 0,
 		0xee, 2, 0xde, 0xad,
 	}
-	ev, err := DecodeEvent(Frame{Command: CmdEvtTelemetry, Flags: FlagEvent, Payload: body})
+	ev, err := dbg1.DecodeEvent(dbg1.Frame{Command: dbg1.CmdEvtTelemetry, Flags: dbg1.FlagEvent, Payload: body})
 	if err != nil || len(ev.Fields) != 8 {
 		t.Fatalf("telemetry: %+v %v", ev, err)
 	}
@@ -85,31 +88,40 @@ func TestUSBHostTelemetry(t *testing.T) {
 		{0x61, 7, 0, 0, 0, 0, 0, 0, 1},
 		{0x66, 1, 0},
 	} {
-		if _, err := DecodeTLVs(invalid); !errors.Is(err, ErrInvalidPayload) {
+		if _, err := dbg1.DecodeTLVs(invalid); !errors.Is(err, dbg1.ErrInvalidPayload) {
 			t.Errorf("malformed telemetry %x: %v", invalid, err)
 		}
 	}
 }
 
 func TestUSBHostConfigAndWarnings(t *testing.T) {
-	defs := USBHostConfigDefinitions()
+	p, ok := product.Lookup(ID)
+	if !ok {
+		t.Fatal("product missing from registry")
+	}
+	catalog := p.(product.DebugConfigCatalog)
+	encoder := p.(product.DebugConfigEncoder)
+	defs := catalog.DebugConfigDefinitions()
+	if choices := catalog.DebugConfigChoices(KeyUSBParity); len(choices) != 3 || choices[2].Name != "even" {
+		t.Fatalf("parity choices: %+v", choices)
+	}
 	if len(defs) != 12 || defs[KeyUSBDriverEnable-1].Default != 63 ||
-		defs[KeyLogPeriod-1].Unit != UnitMillisecond || defs[KeyUSBPortSelect-1].Min != math.MinInt32 {
+		defs[KeyLogPeriod-1].Unit != dbg1.UnitMillisecond || defs[KeyUSBPortSelect-1].Min != math.MinInt32 {
 		t.Fatalf("config definitions: %+v", defs)
 	}
 	for _, def := range defs {
-		if payload, err := EncodeUSBHostConfigSet(def.Key, def.Default); err != nil ||
+		if payload, err := encoder.EncodeDebugConfigSet(def.Key, def.Default); err != nil ||
 			binary.LittleEndian.Uint16(payload) != def.Key || int32(binary.LittleEndian.Uint32(payload[2:])) != def.Default {
 			t.Fatalf("default not encodable: %+v (%v)", def, err)
 		}
 	}
 	for _, value := range []int32{4, 0x1a867523, -559029823} {
-		if _, err := EncodeUSBHostConfigSet(KeyUSBPortSelect, value); err != nil {
+		if _, err := encoder.EncodeDebugConfigSet(KeyUSBPortSelect, value); err != nil {
 			t.Errorf("valid port selection %08x: %v", uint32(value), err)
 		}
 	}
 	for _, value := range []int32{5, 65535} {
-		if _, err := EncodeUSBHostConfigSet(KeyUSBPortSelect, value); !errors.Is(err, ErrInvalidPayload) {
+		if _, err := encoder.EncodeDebugConfigSet(KeyUSBPortSelect, value); !errors.Is(err, dbg1.ErrInvalidPayload) {
 			t.Errorf("invalid port selection %08x: %v", uint32(value), err)
 		}
 	}
@@ -121,7 +133,7 @@ func TestUSBHostConfigAndWarnings(t *testing.T) {
 	if r, err := DecodeConfigSetResult([]byte{0xff, 0xff, 0xff, 0xff}); err != nil || r.StoredValue != -1 || len(r.Warnings) != 0 {
 		t.Fatalf("base response: %+v %v", r, err)
 	}
-	if _, err := DecodeConfigSetResult([]byte{0, 0, 0, 0, 0x67, 0}); !errors.Is(err, ErrInvalidPayload) {
+	if _, err := DecodeConfigSetResult([]byte{0, 0, 0, 0, 0x67, 0}); !errors.Is(err, dbg1.ErrInvalidPayload) {
 		t.Fatalf("invalid warning length: %v", err)
 	}
 }

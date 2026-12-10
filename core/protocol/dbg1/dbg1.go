@@ -1,7 +1,6 @@
 // Package dbg1 实现 Debug Link Protocol V1 的帧、命令载荷、配置项与遥测 TLV 编解码。
 //
 // 权威来源为 HC32F460xE_MCUBoot_SLAM/docs/protocol/DEBUG_LINK_V1.md 与 Tools/updater/src/debug_link.rs。
-// USBHost 扩展以 USBHost/Vendor/HC32/Main/debug_link.cpp 为准。
 package dbg1
 
 import (
@@ -461,6 +460,12 @@ type ConfigEntry struct {
 	Name      string
 }
 
+// ConfigChoice 表示一个枚举值或可单独启用的驱动位。
+type ConfigChoice struct {
+	Value int32
+	Name  string
+}
+
 // ConfigPage 表示 CONFIG_LIST 单页解码结果。
 type ConfigPage struct {
 	Total   uint8
@@ -579,73 +584,6 @@ func DecodeEvent(f Frame) (Event, error) {
 	}
 }
 
-// BqIdentity 为遥测 tag 0x11 的 BQ40Z50 身份块（17 字节）。
-type BqIdentity struct {
-	DeviceType            uint16
-	DeviceNumber          uint16
-	FirmwareVersion       uint16
-	FirmwareBuild         uint16
-	FirmwareType          uint8
-	ImpedanceTrackVersion uint16
-	Reserved              uint8
-	ExecutionContext      uint8
-	HardwareVersion       uint16
-	ChemistryID           uint16
-}
-
-// BatteryStatus 为遥测 tag 0x50/0x51 的 SBS 电池状态（22 字节）。
-type BatteryStatus struct {
-	BatteryMode        uint16
-	VoltageMv          uint16
-	CurrentMa          int16
-	TemperatureDk      uint16
-	RelativeSocPercent uint16
-	RemainingCapacity  uint16
-	FullChargeCapacity uint16
-	ChargingVoltageMv  uint16
-	ChargingCurrentMa  uint16
-	BatteryStatus      uint16
-	CycleCount         uint16
-}
-
-// ChargerStatus 为遥测 tag 0x12 的 MP2762A 状态与 ADC 原始值（12 字节）。
-type ChargerStatus struct {
-	Status         uint8
-	Fault          uint8
-	BatteryVoltage uint16
-	SystemVoltage  uint16
-	ChargeCurrent  uint16
-	InputVoltage   uint16
-	InputCurrent   uint16
-}
-
-// ChargerConfig 为遥测 tag 0x13 的 MP2762A 控制寄存器回读（7 字节）。
-type ChargerConfig struct {
-	InputLimit    uint8
-	InputLimit2   uint8
-	ChargeCurrent uint8
-	ChargeVoltage uint8
-	Control       uint8
-	JunctionTemp  uint16
-}
-
-// ChargeControl 为遥测 tag 0x14 的固件充电控制决策（12 字节）。
-type ChargeControl struct {
-	Mode          uint8
-	Allowed       bool
-	TargetMv      uint16
-	TargetMa      uint16
-	InputLimitMa  uint16
-	SourceLimitMa uint16
-	Result        int16
-}
-
-// PdStatus 为遥测 tag 0x15 的 HUSB238 状态（2 字节）。
-type PdStatus struct {
-	Status0 uint8
-	Status1 uint8
-}
-
 // TLV 表示遥测或统计快照中的单个 TLV 条目。
 type TLV struct {
 	Tag   uint8
@@ -653,72 +591,21 @@ type TLV struct {
 	Value any // 已知 tag 的类型化值，或未知 tag 的原始 []byte
 }
 
-// Name 返回已知 TLV Tag 的字段名。
+// Name 返回已注册的字段名，未知 tag 使用十六进制编号。
 func (t TLV) Name() string {
-	switch t.Tag {
-	case 0x01:
-		return "uptime_ms"
-	case 0x02:
-		return "loop_count"
-	case 0x10:
-		return "power_probe_mask"
-	case 0x11:
-		return "bq_identity"
-	case 0x12:
-		return "charger"
-	case 0x13:
-		return "charger_config"
-	case 0x14:
-		return "charge_control"
-	case 0x15:
-		return "pd_source"
-	case 0x20:
-		return "charger_pg"
-	case 0x21:
-		return "charger_int"
-	case 0x22:
-		return "charger_change_count"
-	case 0x30:
-		return "update_manager_state"
-	case 0x31:
-		return "usb_update_errors"
-	case 0x40:
-		return "debug_events_dropped"
-	case 0x41:
-		return "last_reset_cause"
-	case 0x42:
-		return "i2c_recoveries"
-	case 0x50:
-		return "battery_0x0b"
-	case 0x51:
-		return "battery_0x0c"
-	case 0x60:
-		return "usb_port"
-	case 0x61:
-		return "usb_baud_probe"
-	case 0x62:
-		return "rtcm_rx_bytes"
-	case 0x63:
-		return "rtcm_tx_bytes"
-	case 0x64:
-		return "rtcm_drop_bytes"
-	case 0x65:
-		return "rtcm_overflow_count"
-	case 0x66:
-		return "usb_errors"
-	case TagBaudWarning:
-		return "baud_warning"
-	default:
-		return fmt.Sprintf("tag_0x%02x", t.Tag)
+	if entry, ok := lookupTagDecoder(t.Tag); ok {
+		return entry.name
 	}
+	return fmt.Sprintf("tag_0x%02x", t.Tag)
 }
 
 // DecodeTLVs 解码 TLV 序列，未知 tag 会原样保留在 Raw 与 Value([]byte) 中。
 func DecodeTLVs(b []byte) ([]TLV, error) {
-	return decodeTLVs(b, decodeTLVValue)
+	return DecodeTLVsWith(b, decodeTLVValue)
 }
 
-func decodeTLVs(b []byte, decode func(uint8, []byte) (any, error)) ([]TLV, error) {
+// DecodeTLVsWith 对另有 tag 定义的 TLV 载荷使用指定解码器。
+func DecodeTLVsWith(b []byte, decode func(uint8, []byte) (any, error)) ([]TLV, error) {
 	var fields []TLV
 	for len(b) > 0 {
 		if len(b) < 2 || len(b) < 2+int(b[1]) {
@@ -745,102 +632,10 @@ func decodeTLVs(b []byte, decode func(uint8, []byte) (any, error)) ([]TLV, error
 }
 
 func decodeTLVValue(tag uint8, v []byte) (any, error) {
-	switch tag {
-	case 0x01, 0x02, 0x22, 0x31, 0x40, 0x41, 0x42, 0x43, 0x62, 0x63, 0x64, 0x65, 0x66:
-		if len(v) != 4 {
-			return nil, fmt.Errorf("%w: tag 0x%02x len %d", ErrInvalidPayload, tag, len(v))
-		}
-		return binary.LittleEndian.Uint32(v), nil
-	case 0x10, 0x20, 0x21, 0x30:
-		if len(v) != 1 {
-			return nil, fmt.Errorf("%w: tag 0x%02x len %d", ErrInvalidPayload, tag, len(v))
-		}
-		return v[0], nil
-	case 0x11:
-		if len(v) != 17 {
-			return nil, fmt.Errorf("%w: tag 0x11 len %d", ErrInvalidPayload, len(v))
-		}
-		return BqIdentity{
-			DeviceType:            binary.LittleEndian.Uint16(v[0:2]),
-			DeviceNumber:          binary.LittleEndian.Uint16(v[2:4]),
-			FirmwareVersion:       binary.LittleEndian.Uint16(v[4:6]),
-			FirmwareBuild:         binary.LittleEndian.Uint16(v[6:8]),
-			FirmwareType:          v[8],
-			ImpedanceTrackVersion: binary.LittleEndian.Uint16(v[9:11]),
-			Reserved:              v[11],
-			ExecutionContext:      v[12],
-			HardwareVersion:       binary.LittleEndian.Uint16(v[13:15]),
-			ChemistryID:           binary.LittleEndian.Uint16(v[15:17]),
-		}, nil
-	case 0x12:
-		if len(v) != 12 {
-			return nil, fmt.Errorf("%w: tag 0x12 len %d", ErrInvalidPayload, len(v))
-		}
-		return ChargerStatus{
-			Status:         v[0],
-			Fault:          v[1],
-			BatteryVoltage: binary.LittleEndian.Uint16(v[2:4]),
-			SystemVoltage:  binary.LittleEndian.Uint16(v[4:6]),
-			ChargeCurrent:  binary.LittleEndian.Uint16(v[6:8]),
-			InputVoltage:   binary.LittleEndian.Uint16(v[8:10]),
-			InputCurrent:   binary.LittleEndian.Uint16(v[10:12]),
-		}, nil
-	case 0x13:
-		if len(v) != 7 {
-			return nil, fmt.Errorf("%w: tag 0x13 len %d", ErrInvalidPayload, len(v))
-		}
-		return ChargerConfig{
-			InputLimit:    v[0],
-			InputLimit2:   v[1],
-			ChargeCurrent: v[2],
-			ChargeVoltage: v[3],
-			Control:       v[4],
-			JunctionTemp:  binary.LittleEndian.Uint16(v[5:7]),
-		}, nil
-	case 0x14:
-		if len(v) != 12 {
-			return nil, fmt.Errorf("%w: tag 0x14 len %d", ErrInvalidPayload, len(v))
-		}
-		return ChargeControl{
-			Mode:          v[0],
-			Allowed:       v[1] != 0,
-			TargetMv:      binary.LittleEndian.Uint16(v[2:4]),
-			TargetMa:      binary.LittleEndian.Uint16(v[4:6]),
-			InputLimitMa:  binary.LittleEndian.Uint16(v[6:8]),
-			SourceLimitMa: binary.LittleEndian.Uint16(v[8:10]),
-			Result:        int16(binary.LittleEndian.Uint16(v[10:12])),
-		}, nil
-	case 0x15:
-		if len(v) != 2 {
-			return nil, fmt.Errorf("%w: tag 0x15 len %d", ErrInvalidPayload, len(v))
-		}
-		return PdStatus{Status0: v[0], Status1: v[1]}, nil
-	case 0x50, 0x51:
-		if len(v) != 22 {
-			return nil, fmt.Errorf("%w: tag 0x%02x len %d", ErrInvalidPayload, tag, len(v))
-		}
-		return BatteryStatus{
-			BatteryMode:        binary.LittleEndian.Uint16(v[0:2]),
-			VoltageMv:          binary.LittleEndian.Uint16(v[2:4]),
-			CurrentMa:          int16(binary.LittleEndian.Uint16(v[4:6])),
-			TemperatureDk:      binary.LittleEndian.Uint16(v[6:8]),
-			RelativeSocPercent: binary.LittleEndian.Uint16(v[8:10]),
-			RemainingCapacity:  binary.LittleEndian.Uint16(v[10:12]),
-			FullChargeCapacity: binary.LittleEndian.Uint16(v[12:14]),
-			ChargingVoltageMv:  binary.LittleEndian.Uint16(v[14:16]),
-			ChargingCurrentMa:  binary.LittleEndian.Uint16(v[16:18]),
-			BatteryStatus:      binary.LittleEndian.Uint16(v[18:20]),
-			CycleCount:         binary.LittleEndian.Uint16(v[20:22]),
-		}, nil
-	case 0x60:
-		return decodeUSBPort(v)
-	case 0x61:
-		return decodeBaudProbe(v)
-	case TagBaudWarning:
-		return decodeWarning(tag, v)
-	default:
-		return append([]byte{}, v...), nil
+	if entry, ok := lookupTagDecoder(tag); ok {
+		return entry.decode(v)
 	}
+	return append([]byte{}, v...), nil
 }
 
 func isKnownCommand(c Command) bool {

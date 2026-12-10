@@ -87,7 +87,7 @@ func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
 		t.Run(expected, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			fromPort := Candidate{Product: product.USBHost, Port: "fake-uart", SerialNumber: "ADAPTER"}
+			fromPort := Candidate{Product: testSerialProductID, Port: "fake-uart", SerialNumber: "ADAPTER"}
 			tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 57600})
 			tr.SetResponder(func(raw []byte) []fake.Step {
 				if req, err := dbg1.DecodeFrame(raw); err == nil {
@@ -228,7 +228,7 @@ func TestUSBHostConnectAutoBaudAndEventSubscription(t *testing.T) {
 func TestSLAMAppRoutesDebugToSecondUSBInterface(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	d := Candidate{Product: product.SLAM, VID: 0xcafe, PID: 0x08, SerialNumber: "SLAM1"}
+	d := Candidate{Product: testUSBProductID, VID: 0xcafe, PID: 0x08, SerialNumber: "SLAM1"}
 	control := fake.New(transport.Info{VID: d.VID, PID: d.PID, SerialNumber: d.SerialNumber})
 	control.SetResponder(func(raw []byte) []fake.Step {
 		req, err := fwup.DecodeFrame(raw)
@@ -287,7 +287,7 @@ func TestSLAMAppRoutesDebugToSecondUSBInterface(t *testing.T) {
 func TestBootRecoveryInstallEmitsProgressAndSerializesOperations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	d := Candidate{Product: product.USBHost, Port: "fake-rec", SerialNumber: "ADAPTER"}
+	d := Candidate{Product: testSerialProductID, Port: "fake-rec", SerialNumber: "ADAPTER"}
 	encoded, err := os.ReadFile("image/testdata/compatible.hex")
 	if err != nil {
 		t.Fatal(err)
@@ -604,7 +604,7 @@ XcpRWtCmw7QDX0U2vjpQ8xj7+aVHWQKiIVAr7w1X4IxTsswKVvF9n5NU
 	var currentChallenge [fwup.AdminChallengeSize]byte
 	var challengeActive, authed, erased bool
 	var helloCount, authAttempts int
-	d := Candidate{Product: product.SLAM, VID: 0xcafe, PID: 1, SerialNumber: "SLAM-BOOT"}
+	d := Candidate{Product: testUSBProductID, VID: 0xcafe, PID: 1, SerialNumber: "SLAM-BOOT"}
 	tr := fake.New(transport.Info{Kind: transport.KindUSB, VID: d.VID, PID: d.PID, SerialNumber: d.SerialNumber})
 	tr.SetResponder(func(raw []byte) []fake.Step {
 		req, err := fwup.DecodeFrame(raw)
@@ -722,7 +722,7 @@ func (f failWriter) Write([]byte) (int, error) { return 0, f.err }
 func TestRTCMControlResetRecordingAndTelemetryMeta(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	fromPort := Candidate{Product: product.USBHost, Port: "fake-rtcm", SerialNumber: "ADP"}
+	fromPort := Candidate{Product: testSerialProductID, Port: "fake-rtcm", SerialNumber: "ADP"}
 	tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 115200})
 	tr.SetResponder(func(raw []byte) []fake.Step {
 		if req, err := dbg1.DecodeFrame(raw); err == nil {

@@ -12,15 +12,7 @@ export interface Feature {
     "dbg1"?: number;
 }
 
-export enum ID {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    SLAM = "slam",
-    USBHost = "usbhost",
-};
+export type ID = string;
 
 export enum Mode {
     /**

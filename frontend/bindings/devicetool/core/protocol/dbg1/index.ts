@@ -7,14 +7,6 @@ export {
 } from "./models.js";
 
 export type {
-    BatteryStatus,
-    BqIdentity,
-    ChargeControl,
-    ChargerConfig,
-    ChargerStatus,
     ConfigEntry,
-    DriverInfo,
-    HelloInfo,
-    PdStatus,
-    VIDPID
+    HelloInfo
 } from "./models.js";

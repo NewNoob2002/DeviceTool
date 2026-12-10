@@ -12,12 +12,13 @@ import (
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
+	"devicetool/products/slam"
 )
 
 type fakeBootBackend struct{}
 
 func (fakeBootBackend) Discover(context.Context) ([]core.Candidate, error) {
-	return []core.Candidate{{Product: product.SLAM, Mode: product.ModeBoot}}, nil
+	return []core.Candidate{{Product: slam.ID, Mode: product.ModeBoot}}, nil
 }
 
 func (fakeBootBackend) Open(context.Context, core.Candidate, framing.Kind, int) (transport.Transport, error) {

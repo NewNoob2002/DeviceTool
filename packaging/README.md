@@ -1,6 +1,6 @@
 # DeviceTool 便携包
 
-`devicetool-desktop` 是桌面端，`devtool` 是命令行工具。`catalog.json` 随包提供，两个程序均使用构建时内置的同一份产品描述。`VERSION` 记录包版本。下载后先验证归档旁的 SHA-256 文件，解压后可用包内 `SHA256SUMS` 核对各文件。
+`devicetool-desktop` 是桌面端，`devtool` 是命令行工具。`catalog.json` 随包提供，由宿主机上的 `devtool catalog` 导出两个程序共同注册的产品描述。`VERSION` 记录包版本。下载后先验证归档旁的 SHA-256 文件，解压后可用包内 `SHA256SUMS` 核对各文件。
 
 ## Windows x64
 

@@ -165,7 +165,8 @@ func (s *Service) Snapshot() State {
 }
 
 func key(c core.Candidate) string {
-	if c.Product == product.USBHost {
+	descriptor, _ := c.Descriptor()
+	if descriptor.SerialLink() {
 		return "serial:" + c.Port
 	}
 	if c.SerialNumber != "" {
@@ -249,7 +250,11 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 	defer cancel()
 	opts := core.ConnectOptions{BaudRate: baud, CatchBootWindow: catchBoot}
 	var tracker *baudProbeTracker
-	if candidate.Product == product.USBHost && (catchBoot || baud == 0) {
+	descriptor, err := candidate.Descriptor()
+	if err != nil {
+		return err
+	}
+	if descriptor.SerialLink() && (catchBoot || baud == 0) {
 		tracker = s.newBaudProbeTracker(candidateKey, candidate.Port)
 		if catchBoot {
 			tracker.startBootWindow()
@@ -322,7 +327,7 @@ func (s *Service) ResumeReceive() error {
 
 func (s *Service) attach(conn *core.Connection) {
 	d := conn.Device()
-	descriptor, _ := product.Lookup(d.Candidate.Product)
+	descriptor := conn.Descriptor()
 	sub := conn.Subscribe(s.ctx, 256)
 	s.mu.Lock()
 	s.conn = conn

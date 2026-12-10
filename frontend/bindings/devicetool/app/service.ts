@@ -11,6 +11,9 @@ import * as product$0 from "../core/product/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as dbg1$0 from "../core/protocol/dbg1/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as usbhost$0 from "../products/usbhost/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -109,7 +112,7 @@ export function FetchTelemetry(): $CancellablePromise<$models.TelemetrySnapshot>
 /**
  * GetDriverList 读取 USBHost 固件编入的下游 USB 串口驱动列表（DBG1 0x43，需 bit 6）。
  */
-export function GetDriverList(): $CancellablePromise<dbg1$0.DriverInfo[] | null> {
+export function GetDriverList(): $CancellablePromise<usbhost$0.DriverInfo[] | null> {
     return $Call.ByID(2889318712);
 }
 

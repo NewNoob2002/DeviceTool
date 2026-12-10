@@ -48,7 +48,7 @@ func heartbeatReply(t *testing.T, raw []byte, mode product.Mode, serial string, 
 
 func connectHeartbeatTest(t *testing.T, open func() transport.Transport) *Service {
 	t.Helper()
-	candidate := core.Candidate{Product: product.USBHost, Port: "fake-uart"}
+	candidate := core.Candidate{Product: testSerialProductID, Port: "fake-uart"}
 	ctx, cancel := context.WithCancel(t.Context())
 	s := &Service{client: core.New(upgradeBackend{candidate: candidate, open: open}, nil), ctx: ctx, stop: cancel, guardDir: t.TempDir()}
 	t.Cleanup(func() { _ = s.ServiceShutdown() })

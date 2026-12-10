@@ -96,9 +96,9 @@ func TestConfigPageAndEventCodecs(t *testing.T) {
 func TestTLVDecodePreservesUnknown(t *testing.T) {
 	raw := []byte{
 		0x01, 4, 0x78, 0x56, 0x34, 0x12, // uptime_ms
-		0x20, 1, 1, // charger_pg
+		0x30, 1, 1, // update_manager_state
 		0xee, 3, 1, 2, 3, // unknown tag
-		0x11, 17, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, // bq_identity
+		0x11, 2, 4, 5, // 尚未注册的产品 tag
 	}
 	tlvs, err := DecodeTLVs(raw)
 	if err != nil {
@@ -116,8 +116,8 @@ func TestTLVDecodePreservesUnknown(t *testing.T) {
 	if rawBytes, ok := tlvs[2].Value.([]byte); !ok || !bytes.Equal(rawBytes, []byte{1, 2, 3}) {
 		t.Fatalf("tlv[2] = %#v", tlvs[2])
 	}
-	if id, ok := tlvs[3].Value.(BqIdentity); !ok || id.DeviceType != 0x0201 || id.ChemistryID != 0x1110 {
-		t.Fatalf("tlv[3] = %#v", tlvs[3])
+	if f := tlvs[3]; f.Name() != "tag_0x11" || !bytes.Equal(f.Value.([]byte), []byte{4, 5}) {
+		t.Fatalf("tlv[3] = %#v", f)
 	}
 }
 

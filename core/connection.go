@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -197,6 +198,13 @@ func (c *Connection) recordLogUptime(uptimeMs uint32) {
 	c.tel.UpdatedAt = time.Now()
 }
 
+// Descriptor 返回连接所使用的产品描述副本。
+func (c *Connection) Descriptor() product.Descriptor {
+	d := c.descriptor
+	d.Features = slices.Clone(d.Features)
+	return d
+}
+
 func (c *Connection) Device() Device {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -312,7 +320,7 @@ func (c *Connection) SetPassiveReceive(ctx context.Context, enabled bool) error 
 	}
 	defer c.end()
 	link := c.debug
-	if c.device.Candidate.Product == product.USBHost {
+	if c.descriptor.SerialLink() {
 		link = c.fw
 	}
 	if link == nil {

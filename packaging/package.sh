@@ -21,7 +21,8 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 package="$work/$name"
 mkdir "$package"
-cp VERSION packaging/README.md core/product/catalog.json "$package/"
+cp VERSION packaging/README.md "$package/"
+GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go run ./cmd/devtool catalog > "$package/catalog.json"
 
 fetch_libusb() {
     asset=$1

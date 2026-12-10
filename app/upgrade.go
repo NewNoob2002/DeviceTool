@@ -205,7 +205,7 @@ func (s *Service) Install() error {
 	if startedInApp {
 		s.advanceUpgradeStep(StepEnterRecovery, "INFO", i18nMessage("backend.upgrade.enterRecovery"))
 		connectMsg := i18nMessage("backend.upgrade.waitBootUsb")
-		if d.Candidate.Product == product.USBHost {
+		if s.conn.Descriptor().SerialLink() {
 			connectMsg = i18nMessage("backend.upgrade.waitBootSerial")
 		}
 		if err := s.switchModeWithHook(ctx, product.ModeBoot, func() {

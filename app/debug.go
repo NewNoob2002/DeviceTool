@@ -10,6 +10,8 @@ import (
 
 	"devicetool/core/product"
 	"devicetool/core/protocol/dbg1"
+	"devicetool/products/slam"    // TODO(P3): 产品遥测视图随前端页面注册表一起迁到 products/slam。
+	"devicetool/products/usbhost" // TODO(P3): 产品遥测视图随前端页面注册表一起迁到 products/usbhost。
 )
 
 // DebugState 描述当前 App 的 DBG1 流开关、维护解锁状态与核心运行摘要。
@@ -87,11 +89,11 @@ type TelemetrySnapshot struct {
 	// SLAM 字段
 	PowerProbeMask     uint8
 	HasPowerProbeMask  bool
-	BqIdentity         *dbg1.BqIdentity
-	Charger            *dbg1.ChargerStatus
-	ChargerConfig      *dbg1.ChargerConfig
-	ChargeControl      *dbg1.ChargeControl
-	PdStatus           *dbg1.PdStatus
+	BqIdentity         *slam.BqIdentity
+	Charger            *slam.ChargerStatus
+	ChargerConfig      *slam.ChargerConfig
+	ChargeControl      *slam.ChargeControl
+	PdStatus           *slam.PdStatus
 	ChargerPG          uint8
 	HasChargerPG       bool
 	ChargerInt         uint8
@@ -107,8 +109,8 @@ type TelemetrySnapshot struct {
 	// I2CFaultTrigger：SLAM 0x43，bit31..24/23..16 为触发总线故障的 START 失败地址与 int8 错误码，bit15..0 为其前一次失败。
 	I2CFaultTrigger    uint32
 	HasI2CFaultTrigger bool
-	Battery0B          *dbg1.BatteryStatus
-	Battery0C          *dbg1.BatteryStatus
+	Battery0B          *slam.BatteryStatus
+	Battery0C          *slam.BatteryStatus
 
 	UnknownTLVs []UnknownTLVView
 }
@@ -145,44 +147,44 @@ func decodeTelemetrySnapshot(fields []dbg1.TLV, at time.Time) TelemetrySnapshot 
 			if v, ok := f.Value.(uint32); ok {
 				snap.LoopCount, snap.HasLoopCount = v, true
 			}
-		case 0x10:
+		case slam.TagPowerProbeMask:
 			if v, ok := f.Value.(uint8); ok {
 				snap.PowerProbeMask, snap.HasPowerProbeMask = v, true
 			}
-		case 0x11:
-			if v, ok := f.Value.(dbg1.BqIdentity); ok {
+		case slam.TagBqIdentity:
+			if v, ok := f.Value.(slam.BqIdentity); ok {
 				cp := v
 				snap.BqIdentity = &cp
 			}
-		case 0x12:
-			if v, ok := f.Value.(dbg1.ChargerStatus); ok {
+		case slam.TagCharger:
+			if v, ok := f.Value.(slam.ChargerStatus); ok {
 				cp := v
 				snap.Charger = &cp
 			}
-		case 0x13:
-			if v, ok := f.Value.(dbg1.ChargerConfig); ok {
+		case slam.TagChargerConfig:
+			if v, ok := f.Value.(slam.ChargerConfig); ok {
 				cp := v
 				snap.ChargerConfig = &cp
 			}
-		case 0x14:
-			if v, ok := f.Value.(dbg1.ChargeControl); ok {
+		case slam.TagChargeControl:
+			if v, ok := f.Value.(slam.ChargeControl); ok {
 				cp := v
 				snap.ChargeControl = &cp
 			}
-		case 0x15:
-			if v, ok := f.Value.(dbg1.PdStatus); ok {
+		case slam.TagPdSource:
+			if v, ok := f.Value.(slam.PdStatus); ok {
 				cp := v
 				snap.PdStatus = &cp
 			}
-		case 0x20:
+		case slam.TagChargerPG:
 			if v, ok := f.Value.(uint8); ok {
 				snap.ChargerPG, snap.HasChargerPG = v, true
 			}
-		case 0x21:
+		case slam.TagChargerInt:
 			if v, ok := f.Value.(uint8); ok {
 				snap.ChargerInt, snap.HasChargerInt = v, true
 			}
-		case 0x22:
+		case slam.TagChargerChangeCount:
 			if v, ok := f.Value.(uint32); ok {
 				snap.ChargerChangeCount, snap.HasChargerChanges = v, true
 			}
@@ -206,22 +208,22 @@ func decodeTelemetrySnapshot(fields []dbg1.TLV, at time.Time) TelemetrySnapshot 
 			if v, ok := f.Value.(uint32); ok {
 				snap.I2CRecoveries, snap.HasI2CRecoveries = v, true
 			}
-		case 0x43:
+		case slam.TagI2CFaultTrigger:
 			if v, ok := f.Value.(uint32); ok {
 				snap.I2CFaultTrigger, snap.HasI2CFaultTrigger = v, true
 			}
-		case 0x50:
-			if v, ok := f.Value.(dbg1.BatteryStatus); ok {
+		case slam.TagBattery0B:
+			if v, ok := f.Value.(slam.BatteryStatus); ok {
 				cp := v
 				snap.Battery0B = &cp
 			}
-		case 0x51:
-			if v, ok := f.Value.(dbg1.BatteryStatus); ok {
+		case slam.TagBattery0C:
+			if v, ok := f.Value.(slam.BatteryStatus); ok {
 				cp := v
 				snap.Battery0C = &cp
 			}
-		case 0x60:
-			if v, ok := f.Value.(dbg1.USBPort); ok {
+		case usbhost.TagUSBPort:
+			if v, ok := f.Value.(usbhost.USBPort); ok {
 				snap.USBPort = &USBPortView{
 					VID:             v.VID,
 					PID:             v.PID,
@@ -230,14 +232,14 @@ func decodeTelemetrySnapshot(fields []dbg1.TLV, at time.Time) TelemetrySnapshot 
 					BulkInMaxPacket: v.BulkInMaxPacket,
 					HubPort:         v.HubPort,
 					DriverIndex:     v.DriverIndex,
-					DriverName:      dbg1.USBHostDriverName(v.DriverIndex),
+					DriverName:      usbhost.DriverName(v.DriverIndex),
 					Manufacturer:    v.Manufacturer,
 					Product:         v.Product,
 					Serial:          v.Serial,
 				}
 			}
-		case 0x61:
-			if v, ok := f.Value.(dbg1.BaudProbe); ok {
+		case usbhost.TagBaudProbe:
+			if v, ok := f.Value.(usbhost.BaudProbe); ok {
 				cands := make([]BaudProbeCandidateView, len(v.Candidates))
 				for i, c := range v.Candidates {
 					cands[i] = BaudProbeCandidateView{Baud: c.Baud, Result: uint8(c.Result)}
@@ -249,23 +251,23 @@ func decodeTelemetrySnapshot(fields []dbg1.TLV, at time.Time) TelemetrySnapshot 
 					Candidates: cands,
 				}
 			}
-		case 0x62:
+		case usbhost.TagRTCMRxBytes:
 			if v, ok := f.Value.(uint32); ok {
 				snap.RxToRingBytes, snap.HasForwardStats = v, true
 			}
-		case 0x63:
+		case usbhost.TagRTCMTxBytes:
 			if v, ok := f.Value.(uint32); ok {
 				snap.TxSentBytes, snap.HasForwardStats = v, true
 			}
-		case 0x64:
+		case usbhost.TagRTCMDropBytes:
 			if v, ok := f.Value.(uint32); ok {
 				snap.DropBytes, snap.HasForwardStats = v, true
 			}
-		case 0x65:
+		case usbhost.TagRTCMOverflowCount:
 			if v, ok := f.Value.(uint32); ok {
 				snap.OverflowCount, snap.HasForwardStats = v, true
 			}
-		case 0x66:
+		case usbhost.TagUSBErrors:
 			if v, ok := f.Value.(uint32); ok {
 				snap.USBErrors, snap.HasForwardStats = v, true
 			}
@@ -505,9 +507,14 @@ func (s *Service) SetDebugConfig(key uint16, value int32) (ConfigWriteResult, er
 	if err := s.requireDebugApp(dbg1.CapConfig); err != nil {
 		return ConfigWriteResult{}, err
 	}
+	id := s.conn.Device().Candidate.Product
+	p, ok := product.Lookup(id)
+	if !ok {
+		return ConfigWriteResult{}, fmt.Errorf("core: unknown product %q", id)
+	}
 	var payload []byte
-	if s.conn.Device().Candidate.Product == product.USBHost {
-		payload, err = dbg1.EncodeUSBHostConfigSet(key, value)
+	if encoder, ok := p.(product.DebugConfigEncoder); ok {
+		payload, err = encoder.EncodeDebugConfigSet(key, value)
 		if err != nil {
 			return ConfigWriteResult{}, err
 		}
@@ -520,13 +527,13 @@ func (s *Service) SetDebugConfig(key uint16, value int32) (ConfigWriteResult, er
 	if err != nil {
 		return ConfigWriteResult{}, err
 	}
-	res, err := dbg1.DecodeConfigSetResult(body)
+	res, err := usbhost.DecodeConfigSetResult(body)
 	if err != nil {
 		return ConfigWriteResult{}, err
 	}
 	warnBaud := false
 	for _, w := range res.Warnings {
-		if w.Tag == dbg1.TagBaudWarning && w.Value == dbg1.BaudWarningUSBExceedsUART {
+		if w.Tag == usbhost.TagBaudWarning && w.Value == usbhost.BaudWarningUSBExceedsUART {
 			warnBaud = true
 		}
 	}
@@ -562,7 +569,7 @@ func (s *Service) ResetDebugConfig() error {
 }
 
 // GetDriverList 读取 USBHost 固件编入的下游 USB 串口驱动列表（DBG1 0x43，需 bit 6）。
-func (s *Service) GetDriverList() ([]dbg1.DriverInfo, error) {
+func (s *Service) GetDriverList() ([]usbhost.DriverInfo, error) {
 	end, err := s.begin(i18nMessage("backend.busy.debugReadDrivers"))
 	if err != nil {
 		return nil, err
@@ -573,13 +580,13 @@ func (s *Service) GetDriverList() ([]dbg1.DriverInfo, error) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
 	defer cancel()
-	var list []dbg1.DriverInfo
+	var list []usbhost.DriverInfo
 	for index := uint8(0); ; index++ {
-		body, err := s.callDBG1(ctx, dbg1.CmdDriverList, dbg1.EncodeDriverList(index))
+		body, err := s.callDBG1(ctx, dbg1.CmdDriverList, usbhost.EncodeDriverList(index))
 		if err != nil {
 			return nil, err
 		}
-		info, err := dbg1.DecodeDriverInfo(body)
+		info, err := usbhost.DecodeDriverInfo(body)
 		if err != nil {
 			return nil, err
 		}

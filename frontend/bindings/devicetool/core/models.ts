@@ -18,7 +18,7 @@ export interface Candidate {
     "Mode": product$0.Mode;
 
     /**
-     * SLAM USB 序列号或 USBHost 转接器 USB 序列号
+     * USB 设备或串口转接器的 USB 序列号
      */
     "SerialNumber": string;
     "Port": string;
