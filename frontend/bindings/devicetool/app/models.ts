@@ -22,9 +22,6 @@ import * as session$0 from "../core/session/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as transport$0 from "../core/transport/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as slam$0 from "../products/slam/models.js";
 
 /**
  * AdminKeyInfo 为加载本地管理员私钥后的摘要信息。
@@ -42,24 +39,6 @@ export interface AdminState {
     "Authenticated": boolean;
     "KeyFileName": string;
     "KeyFingerprint": string;
-}
-
-/**
- * BaudProbeCandidateView 为 USBHost TLV 0x61 的单个候选波特率结果。
- */
-export interface BaudProbeCandidateView {
-    "Baud": number;
-    "Result": number;
-}
-
-/**
- * BaudProbeView 为 USBHost 遥测 TLV 0x61 的 USB 侧波特率探测状态。
- */
-export interface BaudProbeView {
-    "Mode": number;
-    "State": number;
-    "Baud": number;
-    "Candidates": BaudProbeCandidateView[] | null;
 }
 
 export interface Candidate {
@@ -86,12 +65,12 @@ export interface Candidate {
 }
 
 /**
- * ConfigWriteResult 描述 DBG1 CONFIG_SET 响应（含 USBHost 波特率超限警告 TLV 0x67）。
+ * ConfigWriteResult 描述 DBG1 CONFIG_SET 响应及产品告警码。
  */
 export interface ConfigWriteResult {
     "Key": number;
     "StoredValue": number;
-    "BaudWarningUSBExceedsUART": boolean;
+    "Warnings": string[] | null;
 }
 
 /**
@@ -121,6 +100,8 @@ export interface Device {
     "DBG1": dbg1$0.HelloInfo;
     "DebugError": string;
     "Key": string;
+    "ProductName": string;
+    "Descriptor": product$0.Descriptor;
     "CanReboot": boolean;
     "Features": product$0.Feature[] | null;
     "Available": product$0.Feature[] | null;
@@ -214,7 +195,7 @@ export interface RTCMTypeRow {
 }
 
 /**
- * RegisterReadResult 描述 SLAM REG_READ 只读寄存器结果。
+ * RegisterReadResult 描述 DBG1 REG_READ 只读寄存器结果。
  */
 export interface RegisterReadResult {
     "Device": number;
@@ -295,14 +276,10 @@ export interface State {
 }
 
 /**
- * TelemetrySnapshot 为同时适配 USBHost 与 SLAM 的完整遥测快照。
+ * TelemetrySnapshot 汇集通用遥测字段和当前产品的专用视图。
  */
 export interface TelemetrySnapshot {
     "UpdatedAtUnixMs": number;
-
-    /**
-     * 公共字段
-     */
     "UptimeMs": number;
     "HasUptime": boolean;
     "LoopCount": number;
@@ -311,67 +288,14 @@ export interface TelemetrySnapshot {
     "HasDebugEventsDropped": boolean;
     "LastResetCause": number;
     "HasLastResetCause": boolean;
-
-    /**
-     * USBHost 字段
-     */
-    "USBPort": USBPortView | null;
-    "BaudProbe": BaudProbeView | null;
-    "RxToRingBytes": number;
-    "TxSentBytes": number;
-    "DropBytes": number;
-    "OverflowCount": number;
-    "USBErrors": number;
-    "HasForwardStats": boolean;
-
-    /**
-     * SLAM 字段
-     */
-    "PowerProbeMask": number;
-    "HasPowerProbeMask": boolean;
-    "BqIdentity": slam$0.BqIdentity | null;
-    "Charger": slam$0.ChargerStatus | null;
-    "ChargerConfig": slam$0.ChargerConfig | null;
-    "ChargeControl": slam$0.ChargeControl | null;
-    "PdStatus": slam$0.PdStatus | null;
-    "ChargerPG": number;
-    "HasChargerPG": boolean;
-    "ChargerInt": number;
-    "HasChargerInt": boolean;
-    "ChargerChangeCount": number;
-    "HasChargerChanges": boolean;
     "UpdateManagerState": number;
     "HasUpdateState": boolean;
     "USBUpdateErrors": number;
     "HasUSBUpdateErrors": boolean;
     "I2CRecoveries": number;
     "HasI2CRecoveries": boolean;
-
-    /**
-     * I2CFaultTrigger：SLAM 0x43，bit31..24/23..16 为触发总线故障的 START 失败地址与 int8 错误码，bit15..0 为其前一次失败。
-     */
-    "I2CFaultTrigger": number;
-    "HasI2CFaultTrigger": boolean;
-    "Battery0B": slam$0.BatteryStatus | null;
-    "Battery0C": slam$0.BatteryStatus | null;
+    "Product": any;
     "UnknownTLVs": UnknownTLVView[] | null;
-}
-
-/**
- * USBPortView 为 USBHost 遥测 TLV 0x60 的可读结构。
- */
-export interface USBPortView {
-    "VID": number;
-    "PID": number;
-    "DeviceVersion": number;
-    "ChipVersion": number;
-    "BulkInMaxPacket": number;
-    "HubPort": number;
-    "DriverIndex": number;
-    "DriverName": string;
-    "Manufacturer": string;
-    "Product": string;
-    "Serial": string;
 }
 
 /**

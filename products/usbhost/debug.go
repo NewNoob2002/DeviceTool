@@ -2,11 +2,13 @@
 package usbhost
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
 	"unicode/utf8"
 
+	"devicetool/core/product"
 	"devicetool/core/protocol/dbg1"
 )
 
@@ -174,8 +176,9 @@ type ConfigSetResult struct {
 
 // DecodeConfigSetResult 兼容原有四字节成功体以及带扩展警告的 USBHost 成功体。
 func DecodeConfigSetResult(body []byte) (ConfigSetResult, error) {
-	if len(body) < 4 {
-		return ConfigSetResult{}, fmt.Errorf("%w: truncated CONFIG_SET value", dbg1.ErrInvalidPayload)
+	storedValue, err := dbg1.DecodeConfigSetValue(body)
+	if err != nil {
+		return ConfigSetResult{}, err
 	}
 	warnings, err := dbg1.DecodeTLVsWith(body[4:], func(tag uint8, v []byte) (any, error) {
 		if tag != TagBaudWarning {
@@ -186,7 +189,7 @@ func DecodeConfigSetResult(body []byte) (ConfigSetResult, error) {
 	if err != nil {
 		return ConfigSetResult{}, err
 	}
-	return ConfigSetResult{StoredValue: int32(binary.LittleEndian.Uint32(body)), Warnings: warnings}, nil
+	return ConfigSetResult{StoredValue: storedValue, Warnings: warnings}, nil
 }
 
 func decodeBaudWarning(v []byte) (any, error) {
@@ -268,4 +271,156 @@ func DriverName(index uint8) string {
 		return names[index]
 	}
 	return fmt.Sprintf("driver_%d", index)
+}
+
+// USBPortView 为 USBHost 遥测 TLV 0x60 的可读结构。
+type USBPortView struct {
+	VID             uint16
+	PID             uint16
+	DeviceVersion   uint16
+	ChipVersion     uint16
+	BulkInMaxPacket uint16
+	HubPort         uint8
+	DriverIndex     uint8
+	DriverName      string
+	Manufacturer    string
+	Product         string
+	Serial          string
+}
+
+// BaudProbeCandidateView 为 USBHost TLV 0x61 的单个候选波特率结果。
+type BaudProbeCandidateView struct {
+	Baud   uint32
+	Result uint8
+}
+
+// BaudProbeView 为 USBHost 遥测 TLV 0x61 的 USB 侧波特率探测状态。
+type BaudProbeView struct {
+	Mode       uint8
+	State      uint8
+	Baud       uint32
+	Candidates []BaudProbeCandidateView
+}
+
+// TelemetryView 为前端提供产品专用遥测快照。
+type TelemetryView struct {
+	USBPort         *USBPortView
+	BaudProbe       *BaudProbeView
+	RxToRingBytes   uint32
+	TxSentBytes     uint32
+	DropBytes       uint32
+	OverflowCount   uint32
+	USBErrors       uint32
+	HasForwardStats bool
+}
+
+func (profile) BuildTelemetrySnapshot(fields []dbg1.TLV) (any, []dbg1.TLV) {
+	var view TelemetryView
+	var remaining []dbg1.TLV
+	for _, f := range fields {
+		switch f.Tag {
+		case TagUSBPort:
+			if v, ok := f.Value.(USBPort); ok {
+				view.USBPort = &USBPortView{
+					VID:             v.VID,
+					PID:             v.PID,
+					DeviceVersion:   v.DeviceVersion,
+					ChipVersion:     v.ChipVersion,
+					BulkInMaxPacket: v.BulkInMaxPacket,
+					HubPort:         v.HubPort,
+					DriverIndex:     v.DriverIndex,
+					DriverName:      DriverName(v.DriverIndex),
+					Manufacturer:    v.Manufacturer,
+					Product:         v.Product,
+					Serial:          v.Serial,
+				}
+				continue
+			}
+		case TagBaudProbe:
+			if v, ok := f.Value.(BaudProbe); ok {
+				cands := make([]BaudProbeCandidateView, len(v.Candidates))
+				for i, c := range v.Candidates {
+					cands[i] = BaudProbeCandidateView{Baud: c.Baud, Result: uint8(c.Result)}
+				}
+				view.BaudProbe = &BaudProbeView{
+					Mode:       uint8(v.Mode),
+					State:      uint8(v.State),
+					Baud:       v.Baud,
+					Candidates: cands,
+				}
+				continue
+			}
+		case TagRTCMRxBytes:
+			if v, ok := f.Value.(uint32); ok {
+				view.RxToRingBytes, view.HasForwardStats = v, true
+				continue
+			}
+		case TagRTCMTxBytes:
+			if v, ok := f.Value.(uint32); ok {
+				view.TxSentBytes, view.HasForwardStats = v, true
+				continue
+			}
+		case TagRTCMDropBytes:
+			if v, ok := f.Value.(uint32); ok {
+				view.DropBytes, view.HasForwardStats = v, true
+				continue
+			}
+		case TagRTCMOverflowCount:
+			if v, ok := f.Value.(uint32); ok {
+				view.OverflowCount, view.HasForwardStats = v, true
+				continue
+			}
+		case TagUSBErrors:
+			if v, ok := f.Value.(uint32); ok {
+				view.USBErrors, view.HasForwardStats = v, true
+				continue
+			}
+		}
+		remaining = append(remaining, f)
+	}
+	return &view, remaining
+}
+
+func (profile) DecodeDebugConfigSetResult(body []byte) (int32, []string, error) {
+	result, err := DecodeConfigSetResult(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	for _, warning := range result.Warnings {
+		if warning.Tag == TagBaudWarning && warning.Value == BaudWarningUSBExceedsUART {
+			return result.StoredValue, []string{"baud_usb_exceeds_uart"}, nil
+		}
+	}
+	return result.StoredValue, nil, nil
+}
+
+func (profile) DebugActionInfo(action string) (product.ActionInfo, bool) {
+	if action != "driver_list" {
+		return product.ActionInfo{}, false
+	}
+	return product.ActionInfo{
+		BusyMessageKey: "backend.busy.debugReadDrivers",
+		RequiredDBG1:   dbg1.CapDriverList,
+	}, true
+}
+
+func (profile) HandleAction(ctx context.Context, action string, _ map[string]any, callDBG1 product.DebugRequester) (any, error) {
+	if action != "driver_list" {
+		return nil, fmt.Errorf("unsupported action %q", action)
+	}
+	var list []DriverInfo
+	for index := uint8(0); ; index++ {
+		body, err := callDBG1(ctx, dbg1.CmdDriverList, EncodeDriverList(index))
+		if err != nil {
+			return nil, err
+		}
+		info, err := DecodeDriverInfo(body)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, info)
+		if index+1 >= info.Total {
+			return list, nil
+		}
+	}
 }

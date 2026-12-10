@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,8 @@ import (
 	"devicetool/core/rtcm"
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
-	"devicetool/products/usbhost" // TODO(P3): 产品遥测视图随前端页面注册表一起迁到 products/usbhost。
+	"devicetool/products/slam"
+	"devicetool/products/usbhost"
 )
 
 const testAdminPEM = `-----BEGIN PRIVATE KEY-----
@@ -300,6 +302,7 @@ func TestUSBHostDebugAndRTCMFlow(t *testing.T) {
 						0x64, 4, 0, 0, 0, 0,
 						0x65, 4, 2, 0, 0, 0,
 						0x66, 4, 1, 0, 0, 0,
+						0x10, 1, 0xab, // 属于其他产品的 tag 仍应保留为未知字段。
 					}
 					return makeDBG1Reply(t, req, dbg1.StatusOK, body)
 				case dbg1.CmdUnlock:
@@ -375,16 +378,24 @@ func TestUSBHostDebugAndRTCMFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tel.UptimeMs != 5000 || tel.DebugEventsDropped != 3 || tel.OverflowCount != 2 || tel.USBPort == nil || tel.USBPort.DriverName != "ch34x" || tel.BaudProbe == nil || tel.BaudProbe.Baud != 115200 {
+	view, ok := tel.Product.(*usbhost.TelemetryView)
+	if !ok || tel.UptimeMs != 5000 || tel.DebugEventsDropped != 3 || view.OverflowCount != 2 || view.USBPort == nil || view.USBPort.DriverName != "ch34x" || view.BaudProbe == nil || view.BaudProbe.Baud != 115200 {
 		t.Fatalf("unexpected telemetry: %+v", tel)
+	}
+	if !slices.Equal(tel.UnknownTLVs, []UnknownTLVView{{Tag: 0x10, Hex: "AB"}}) {
+		t.Fatalf("unexpected unknown TLVs: %+v", tel.UnknownTLVs)
+	}
+	if device := s.Snapshot().Device; device.ProductName != "USBHost" || device.Descriptor.Transport.Kind != transport.KindSerial {
+		t.Fatalf("unexpected device descriptor: %+v", device)
 	}
 	if dbg := s.Snapshot().Debug; !dbg.HasDeviceUptime || dbg.DeviceUptimeMs != 5000 || !dbg.HasFirmwareDropped || dbg.FirmwareEventsDropped != 3 {
 		t.Fatalf("Debug state not synced: %+v", dbg)
 	}
 
 	// 2. 驱动列表、流开关、解锁、配置（含 0x67 警告）、清零、重探测。
-	drivers, err := s.GetDriverList()
-	if err != nil || len(drivers) != 2 || drivers[0].Name != "ch34x" || drivers[1].Name != "cdc_acm" {
+	result, err := s.InvokeProductAction("driver_list", nil)
+	drivers, ok := result.([]usbhost.DriverInfo)
+	if err != nil || !ok || len(drivers) != 2 || drivers[0].Name != "ch34x" || drivers[1].Name != "cdc_acm" {
 		t.Fatalf("drivers = %+v, %v", drivers, err)
 	}
 	if err := s.SetDebugStream(500, true, true); err != nil {
@@ -397,7 +408,7 @@ func TestUSBHostDebugAndRTCMFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgRes, err := s.SetDebugConfig(usbhost.KeyUSBBaud, 460800)
-	if err != nil || !cfgRes.BaudWarningUSBExceedsUART || cfgRes.StoredValue != 460800 {
+	if err != nil || !slices.Equal(cfgRes.Warnings, []string{"baud_usb_exceeds_uart"}) || cfgRes.StoredValue != 460800 {
 		t.Fatalf("SetDebugConfig = %+v, %v", cfgRes, err)
 	}
 	if err := s.ResetDebugConfig(); err != nil || !resetCfg {
@@ -534,6 +545,8 @@ func TestSLAMDebugTelemetryConfigAndRegistersFlow(t *testing.T) {
 			copy(entry[22:], name)
 			body := append([]byte{1, 1}, entry...)
 			return makeDBG1Reply(t, req, dbg1.StatusOK, body)
+		case dbg1.CmdConfigSet:
+			return makeDBG1Reply(t, req, dbg1.StatusOK, req.Payload[2:])
 		case dbg1.CmdRegRead:
 			n := int(req.Payload[2])
 			out := make([]byte, n)
@@ -558,12 +571,20 @@ func TestSLAMDebugTelemetryConfigAndRegistersFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tel.PowerProbeMask != 0x0f || tel.Battery0B == nil || tel.Battery0B.VoltageMv != 7800 || tel.Charger == nil || tel.DebugEventsDropped != 5 || tel.I2CRecoveries != 1 {
+	view, ok := tel.Product.(*slam.TelemetryView)
+	if !ok || view.PowerProbeMask != 0x0f || view.Battery0B == nil || view.Battery0B.VoltageMv != 7800 || view.Charger == nil || tel.DebugEventsDropped != 5 || tel.I2CRecoveries != 1 {
 		t.Fatalf("unexpected SLAM telemetry: %+v", tel)
 	}
 	cfgs, err := s.ListDebugConfig()
 	if err != nil || len(cfgs) != 1 || cfgs[0].Name != "charge_enable" {
 		t.Fatalf("ListDebugConfig = %+v, %v", cfgs, err)
+	}
+	cfgRes, err := s.SetDebugConfig(1, 0)
+	if err != nil || cfgRes.StoredValue != 0 || len(cfgRes.Warnings) != 0 {
+		t.Fatalf("SetDebugConfig = %+v, %v", cfgRes, err)
+	}
+	if _, err := s.InvokeProductAction("driver_list", nil); err == nil || !strings.Contains(err.Error(), "backend.debug.actionUnsupported") {
+		t.Fatalf("InvokeProductAction for unsupported product: %v", err)
 	}
 	regs, err := s.ReadDebugRegisters(0, 0x10, 4)
 	if err != nil || len(regs.Bytes) != 4 || regs.Bytes[0] != 0xA0 || regs.Bytes[3] != 0xA3 {
@@ -575,5 +596,23 @@ func TestSLAMDebugTelemetryConfigAndRegistersFlow(t *testing.T) {
 	// Verify hex helper sanity
 	if hex.EncodeToString([]byte{0xA0}) != "a0" {
 		t.Fatal("hex sanity")
+	}
+}
+
+func TestProducts(t *testing.T) {
+	descriptors := (&Service{}).Products()
+	for _, p := range []struct {
+		id   product.ID
+		name string
+		kind transport.Kind
+	}{
+		{slam.ID, "SLAM", transport.KindUSB},
+		{usbhost.ID, "USBHost", transport.KindSerial},
+	} {
+		if !slices.ContainsFunc(descriptors, func(d product.Descriptor) bool {
+			return d.ID == p.id && d.Name == p.name && d.Transport.Kind == p.kind
+		}) {
+			t.Errorf("missing product descriptor for %s: %+v", p.id, descriptors)
+		}
 	}
 }

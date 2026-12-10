@@ -26,10 +26,12 @@ func init() { application.RegisterEvent[bool](changedEvent) }
 
 type Device struct {
 	core.Device
-	Key       string
-	CanReboot bool
-	Features  []product.Feature
-	Available []product.Feature
+	Key         string
+	ProductName string
+	Descriptor  product.Descriptor
+	CanReboot   bool
+	Features    []product.Feature
+	Available   []product.Feature
 }
 
 type State struct {
@@ -148,6 +150,16 @@ func (s *Service) ServiceShutdown() error {
 		<-s.heartbeatDone
 	}
 	return errors.Join(s.closeRTCMRecording(), s.stopLogs(), s.detach())
+}
+
+// Products 返回所有已注册产品的描述，供界面展示连接入口。
+func (s *Service) Products() []product.Descriptor {
+	all := product.All()
+	descriptors := make([]product.Descriptor, 0, len(all))
+	for _, p := range all {
+		descriptors = append(descriptors, p.Descriptor())
+	}
+	return descriptors
 }
 
 func (s *Service) Snapshot() State {
@@ -331,7 +343,7 @@ func (s *Service) attach(conn *core.Connection) {
 	s.conn = conn
 	s.reconnectFrom = &d
 	s.state.Device = &Device{Device: d, Key: key(d.Candidate), CanReboot: d.FWUP.HasCapability(fwup.CapReboot),
-		Features: descriptor.Features, Available: d.VisibleFeatures()}
+		ProductName: descriptor.Name, Descriptor: descriptor, Features: descriptor.Features, Available: d.VisibleFeatures()}
 	s.state.ReceiveError = ""
 	s.state.LogStreaming = false
 	s.state.Slots = nil

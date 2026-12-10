@@ -141,7 +141,9 @@ var plainMessages = map[string]string{
 	"backend.debug.appRequired":                 "Debug 功能仅在 App 模式下可用",
 	"backend.debug.capabilityRequired":          "当前固件未声明所需 DBG1 能力位（{capability}）",
 	"backend.debug.configSaved":                 "配置 key={key} 已保存（值={value}）",
-	"backend.debug.configSavedWithWarning":      "配置 key={key} 已保存（值={value}），设备返回吞吐告警 TLV 0x67（usb.baud > uart.baud）",
+	"backend.busy.productAction":                "正在执行产品操作",
+	"backend.debug.actionUnsupported":           "当前产品不支持操作 {action}",
+	"backend.debug.configSavedWithWarning":      "配置 key={key} 已保存（值={value}），{warning}",
 	"backend.debug.countersReset":               "已清零设备转发/错误统计计数",
 	"backend.debug.defaultsRestored":            "已恢复默认配置",
 	"backend.debug.provisionRequired":           "设备序列号为空，请先在 Boot Recovery 完成产测配置",
@@ -163,7 +165,7 @@ var plainMessages = map[string]string{
 	"backend.provision.conflict":                "设备已配置（序列号={serial}，硬件版本={hardware}，PID={pid}），Boot 只允许写入一次且禁止覆盖",
 	"backend.provision.hardwareVersionFormat":   "硬件版本必须为 1..16 位 ASCII 字母、数字或 '.'",
 	"backend.provision.serialFormat":            "设备序列号必须为 1..32 位 ASCII 字母或数字",
-	"backend.provision.slamPIDRange":            "SLAM 应用 PID 必须在 0x0002..0x00FF 范围内",
+	"backend.provision.pidRange":                "{name} 应用 PID 必须在 {min}..{max} 范围内",
 	"backend.provision.written":                 "已写入产品配置：{serial} / {hardware} / {pid}",
 	"backend.reconnect.capabilityRequired":      "当前固件未声明 REBOOT 能力",
 	"backend.reconnect.noSerial":                "设备没有可核对的序列号",
@@ -209,4 +211,6 @@ var plainMessages = map[string]string{
 	"backend.upgrade.started":                   "开始升级：{before} → {target}",
 	"backend.upgrade.targetVerified":            "已核对设备序列号与目标 App 版本。",
 	"backend.upgrade.verifyPrevious":            "请先核对前一次升级结果",
+
+	"backend.debug.configWarning.baud_usb_exceeds_uart": "设备返回吞吐告警 TLV 0x67（usb.baud > uart.baud）",
 }

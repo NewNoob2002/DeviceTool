@@ -42,13 +42,20 @@ func (s *Service) Provision(deviceSerial, hardwareVersion string, applicationPID
 	if !fwup.ValidHardwareVersion(hardwareVersion) {
 		return ProvisionResult{}, i18nError("backend.provision.hardwareVersionFormat")
 	}
+	descriptor := s.conn.Descriptor()
 	if applicationPID == 0 {
 		applicationPID = 0x0002
+		if descriptor.ModeSource == product.ModeFromUSBPID {
+			applicationPID = descriptor.Transport.AppPIDMin
+		}
 	}
-	descriptor := s.conn.Descriptor()
 	if descriptor.ModeSource == product.ModeFromUSBPID &&
 		(applicationPID < descriptor.Transport.AppPIDMin || applicationPID > descriptor.Transport.AppPIDMax) {
-		return ProvisionResult{}, i18nError("backend.provision.slamPIDRange")
+		return ProvisionResult{}, i18nError("backend.provision.pidRange", messageArgs{
+			"name": descriptor.Name,
+			"min":  fmt.Sprintf("0x%04X", descriptor.Transport.AppPIDMin),
+			"max":  fmt.Sprintf("0x%04X", descriptor.Transport.AppPIDMax),
+		})
 	}
 
 	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)

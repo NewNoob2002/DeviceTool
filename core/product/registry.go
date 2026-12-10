@@ -1,6 +1,7 @@
 package product
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sync"
@@ -17,6 +18,29 @@ type Product interface {
 
 type DebugConfigEncoder interface {
 	EncodeDebugConfigSet(key uint16, value int32) ([]byte, error)
+}
+
+// DebugConfigResultDecoder 解码 DBG1 CONFIG_SET 响应体及产品自定义告警码。
+type DebugConfigResultDecoder interface {
+	DecodeDebugConfigSetResult(body []byte) (storedValue int32, warnings []string, err error)
+}
+
+// TelemetrySnapshotBuilder 将产品专用遥测 TLV 转为前端视图，并返回未消费的 TLV。
+type TelemetrySnapshotBuilder interface {
+	BuildTelemetrySnapshot(fields []dbg1.TLV) (view any, remaining []dbg1.TLV)
+}
+
+type DebugRequester func(ctx context.Context, cmd dbg1.Command, payload []byte) ([]byte, error)
+
+type ActionInfo struct {
+	BusyMessageKey string
+	RequiredDBG1   uint32
+}
+
+// ActionHandler 声明并执行产品专用的维护或调试操作。
+type ActionHandler interface {
+	DebugActionInfo(action string) (ActionInfo, bool)
+	HandleAction(ctx context.Context, action string, args map[string]any, callDBG1 DebugRequester) (any, error)
 }
 
 type DebugConfigCatalog interface {

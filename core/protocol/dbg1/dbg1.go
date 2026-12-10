@@ -473,6 +473,14 @@ func EncodeConfigSet(key uint16, value int32) []byte {
 	return out
 }
 
+// DecodeConfigSetValue 解码 CONFIG_SET 响应开头的 4 字节存储值。
+func DecodeConfigSetValue(body []byte) (int32, error) {
+	if len(body) < 4 {
+		return 0, fmt.Errorf("%w: truncated CONFIG_SET value", ErrInvalidPayload)
+	}
+	return int32(binary.LittleEndian.Uint32(body)), nil
+}
+
 // ValueType 表示配置项值类型。
 type ValueType uint8
 

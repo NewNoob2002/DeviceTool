@@ -314,6 +314,7 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	if !descriptor.SupportsFWUP() && conn.debug == nil {
 		return nil, fmt.Errorf("%w: %q requires DBG1", ErrProductMismatch, descriptor.ID)
 	}
+	conn.profile = resolved
 	conn.descriptor = descriptor
 	conn.tags = product.TagTableFor(resolved)
 	link.SetTagTable(conn.tags)

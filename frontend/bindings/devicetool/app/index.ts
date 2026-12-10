@@ -13,8 +13,6 @@ export {
 export type {
     AdminKeyInfo,
     AdminState,
-    BaudProbeCandidateView,
-    BaudProbeView,
     Candidate,
     ConfigWriteResult,
     DebugState,
@@ -34,7 +32,6 @@ export type {
     SlotView,
     State,
     TelemetrySnapshot,
-    USBPortView,
     UnknownTLVView,
     UnlockResult,
     UpgradeLogEntry,

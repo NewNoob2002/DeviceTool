@@ -180,11 +180,15 @@ func (s *Service) StartRTCMRecording() (bool, error) {
 	if conn.Device().Mode != product.ModeApp {
 		return false, i18nError("backend.rtcm.recordAppRequired")
 	}
+	name := conn.Descriptor().Name
+	if name == "" {
+		name = "DeviceTool"
+	}
 	title, filter := s.dialogLabels("录制原始 RTCM3 字节流", "RTCM3 原始流", "Record the raw RTCM3 byte stream", "Raw RTCM3 stream")
 	desktop := application.Get()
 	path, err := desktop.Dialog.SaveFile().AttachToWindow(desktop.Window.Current()).
 		SetMessage(title).
-		SetFilename("USBHost-"+time.Now().Format("20060102-150405")+".rtcm3").
+		SetFilename(name+"-"+time.Now().Format("20060102-150405")+".rtcm3").
 		AddFilter(filter, "*.rtcm3").
 		PromptForSingleSelection()
 	if path == "" || err != nil {

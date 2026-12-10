@@ -66,6 +66,7 @@ func (s *Subscription) Close()          { s.cancel() }
 // Connection 持有活跃设备会话、事件订阅、遥测摘要及 RTCM 统计与录制状态。
 type Connection struct {
 	device     Device
+	profile    product.Product
 	descriptor product.Descriptor
 	tags       *dbg1.TagTable
 	fw         *session.Session
@@ -199,6 +200,9 @@ func (c *Connection) recordLogUptime(uptimeMs uint32) {
 	c.tel.HasUptime = true
 	c.tel.UpdatedAt = time.Now()
 }
+
+// Product 返回连接时匹配的产品实现。
+func (c *Connection) Product() product.Product { return c.profile }
 
 // Descriptor 返回连接所使用的产品描述副本。
 func (c *Connection) Descriptor() product.Descriptor {

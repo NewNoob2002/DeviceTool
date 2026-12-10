@@ -197,3 +197,96 @@ func decodeBatteryStatus(tag uint8) func([]byte) (any, error) {
 		}, nil
 	}
 }
+
+// TelemetryView 为前端提供产品专用遥测快照。
+type TelemetryView struct {
+	PowerProbeMask     uint8
+	HasPowerProbeMask  bool
+	BqIdentity         *BqIdentity
+	Charger            *ChargerStatus
+	ChargerConfig      *ChargerConfig
+	ChargeControl      *ChargeControl
+	PdStatus           *PdStatus
+	ChargerPG          uint8
+	HasChargerPG       bool
+	ChargerInt         uint8
+	HasChargerInt      bool
+	ChargerChangeCount uint32
+	HasChargerChanges  bool
+	// I2CFaultTrigger：SLAM 0x43，bit31..24/23..16 为触发总线故障的 START 失败地址与 int8 错误码，bit15..0 为其前一次失败。
+	I2CFaultTrigger    uint32
+	HasI2CFaultTrigger bool
+	Battery0B          *BatteryStatus
+	Battery0C          *BatteryStatus
+}
+
+func (profile) BuildTelemetrySnapshot(fields []dbg1.TLV) (any, []dbg1.TLV) {
+	var view TelemetryView
+	var remaining []dbg1.TLV
+	for _, f := range fields {
+		switch f.Tag {
+		case TagPowerProbeMask:
+			if v, ok := f.Value.(uint8); ok {
+				view.PowerProbeMask, view.HasPowerProbeMask = v, true
+				continue
+			}
+		case TagBqIdentity:
+			if v, ok := f.Value.(BqIdentity); ok {
+				view.BqIdentity = &v
+				continue
+			}
+		case TagCharger:
+			if v, ok := f.Value.(ChargerStatus); ok {
+				view.Charger = &v
+				continue
+			}
+		case TagChargerConfig:
+			if v, ok := f.Value.(ChargerConfig); ok {
+				view.ChargerConfig = &v
+				continue
+			}
+		case TagChargeControl:
+			if v, ok := f.Value.(ChargeControl); ok {
+				view.ChargeControl = &v
+				continue
+			}
+		case TagPdSource:
+			if v, ok := f.Value.(PdStatus); ok {
+				view.PdStatus = &v
+				continue
+			}
+		case TagChargerPG:
+			if v, ok := f.Value.(uint8); ok {
+				view.ChargerPG, view.HasChargerPG = v, true
+				continue
+			}
+		case TagChargerInt:
+			if v, ok := f.Value.(uint8); ok {
+				view.ChargerInt, view.HasChargerInt = v, true
+				continue
+			}
+		case TagChargerChangeCount:
+			if v, ok := f.Value.(uint32); ok {
+				view.ChargerChangeCount, view.HasChargerChanges = v, true
+				continue
+			}
+		case TagI2CFaultTrigger:
+			if v, ok := f.Value.(uint32); ok {
+				view.I2CFaultTrigger, view.HasI2CFaultTrigger = v, true
+				continue
+			}
+		case TagBattery0B:
+			if v, ok := f.Value.(BatteryStatus); ok {
+				view.Battery0B = &v
+				continue
+			}
+		case TagBattery0C:
+			if v, ok := f.Value.(BatteryStatus); ok {
+				view.Battery0C = &v
+				continue
+			}
+		}
+		remaining = append(remaining, f)
+	}
+	return &view, remaining
+}

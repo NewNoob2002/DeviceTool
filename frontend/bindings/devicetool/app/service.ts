@@ -11,9 +11,6 @@ import * as product$0 from "../core/product/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as dbg1$0 from "../core/protocol/dbg1/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as usbhost$0 from "../products/usbhost/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -56,7 +53,7 @@ export function ClearAdminKey(): $CancellablePromise<void> {
 }
 
 /**
- * ClearDebugStats 清零 USBHost 转发计数、USB 错误与日志溢出计数（DBG1 0x42，非幂等，需 bit 7 且已解锁）。
+ * ClearDebugStats 清零设备统计计数（DBG1 0x42，非幂等，需 bit 7 且已解锁）。
  */
 export function ClearDebugStats(): $CancellablePromise<void> {
     return $Call.ByID(4248848049);
@@ -110,13 +107,6 @@ export function FetchTelemetry(): $CancellablePromise<$models.TelemetrySnapshot>
 }
 
 /**
- * GetDriverList 读取 USBHost 固件编入的下游 USB 串口驱动列表（DBG1 0x43，需 bit 6）。
- */
-export function GetDriverList(): $CancellablePromise<usbhost$0.DriverInfo[] | null> {
-    return $Call.ByID(2889318712);
-}
-
-/**
  * GetRTCMSnapshot 拉取当前连接的 RTCM 统计、分流健康指标与原始流录制状态。
  */
 export function GetRTCMSnapshot(windowSeconds: number): $CancellablePromise<$models.RTCMSnapshot> {
@@ -128,10 +118,24 @@ export function Install(): $CancellablePromise<void> {
 }
 
 /**
+ * InvokeProductAction 执行当前产品提供的 DBG1 操作。
+ */
+export function InvokeProductAction(action: string, args: { [_ in string]?: any } | null): $CancellablePromise<any> {
+    return $Call.ByID(2596085907, action, args);
+}
+
+/**
  * ListDebugConfig 分页读取设备全部 DBG1 运行时配置项。
  */
 export function ListDebugConfig(): $CancellablePromise<dbg1$0.ConfigEntry[] | null> {
     return $Call.ByID(2113616955);
+}
+
+/**
+ * Products 返回所有已注册产品的描述，供界面展示连接入口。
+ */
+export function Products(): $CancellablePromise<product$0.Descriptor[] | null> {
+    return $Call.ByID(3548680566);
 }
 
 /**
@@ -142,7 +146,7 @@ export function Provision(deviceSerial: string, hardwareVersion: string, applica
 }
 
 /**
- * ReadDebugRegisters 读取 SLAM 白名单电源芯片寄存器（DBG1 0x30，只读，需 bit 3）。
+ * ReadDebugRegisters 读取设备白名单寄存器（DBG1 0x30，只读，需 bit 3）。
  */
 export function ReadDebugRegisters(device: number, startReg: number, length: number): $CancellablePromise<$models.RegisterReadResult> {
     return $Call.ByID(1088088257, device, startReg, length);
@@ -171,7 +175,7 @@ export function RequestAdminChallenge(): $CancellablePromise<string> {
 }
 
 /**
- * ResetDebugConfig 恢复 DBG1 运行时配置为默认值（非幂等，需解锁；USBHost 保留已学习的波特率表）。
+ * ResetDebugConfig 恢复 DBG1 运行时配置为默认值（非幂等，需解锁）。
  */
 export function ResetDebugConfig(): $CancellablePromise<void> {
     return $Call.ByID(1910672998);
@@ -196,7 +200,7 @@ export function Scan(): $CancellablePromise<$models.Discovery> {
 }
 
 /**
- * SetDebugConfig 写入单条 DBG1 配置项（非幂等，不自动重发），并返回存储值及 USBHost 吞吐告警（TLV 0x67）。
+ * SetDebugConfig 写入单条 DBG1 配置项（非幂等，不自动重发），并返回存储值及产品告警。
  */
 export function SetDebugConfig(key: number, value: number): $CancellablePromise<$models.ConfigWriteResult> {
     return $Call.ByID(775260695, key, value);
@@ -246,7 +250,7 @@ export function SwitchMode(mode: product$0.Mode): $CancellablePromise<void> {
 }
 
 /**
- * TriggerUSBReprobe 触发 USBHost 下游串口波特率重新探测（DBG1 0x44，非幂等，需 bit 8 且已解锁）。
+ * TriggerUSBReprobe 触发下游串口波特率重新探测（DBG1 0x44，非幂等，需 bit 8 且已解锁）。
  */
 export function TriggerUSBReprobe(): $CancellablePromise<void> {
     return $Call.ByID(2868044845);
