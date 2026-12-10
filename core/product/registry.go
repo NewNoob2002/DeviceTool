@@ -22,6 +22,19 @@ type DebugConfigCatalog interface {
 	DebugConfigChoices(key uint16) []dbg1.ConfigChoice
 }
 
+type TelemetryTagProvider interface {
+	TelemetryTags() *dbg1.TagTable
+}
+
+func TagTableFor(p Product) *dbg1.TagTable {
+	if provider, ok := p.(TelemetryTagProvider); ok {
+		if tags := provider.TelemetryTags(); tags != nil {
+			return tags
+		}
+	}
+	return dbg1.CommonTags()
+}
+
 var registry = struct {
 	sync.RWMutex
 	byID    map[ID]Product

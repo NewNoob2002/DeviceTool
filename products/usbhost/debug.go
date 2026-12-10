@@ -147,15 +147,19 @@ const (
 	TagBaudWarning       uint8 = 0x67
 )
 
-func registerTags() {
-	dbg1.RegisterTagDecoder(TagUSBPort, "usb_port", decodeUSBPort)
-	dbg1.RegisterTagDecoder(TagBaudProbe, "usb_baud_probe", decodeBaudProbe)
-	dbg1.RegisterUint32Tag(TagRTCMRxBytes, "rtcm_rx_bytes")
-	dbg1.RegisterUint32Tag(TagRTCMTxBytes, "rtcm_tx_bytes")
-	dbg1.RegisterUint32Tag(TagRTCMDropBytes, "rtcm_drop_bytes")
-	dbg1.RegisterUint32Tag(TagRTCMOverflowCount, "rtcm_overflow_count")
-	dbg1.RegisterUint32Tag(TagUSBErrors, "usb_errors")
-	dbg1.RegisterTagDecoder(TagBaudWarning, "baud_warning", decodeBaudWarning)
+var telemetryTags = newTelemetryTags()
+
+func newTelemetryTags() *dbg1.TagTable {
+	tags := dbg1.NewTagTable()
+	tags.Register(TagUSBPort, "usb_port", decodeUSBPort)
+	tags.Register(TagBaudProbe, "usb_baud_probe", decodeBaudProbe)
+	tags.RegisterUint32(TagRTCMRxBytes, "rtcm_rx_bytes")
+	tags.RegisterUint32(TagRTCMTxBytes, "rtcm_tx_bytes")
+	tags.RegisterUint32(TagRTCMDropBytes, "rtcm_drop_bytes")
+	tags.RegisterUint32(TagRTCMOverflowCount, "rtcm_overflow_count")
+	tags.RegisterUint32(TagUSBErrors, "usb_errors")
+	tags.Register(TagBaudWarning, "baud_warning", decodeBaudWarning)
+	return tags
 }
 
 type BaudWarning uint8

@@ -84,6 +84,7 @@ func ComputeTimeout(txBytes int, expectedRxBytes int, baudRate int, processing t
 // Options 配置设备会话行为与旁路/事件回调。
 // 回调在会话 goroutine 内执行，应迅速返回且不能同步调用该会话。
 type Options struct {
+	TagTable                *dbg1.TagTable
 	Attempts                int
 	NonSerialTimeout        time.Duration
 	ProcessingTime          time.Duration
@@ -155,6 +156,7 @@ type requestResult struct {
 type Session struct {
 	tr   transport.Transport
 	opts Options
+	tags atomic.Pointer[dbg1.TagTable]
 
 	parser        *framing.Parser
 	fwupSeq       uint32
@@ -204,6 +206,7 @@ func New(tr transport.Transport, opts Options) *Session {
 		doneCh: make(chan struct{}),
 	}
 
+	s.SetTagTable(opts.TagTable)
 	s.parser = framing.NewParser(framing.Options{
 		EnableFWUP: true,
 		EnableDBG1: true,
@@ -428,6 +431,14 @@ func (s *Session) enqueueResult(op requestOp) requestResult {
 	}
 }
 
+// SetTagTable 切换后续遥测事件的字段定义，可在产品识别后更新。
+func (s *Session) SetTagTable(tags *dbg1.TagTable) {
+	if tags == nil {
+		tags = dbg1.CommonTags()
+	}
+	s.tags.Store(tags)
+}
+
 // dispatchEvents 在寻找请求应答之前遍历整批帧，确保同批应答之后的事件也能交付。
 func (s *Session) dispatchEvents(frames []framing.Frame) []framing.Frame {
 	if len(frames) > 0 {
@@ -438,7 +449,7 @@ func (s *Session) dispatchEvents(frames []framing.Frame) []framing.Frame {
 			continue
 		}
 		if df, err := dbg1.FromFraming(ff); err == nil {
-			if ev, err := dbg1.DecodeEvent(df); err == nil {
+			if ev, err := s.tags.Load().DecodeEvent(df); err == nil {
 				s.opts.OnDBG1Event(ev)
 			}
 		}

@@ -22,19 +22,23 @@ const (
 	TagBattery0C          uint8 = 0x51
 )
 
-func registerTags() {
-	dbg1.RegisterUint8Tag(TagPowerProbeMask, "power_probe_mask")
-	dbg1.RegisterTagDecoder(TagBqIdentity, "bq_identity", decodeBqIdentity)
-	dbg1.RegisterTagDecoder(TagCharger, "charger", decodeChargerStatus)
-	dbg1.RegisterTagDecoder(TagChargerConfig, "charger_config", decodeChargerConfig)
-	dbg1.RegisterTagDecoder(TagChargeControl, "charge_control", decodeChargeControl)
-	dbg1.RegisterTagDecoder(TagPdSource, "pd_source", decodePdStatus)
-	dbg1.RegisterUint8Tag(TagChargerPG, "charger_pg")
-	dbg1.RegisterUint8Tag(TagChargerInt, "charger_int")
-	dbg1.RegisterUint32Tag(TagChargerChangeCount, "charger_change_count")
-	dbg1.RegisterUint32Tag(TagI2CFaultTrigger, "tag_0x43")
-	dbg1.RegisterTagDecoder(TagBattery0B, "battery_0x0b", decodeBatteryStatus(TagBattery0B))
-	dbg1.RegisterTagDecoder(TagBattery0C, "battery_0x0c", decodeBatteryStatus(TagBattery0C))
+var telemetryTags = newTelemetryTags()
+
+func newTelemetryTags() *dbg1.TagTable {
+	tags := dbg1.NewTagTable()
+	tags.RegisterUint8(TagPowerProbeMask, "power_probe_mask")
+	tags.Register(TagBqIdentity, "bq_identity", decodeBqIdentity)
+	tags.Register(TagCharger, "charger", decodeChargerStatus)
+	tags.Register(TagChargerConfig, "charger_config", decodeChargerConfig)
+	tags.Register(TagChargeControl, "charge_control", decodeChargeControl)
+	tags.Register(TagPdSource, "pd_source", decodePdStatus)
+	tags.RegisterUint8(TagChargerPG, "charger_pg")
+	tags.RegisterUint8(TagChargerInt, "charger_int")
+	tags.RegisterUint32(TagChargerChangeCount, "charger_change_count")
+	tags.RegisterUint32(TagI2CFaultTrigger, "tag_0x43")
+	tags.Register(TagBattery0B, "battery_0x0b", decodeBatteryStatus(TagBattery0B))
+	tags.Register(TagBattery0C, "battery_0x0c", decodeBatteryStatus(TagBattery0C))
+	return tags
 }
 
 // BqIdentity 为遥测 tag 0x11 的 BQ40Z50 身份块（17 字节）。

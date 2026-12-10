@@ -3,6 +3,8 @@ package dbg1
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"strings"
 	"testing"
 
 	"devicetool/core/framing"
@@ -36,6 +38,54 @@ func TestGoldenHelloAndFrames(t *testing.T) {
 	}
 	if hi.MaxPayload != 256 || hi.Capabilities != 63 || hi.TelemetryVersion != 1 {
 		t.Fatalf("unexpected HelloInfo: %+v", hi)
+	}
+}
+
+func TestHelloInfoProductID(t *testing.T) {
+	legacy := []byte{1, 0, 0, 1, 0x78, 0x56, 0x34, 0x12, 1, 0}
+	info := HelloInfo{Major: VersionMajor, Minor: VersionMinor, MaxPayload: MaxPayload,
+		Capabilities: 0x12345678, TelemetryVersion: 1}
+	for _, id := range []string{"", "0", "device-1_rev2", strings.Repeat("a", 32)} {
+		info.ProductID = id
+		want := bytes.Clone(legacy)
+		if id != "" {
+			want = append(append(want, byte(len(id))), id...)
+		}
+		wire, err := EncodeHelloInfo(info)
+		if err != nil || !bytes.Equal(wire, want) {
+			t.Fatalf("encode %q = %x, %v; want %x", id, wire, err, want)
+		}
+		got, err := DecodeHelloInfo(wire)
+		if err != nil || got != info {
+			t.Fatalf("decode %q = %+v, %v; want %+v", id, got, err, info)
+		}
+	}
+	for _, id := range []string{"A", "a b", "a/b", "a.b", "_a", "-a", "a\x00", "é", strings.Repeat("z", 33)} {
+		info.ProductID = id
+		if _, err := EncodeHelloInfo(info); !errors.Is(err, ErrInvalidPayload) {
+			t.Errorf("encode invalid ID %q: %v", id, err)
+		}
+		wire := append(append(bytes.Clone(legacy), byte(len(id))), id...)
+		if _, err := DecodeHelloInfo(wire); !errors.Is(err, ErrInvalidPayload) {
+			t.Errorf("decode invalid ID %q: %v", id, err)
+		}
+	}
+	for _, suffix := range [][]byte{{0}, {1}, {2, 'a'}, {1, 'a', 'b'}, {0, 'a'}} {
+		if _, err := DecodeHelloInfo(append(bytes.Clone(legacy), suffix...)); !errors.Is(err, ErrInvalidPayload) {
+			t.Errorf("decode invalid extension %x: %v", suffix, err)
+		}
+	}
+	if _, err := DecodeHelloInfo(legacy[:9]); !errors.Is(err, ErrInvalidPayload) {
+		t.Errorf("decode short HELLO: %v", err)
+	}
+	for _, bad := range []HelloInfo{
+		{Major: 2, MaxPayload: MaxPayload},
+		{Major: VersionMajor, Minor: 1, MaxPayload: MaxPayload},
+		{Major: VersionMajor, MaxPayload: MaxPayload - 1},
+	} {
+		if _, err := EncodeHelloInfo(bad); !errors.Is(err, ErrInvalidPayload) {
+			t.Errorf("encode invalid fields %+v: %v", bad, err)
+		}
 	}
 }
 

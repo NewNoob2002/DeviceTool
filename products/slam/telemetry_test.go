@@ -2,8 +2,6 @@ package slam
 
 import (
 	"testing"
-
-	"devicetool/core/protocol/dbg1"
 )
 
 func TestTelemetryTags(t *testing.T) {
@@ -11,7 +9,7 @@ func TestTelemetryTags(t *testing.T) {
 		TagChargerPG, 1, 1,
 		TagBqIdentity, 17, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
 	}
-	tlvs, err := dbg1.DecodeTLVs(raw)
+	tlvs, err := telemetryTags.DecodeTLVs(raw)
 	if err != nil || len(tlvs) != 2 {
 		t.Fatalf("DecodeTLVs = %+v, %v", tlvs, err)
 	}

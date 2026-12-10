@@ -372,22 +372,30 @@ func DecodeResponse(f Frame) (Status, []byte, error) {
 	return status, f.Payload[2:], nil
 }
 
-// HelloInfo 表示 DBG1 HELLO 响应体（10 字节）。
+// HelloInfo 表示 DBG1 HELLO 响应体，产品 ID 可省略。
 type HelloInfo struct {
 	Major            uint8
 	Minor            uint8
 	MaxPayload       uint16
 	Capabilities     uint32
 	TelemetryVersion uint16
+	ProductID        string
 }
 
 // DecodeHelloInfo 解码 DBG1 HELLO 响应体。
 func DecodeHelloInfo(body []byte) (HelloInfo, error) {
-	if len(body) != 10 {
+	if len(body) < 10 {
 		return HelloInfo{}, fmt.Errorf("%w: HELLO body len %d", ErrInvalidPayload, len(body))
 	}
 	if body[0] != VersionMajor || body[1] != VersionMinor || binary.LittleEndian.Uint16(body[2:4]) != MaxPayload {
 		return HelloInfo{}, fmt.Errorf("%w: unsupported HELLO version or max_payload", ErrInvalidPayload)
+	}
+	var id string
+	if len(body) > 10 {
+		id = string(body[11:])
+		if int(body[10]) != len(id) || !validProductID(id) {
+			return HelloInfo{}, fmt.Errorf("%w: invalid HELLO product ID", ErrInvalidPayload)
+		}
 	}
 	return HelloInfo{
 		Major:            body[0],
@@ -395,7 +403,42 @@ func DecodeHelloInfo(body []byte) (HelloInfo, error) {
 		MaxPayload:       binary.LittleEndian.Uint16(body[2:4]),
 		Capabilities:     binary.LittleEndian.Uint32(body[4:8]),
 		TelemetryVersion: binary.LittleEndian.Uint16(body[8:10]),
+		ProductID:        id,
 	}, nil
+}
+
+// EncodeHelloInfo 编码 DBG1 HELLO 响应体，空产品 ID 保留旧版格式。
+func EncodeHelloInfo(info HelloInfo) ([]byte, error) {
+	if info.Major != VersionMajor || info.Minor != VersionMinor || info.MaxPayload != MaxPayload {
+		return nil, fmt.Errorf("%w: unsupported HELLO version or max_payload", ErrInvalidPayload)
+	}
+	if info.ProductID != "" && !validProductID(info.ProductID) {
+		return nil, fmt.Errorf("%w: invalid HELLO product ID", ErrInvalidPayload)
+	}
+	body := make([]byte, 10)
+	body[0], body[1] = info.Major, info.Minor
+	binary.LittleEndian.PutUint16(body[2:4], info.MaxPayload)
+	binary.LittleEndian.PutUint32(body[4:8], info.Capabilities)
+	binary.LittleEndian.PutUint16(body[8:10], info.TelemetryVersion)
+	if info.ProductID != "" {
+		body = append(body, byte(len(info.ProductID)))
+		body = append(body, info.ProductID...)
+	}
+	return body, nil
+}
+
+func validProductID(id string) bool {
+	if len(id) == 0 || len(id) > 32 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (i > 0 && (c == '-' || c == '_')) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // EncodeStreamSet 编码 STREAM_SET 请求载荷。
@@ -550,12 +593,16 @@ type Event struct {
 
 // DecodeEvent 解码 EVT_TELEMETRY / EVT_LOG 事件帧。
 func DecodeEvent(f Frame) (Event, error) {
+	return CommonTags().DecodeEvent(f)
+}
+
+func (t *TagTable) DecodeEvent(f Frame) (Event, error) {
 	if f.Flags != FlagEvent {
 		return Event{}, fmt.Errorf("%w: expected event flag", ErrInvalidFrame)
 	}
 	switch f.Command {
 	case CmdEvtTelemetry:
-		fields, err := DecodeTLVs(f.Payload)
+		fields, err := t.DecodeTLVs(f.Payload)
 		if err != nil {
 			return Event{}, err
 		}
@@ -589,23 +636,46 @@ type TLV struct {
 	Tag   uint8
 	Raw   []byte
 	Value any // 已知 tag 的类型化值，或未知 tag 的原始 []byte
+	name  string
 }
 
 // Name 返回已注册的字段名，未知 tag 使用十六进制编号。
 func (t TLV) Name() string {
-	if entry, ok := lookupTagDecoder(t.Tag); ok {
-		return entry.name
+	if t.name != "" {
+		return t.name
 	}
-	return fmt.Sprintf("tag_0x%02x", t.Tag)
+	return CommonTags().Name(t.Tag)
 }
 
 // DecodeTLVs 解码 TLV 序列，未知 tag 会原样保留在 Raw 与 Value([]byte) 中。
 func DecodeTLVs(b []byte) ([]TLV, error) {
-	return DecodeTLVsWith(b, decodeTLVValue)
+	return CommonTags().DecodeTLVs(b)
+}
+
+func (t *TagTable) DecodeTLVs(b []byte) ([]TLV, error) {
+	return decodeTLVs(b, func(field *TLV, v []byte) error {
+		entry, ok := t.lookup(field.Tag)
+		if !ok {
+			field.Value = append([]byte{}, v...)
+			return nil
+		}
+		var err error
+		field.name = entry.name
+		field.Value, err = entry.decode(v)
+		return err
+	})
 }
 
 // DecodeTLVsWith 对另有 tag 定义的 TLV 载荷使用指定解码器。
 func DecodeTLVsWith(b []byte, decode func(uint8, []byte) (any, error)) ([]TLV, error) {
+	return decodeTLVs(b, func(field *TLV, v []byte) error {
+		var err error
+		field.Value, err = decode(field.Tag, v)
+		return err
+	})
+}
+
+func decodeTLVs(b []byte, decode func(*TLV, []byte) error) ([]TLV, error) {
 	var fields []TLV
 	for len(b) > 0 {
 		if len(b) < 2 || len(b) < 2+int(b[1]) {
@@ -617,25 +687,14 @@ func DecodeTLVsWith(b []byte, decode func(uint8, []byte) (any, error)) ([]TLV, e
 		rawCopy := make([]byte, length)
 		copy(rawCopy, valBytes)
 
-		val, err := decode(tag, valBytes)
-		if err != nil {
+		field := TLV{Tag: tag, Raw: rawCopy}
+		if err := decode(&field, valBytes); err != nil {
 			return nil, err
 		}
-		fields = append(fields, TLV{
-			Tag:   tag,
-			Raw:   rawCopy,
-			Value: val,
-		})
+		fields = append(fields, field)
 		b = b[2+length:]
 	}
 	return fields, nil
-}
-
-func decodeTLVValue(tag uint8, v []byte) (any, error) {
-	if entry, ok := lookupTagDecoder(tag); ok {
-		return entry.decode(v)
-	}
-	return append([]byte{}, v...), nil
 }
 
 func isKnownCommand(c Command) bool {

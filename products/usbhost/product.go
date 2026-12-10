@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
 )
 
 const ID product.ID = "usbhost"
@@ -27,11 +28,12 @@ func (p profile) Descriptor() product.Descriptor {
 	return d
 }
 
+func (profile) TelemetryTags() *dbg1.TagTable { return telemetryTags }
+
 func init() {
 	var d product.Descriptor
 	if err := json.Unmarshal(descriptorJSON, &d); err != nil {
 		panic(err)
 	}
 	product.Register(profile{descriptor: d})
-	registerTags()
 }

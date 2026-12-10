@@ -67,6 +67,7 @@ func (s *Subscription) Close()          { s.cancel() }
 type Connection struct {
 	device     Device
 	descriptor product.Descriptor
+	tags       *dbg1.TagTable
 	fw         *session.Session
 	debug      *session.Session
 	rtcm       rtcm.Monitor
@@ -99,6 +100,7 @@ func newConnection() *Connection {
 
 func (c *Connection) sessionOptions() session.Options {
 	return session.Options{
+		TagTable: c.tags,
 		OnBypass: c.handleBypass,
 		OnIdle:   c.rtcm.Flush,
 		OnDBG1Event: func(ev dbg1.Event) {
@@ -113,7 +115,7 @@ func (c *Connection) sessionOptions() session.Options {
 		OnDBG1Response: func(cmd dbg1.Command, body []byte) {
 			switch cmd {
 			case dbg1.CmdTelemetryGet, dbg1.CmdStats:
-				if fields, err := dbg1.DecodeTLVs(body); err == nil {
+				if fields, err := c.DecodeTLVs(body); err == nil {
 					c.recordTelemetryFields(fields)
 				}
 			case dbg1.CmdClearStats:
@@ -552,17 +554,21 @@ func (c *Connection) RequestDBG1(ctx context.Context, cmd dbg1.Command, payload 
 	return c.debug.RequestDBG1(ctx, cmd, payload)
 }
 
+// DecodeTLVs 使用此连接的产品字段定义解码 DBG1 遥测。
+func (c *Connection) DecodeTLVs(body []byte) ([]dbg1.TLV, error) {
+	if c.tags == nil {
+		return dbg1.DecodeTLVs(body)
+	}
+	return c.tags.DecodeTLVs(body)
+}
+
 // Telemetry 读取一次 DBG1 TELEMETRY_GET 遥测 TLV，并更新连接的设备运行时间与事件丢弃计数。
 func (c *Connection) Telemetry(ctx context.Context) ([]dbg1.TLV, error) {
 	body, err := c.RequestDBG1(ctx, dbg1.CmdTelemetryGet, nil)
 	if err != nil {
 		return nil, err
 	}
-	fields, err := dbg1.DecodeTLVs(body)
-	if err != nil {
-		return nil, err
-	}
-	return fields, nil
+	return c.DecodeTLVs(body)
 }
 
 // Stats 读取一次 DBG1 STATS 统计 TLV，并更新连接的设备运行时间与事件丢弃计数。
@@ -571,11 +577,7 @@ func (c *Connection) Stats(ctx context.Context) ([]dbg1.TLV, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields, err := dbg1.DecodeTLVs(body)
-	if err != nil {
-		return nil, err
-	}
-	return fields, nil
+	return c.DecodeTLVs(body)
 }
 
 // Install 在 Boot Recovery 安装 MCUboot 镜像，并向订阅发送进度。

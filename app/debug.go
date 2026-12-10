@@ -411,7 +411,7 @@ func (s *Service) FetchTelemetry() (TelemetrySnapshot, error) {
 	if err != nil {
 		return TelemetrySnapshot{}, err
 	}
-	fields, err := dbg1.DecodeTLVs(body)
+	fields, err := s.conn.DecodeTLVs(body)
 	if err != nil {
 		return TelemetrySnapshot{}, err
 	}

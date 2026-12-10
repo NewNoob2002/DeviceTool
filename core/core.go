@@ -152,6 +152,8 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	}
 	conn := newConnection()
 	conn.descriptor = descriptor
+	p, _ := product.Lookup(descriptor.ID)
+	conn.tags = product.TagTableFor(p)
 	success := false
 	defer func() {
 		if !success {

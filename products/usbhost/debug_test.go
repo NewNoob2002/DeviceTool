@@ -60,7 +60,7 @@ func TestUSBHostTelemetry(t *testing.T) {
 		0x66, 4, 5, 0, 0, 0,
 		0xee, 2, 0xde, 0xad,
 	}
-	ev, err := dbg1.DecodeEvent(dbg1.Frame{Command: dbg1.CmdEvtTelemetry, Flags: dbg1.FlagEvent, Payload: body})
+	ev, err := telemetryTags.DecodeEvent(dbg1.Frame{Command: dbg1.CmdEvtTelemetry, Flags: dbg1.FlagEvent, Payload: body})
 	if err != nil || len(ev.Fields) != 8 {
 		t.Fatalf("telemetry: %+v %v", ev, err)
 	}
@@ -88,7 +88,7 @@ func TestUSBHostTelemetry(t *testing.T) {
 		{0x61, 7, 0, 0, 0, 0, 0, 0, 1},
 		{0x66, 1, 0},
 	} {
-		if _, err := dbg1.DecodeTLVs(invalid); !errors.Is(err, dbg1.ErrInvalidPayload) {
+		if _, err := telemetryTags.DecodeTLVs(invalid); !errors.Is(err, dbg1.ErrInvalidPayload) {
 			t.Errorf("malformed telemetry %x: %v", invalid, err)
 		}
 	}
