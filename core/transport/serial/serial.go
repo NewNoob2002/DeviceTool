@@ -125,6 +125,26 @@ func (t *Transport) SetBaudRate(baud int) error {
 	return nil
 }
 
+// SetDTR 设置串口 DTR 输出。
+func (t *Transport) SetDTR(dtr bool) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return transport.ErrClosed
+	}
+	return t.port.SetDTR(dtr)
+}
+
+// SetRTS 设置串口 RTS 输出。
+func (t *Transport) SetRTS(rts bool) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return transport.ErrClosed
+	}
+	return t.port.SetRTS(rts)
+}
+
 // Send 将完整字节切片写入串口。
 func (t *Transport) Send(ctx context.Context, data []byte) error {
 	if err := ctx.Err(); err != nil {

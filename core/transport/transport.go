@@ -47,3 +47,9 @@ type Transport interface {
 type BaudController interface {
 	SetBaudRate(baud int) error
 }
+
+// ModemController 为可控制串口 DTR/RTS 的传输提供可选接口。
+type ModemController interface {
+	SetDTR(dtr bool) error
+	SetRTS(rts bool) error
+}

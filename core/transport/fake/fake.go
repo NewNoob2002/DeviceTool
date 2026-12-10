@@ -29,6 +29,7 @@ type Transport struct {
 	readyAt   time.Time
 	pending   []byte
 	sent      [][]byte
+	modem     []ModemChange
 	responder Responder
 	onSend    func(ctx context.Context, data []byte) error
 	notifyCh  chan struct{}
@@ -119,6 +120,31 @@ func (t *Transport) SetBaudRate(baud int) error {
 	t.info.BaudRate = baud
 	t.clearInput()
 	return nil
+}
+
+// ModemChange 记录一次串口控制信号设置。
+type ModemChange struct {
+	Line    string
+	Enabled bool
+}
+
+func (t *Transport) SetDTR(enabled bool) error { return t.setModem("DTR", enabled) }
+func (t *Transport) SetRTS(enabled bool) error { return t.setModem("RTS", enabled) }
+
+func (t *Transport) setModem(line string, enabled bool) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return transport.ErrClosed
+	}
+	t.modem = append(t.modem, ModemChange{Line: line, Enabled: enabled})
+	return nil
+}
+
+func (t *Transport) ModemChanges() []ModemChange {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]ModemChange(nil), t.modem...)
 }
 
 // ResetInputBuffer 丢弃已排队的输入，模拟串口打开时清理旧字节。
