@@ -13,13 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/image"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/session"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/serial"
-	"github.com/hc32-proj/devicetool/core/transport/usb"
+	"devicetool/core"
+	"devicetool/core/image"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/session"
+	"devicetool/core/transport"
+	"devicetool/core/transport/serial"
+	"devicetool/core/transport/usb"
 )
 
 type connFlags struct {

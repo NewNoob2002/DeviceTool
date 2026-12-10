@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/serial"
-	"github.com/hc32-proj/devicetool/core/transport/usb"
+	"devicetool/core"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/transport"
+	"devicetool/core/transport/serial"
+	"devicetool/core/transport/usb"
 )
 
 type scanRow struct {

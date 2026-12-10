@@ -3,8 +3,8 @@ package main
 import (
 	"log"
 
-	"github.com/hc32-proj/devicetool/app"
-	"github.com/hc32-proj/devicetool/frontend"
+	"devicetool/app"
+	"devicetool/frontend"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -15,13 +15,13 @@ func main() {
 	}
 	desktop := application.New(application.Options{
 		Name:           "DeviceTool",
-		Description:    "HC32 设备维护工作台",
+		Description:    "统一设备维护工作台",
 		Assets:         application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets())},
 		Services:       []application.Service{application.NewService(service)},
-		SingleInstance: &application.SingleInstanceOptions{UniqueID: "io.hc32-proj.devicetool"},
+		SingleInstance: &application.SingleInstanceOptions{UniqueID: "io.devicetool.desktop"},
 	})
 	desktop.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "DeviceTool · HC32 设备维护", Width: 1280, Height: 800, MinWidth: 1024, MinHeight: 680,
+		Title: "DeviceTool · 设备维护", Width: 1280, Height: 800, MinWidth: 1024, MinHeight: 680,
 	})
 	if err := desktop.Run(); err != nil {
 		log.Fatal(err)

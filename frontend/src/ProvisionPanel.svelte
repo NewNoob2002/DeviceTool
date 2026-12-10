@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ProvisionResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
+  import type { ProvisionResult, State } from '../bindings/devicetool/app/models';
   import { hex, modeName } from './display';
   import { t, translateMessage } from './i18n';
 

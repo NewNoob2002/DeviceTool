@@ -1,6 +1,6 @@
 export const zh = {
-  shellTitle: "DeviceTool · HC32 设备维护",
-  shellBrand: "HC32 统一维护工作台",
+  shellTitle: "DeviceTool · 设备维护",
+  shellBrand: "统一设备维护工作台",
   shellInfo: "设备信息",
   shellUpgrade: "固件升级",
   shellSlots: "槽信息",
@@ -122,8 +122,8 @@ export const zh = {
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
-  shellTitle: "DeviceTool · HC32 device maintenance",
-  shellBrand: "HC32 maintenance workbench",
+  shellTitle: "DeviceTool · device maintenance",
+  shellBrand: "Device maintenance workbench",
   shellInfo: "Device info",
   shellUpgrade: "Firmware upgrade",
   shellSlots: "Slot info",

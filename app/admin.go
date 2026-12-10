@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"devicetool/core/product"
+	"devicetool/core/protocol/fwup"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

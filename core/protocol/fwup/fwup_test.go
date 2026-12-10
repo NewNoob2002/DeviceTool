@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hc32-proj/devicetool/core/framing"
+	"devicetool/core/framing"
 )
 
 // TestGoldenVectors 验证编码与解码完全匹配 SLAM 权威测试向量：

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/transport"
 	goserial "go.bug.st/serial"
 )
 

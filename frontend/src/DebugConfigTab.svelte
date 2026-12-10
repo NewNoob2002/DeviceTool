@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ConfigWriteResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
-  import type { ConfigEntry } from '../bindings/github.com/hc32-proj/devicetool/core/protocol/dbg1/models';
+  import type { ConfigWriteResult, State } from '../bindings/devicetool/app/models';
+  import type { ConfigEntry } from '../bindings/devicetool/core/protocol/dbg1/models';
   import { t, type Translate } from './i18n';
   import {
     configUnitText,

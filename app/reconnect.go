@@ -5,10 +5,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/session"
+	"devicetool/core"
+	"devicetool/core/product"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/session"
 )
 
 // USBHost 在 boot_go 之后监听 300 ms。为镜像检查和监听窗口留出时间，避免主动 HELLO 把正常启动留在 Recovery。

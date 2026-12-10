@@ -1,9 +1,9 @@
 package app
 
 import (
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/baud"
-	"github.com/hc32-proj/devicetool/core/session"
+	"devicetool/core"
+	"devicetool/core/baud"
+	"devicetool/core/session"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

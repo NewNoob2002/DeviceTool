@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/product"
+	"devicetool/core"
+	"devicetool/core/product"
 )
 
 const (

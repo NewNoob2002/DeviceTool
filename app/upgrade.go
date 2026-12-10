@@ -12,11 +12,11 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/image"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/session"
+	"devicetool/core"
+	"devicetool/core/image"
+	"devicetool/core/product"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/session"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

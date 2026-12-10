@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/binary"
 
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"devicetool/core/protocol/fwup"
 )
 
 const (

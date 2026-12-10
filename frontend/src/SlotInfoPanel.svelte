@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SlotView, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
+  import type { SlotView, State } from '../bindings/devicetool/app/models';
   import { formatBytes, hasFeature, swapMagicName } from './display';
   import { t, translateMessage } from './i18n';
 

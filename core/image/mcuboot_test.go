@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"devicetool/core/protocol/fwup"
 )
 
 func TestParseMCUbootImage(t *testing.T) {

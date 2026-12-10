@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/transport"
 )
 
 func TestFakeTransportScriptAndResponder(t *testing.T) {

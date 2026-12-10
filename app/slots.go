@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"devicetool/core/product"
+	"devicetool/core/protocol/fwup"
 )
 
 // SlotView 为前端展示单个 MCUboot 槽的解码结果。

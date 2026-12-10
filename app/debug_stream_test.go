@@ -5,11 +5,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/fake"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/transport"
+	"devicetool/core/transport/fake"
 )
 
 func debugStreamRequests(t *testing.T, link *fake.Transport) (hellos int, settings []debugStreamSetting) {

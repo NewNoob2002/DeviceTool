@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/transport"
 )
 
 // Step 定义一次预先脚本化或动态生成的接收行为。

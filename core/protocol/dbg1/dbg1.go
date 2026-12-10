@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hc32-proj/devicetool/core/framing"
+	"devicetool/core/framing"
 )
 
 const (

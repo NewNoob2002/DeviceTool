@@ -13,8 +13,8 @@ import (
 	"runtime"
 	"sync"
 
+	"devicetool/core/transport"
 	"github.com/google/gousb"
-	"github.com/hc32-proj/devicetool/core/transport"
 )
 
 const (

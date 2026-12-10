@@ -7,7 +7,7 @@
 
 ## 1. 实现内容
 
-已在 `/home/gtc/Desktop/workspace/HC32_PROJ/DeviceTool` 新建独立 Git 仓库与 Go Module（`github.com/hc32-proj/devicetool`），完成 P0 阶段以下模块：
+已在 `/home/gtc/Desktop/workspace/HC32_PROJ/DeviceTool` 新建独立 Git 仓库与 Go Module（`devicetool`），完成 P0 阶段以下模块：
 
 1. **`core/framing`**（`core/framing/framing.go`、`framing_test.go`）
    - 实现 `FWUP`（最大载荷 512 B）与 `DBG1`（最大载荷 256 B）共用 16 B 帧头 + N B 载荷 + 4 B CRC-32/ISO-HDLC 帧尾的流式分帧器 `Parser`。

@@ -8,13 +8,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/image"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/rtcm"
-	"github.com/hc32-proj/devicetool/core/session"
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/image"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/rtcm"
+	"devicetool/core/session"
+	"devicetool/core/transport"
 )
 
 var (

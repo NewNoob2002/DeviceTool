@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/transport"
 )
 
 func TestModeForPID(t *testing.T) {

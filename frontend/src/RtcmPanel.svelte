@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import * as Service from '../bindings/github.com/hc32-proj/devicetool/app/service';
-  import type { RTCMSnapshot, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
+  import * as Service from '../bindings/devicetool/app/service';
+  import type { RTCMSnapshot, State } from '../bindings/devicetool/app/models';
   import { failure, formatBytes, probeStateName, rtcmMessageName } from './display';
   import { locale, t, translateMessage } from './i18n';
 

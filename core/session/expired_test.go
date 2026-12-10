@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/fake"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/transport"
+	"devicetool/core/transport/fake"
 )
 
 func TestExpiredFWUPSessionOpensHelloBeforeMutation(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/hc32-proj/devicetool/core/framing"
+	"devicetool/core/framing"
 )
 
 func TestGoldenHelloAndFrames(t *testing.T) {

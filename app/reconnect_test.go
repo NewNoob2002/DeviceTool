@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/fake"
+	"devicetool/core"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/transport"
+	"devicetool/core/transport/fake"
 )
 
 func TestReconnectUSBHostAppWithSilentSerialLink(t *testing.T) {

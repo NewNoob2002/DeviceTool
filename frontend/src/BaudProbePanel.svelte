@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SerialBaudProbeEvent } from '../bindings/github.com/hc32-proj/devicetool/app/models';
+  import type { SerialBaudProbeEvent } from '../bindings/devicetool/app/models';
   import { baudEvidenceName } from './display';
   import { t, translateMessage } from './i18n';
 

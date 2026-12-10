@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/framing"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/fake"
+	"devicetool/core/framing"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/transport"
+	"devicetool/core/transport/fake"
 )
 
 func recoveryResponse(t *testing.T, req fwup.Frame, status fwup.Status) []byte {

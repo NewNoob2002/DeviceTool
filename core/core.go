@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hc32-proj/devicetool/core/baud"
-	"github.com/hc32-proj/devicetool/core/framing"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/session"
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/baud"
+	"devicetool/core/framing"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/session"
+	"devicetool/core/transport"
 )
 
 var (

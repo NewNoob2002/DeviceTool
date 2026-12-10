@@ -21,7 +21,7 @@ SLAM 和 USBHost Boot 的 FWUP 在会话未激活或完成时，返回 INVALID_S
 
 ## Wails 绑定入口
 
-包路径为 `github.com/hc32-proj/devicetool/core`。Wails service 持有 `*core.Client` 和活动的 `*core.Connection`，由 Go 消费订阅并转发事件给前端。测试和其他宿主可用 `core.New(backend, store)` 注入设备枚举、打开及波特率记录。
+包路径为 `devicetool/core`。Wails service 持有 `*core.Client` 和活动的 `*core.Connection`，由 Go 消费订阅并转发事件给前端。测试和其他宿主可用 `core.New(backend, store)` 注入设备枚举、打开及波特率记录。
 
 | 目的 | Go 接口 |
 | --- | --- |

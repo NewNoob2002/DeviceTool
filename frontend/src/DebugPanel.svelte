@@ -1,9 +1,9 @@
 <script lang="ts">
   import { runDebugFirstLoad } from './debugInit';
   import { onMount } from 'svelte';
-  import * as Service from '../bindings/github.com/hc32-proj/devicetool/app/service';
-  import type { ConfigWriteResult, LogEntry, RegisterReadResult, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
-  import type { ConfigEntry, DriverInfo } from '../bindings/github.com/hc32-proj/devicetool/core/protocol/dbg1/models';
+  import * as Service from '../bindings/devicetool/app/service';
+  import type { ConfigWriteResult, LogEntry, RegisterReadResult, State } from '../bindings/devicetool/app/models';
+  import type { ConfigEntry, DriverInfo } from '../bindings/devicetool/core/protocol/dbg1/models';
   import DebugConfigTab from './DebugConfigTab.svelte';
   import DebugLogsTab from './DebugLogsTab.svelte';
   import { messageCode, t, translateMessage } from './i18n';

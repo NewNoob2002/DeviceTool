@@ -1,4 +1,4 @@
-module github.com/hc32-proj/devicetool
+module devicetool
 
 go 1.27.4
 

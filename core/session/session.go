@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/framing"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/framing"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/transport"
 )
 
 const (

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { UpgradeStep, type State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
-  import { InstallStage } from '../bindings/github.com/hc32-proj/devicetool/core/session/models';
+  import { UpgradeStep, type State } from '../bindings/devicetool/app/models';
+  import { InstallStage } from '../bindings/devicetool/core/session/models';
   import { hex, modeName, version } from './display';
   import { t, translateMessage } from './i18n';
 

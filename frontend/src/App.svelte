@@ -2,10 +2,10 @@
   import { onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
   import { DevicetoolChanged, SerialBaudProbe } from '../bindings/events';
-  import * as Service from '../bindings/github.com/hc32-proj/devicetool/app/service';
-  import { UpgradeStep, type Candidate, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
-  import { ID, Mode } from '../bindings/github.com/hc32-proj/devicetool/core/product/models';
-  import { InstallStage } from '../bindings/github.com/hc32-proj/devicetool/core/session/models';
+  import * as Service from '../bindings/devicetool/app/service';
+  import { UpgradeStep, type Candidate, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../bindings/devicetool/app/models';
+  import { ID, Mode } from '../bindings/devicetool/core/product/models';
+  import { InstallStage } from '../bindings/devicetool/core/session/models';
   import AdminPanel from './AdminPanel.svelte';
   import BaudProbePanel from './BaudProbePanel.svelte';
   import DebugPanel from './DebugPanel.svelte';

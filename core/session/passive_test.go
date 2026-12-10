@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/fake"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/transport"
+	"devicetool/core/transport/fake"
 )
 
 type observedRead struct {

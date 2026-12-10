@@ -5,8 +5,8 @@ import (
 	_ "embed"
 	"encoding/json"
 
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/transport"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/transport"
 )
 
 type ID string

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { LogEntry, State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
+  import type { LogEntry, State } from '../bindings/devicetool/app/models';
   import { formatUptime } from './display';
   import { t, translateMessage } from './i18n';
 

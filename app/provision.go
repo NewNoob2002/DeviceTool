@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"devicetool/core/product"
+	"devicetool/core/protocol/fwup"
 )
 
 // ProvisionResult 描述产测一次性产品配置写入结果。

@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/baud"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
-	"github.com/hc32-proj/devicetool/core/rtcm"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/fake"
+	"devicetool/core"
+	"devicetool/core/baud"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
+	"devicetool/core/rtcm"
+	"devicetool/core/transport"
+	"devicetool/core/transport/fake"
 )
 
 func TestConnectEmitsSerialBaudProbeEvents(t *testing.T) {

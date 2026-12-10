@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/product"
+	"devicetool/core/product"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

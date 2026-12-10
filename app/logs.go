@@ -8,9 +8,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
+	"devicetool/core"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 

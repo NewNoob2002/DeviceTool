@@ -1,5 +1,5 @@
-import type { Device } from '../bindings/github.com/hc32-proj/devicetool/app/models';
-import type { Version } from '../bindings/github.com/hc32-proj/devicetool/core/protocol/fwup/models';
+import type { Device } from '../bindings/devicetool/app/models';
+import type { Version } from '../bindings/devicetool/core/protocol/fwup/models';
 import type { MessageKey, Translate } from './i18n';
 
 export function version(value?: Version): string {

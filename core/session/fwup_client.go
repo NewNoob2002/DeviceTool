@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/framing"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
-	"github.com/hc32-proj/devicetool/core/protocol/fwup"
+	"devicetool/core/framing"
+	"devicetool/core/protocol/dbg1"
+	"devicetool/core/protocol/fwup"
 )
 
 // Hello 发送 FWUP HELLO 建立协议会话并返回设备能力与超时配置。

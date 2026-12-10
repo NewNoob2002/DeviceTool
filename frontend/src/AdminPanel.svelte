@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { State } from '../bindings/github.com/hc32-proj/devicetool/app/models';
+  import type { State } from '../bindings/devicetool/app/models';
   import { hasFeature } from './display';
   import { t } from './i18n';
 

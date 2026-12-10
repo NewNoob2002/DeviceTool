@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/framing"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
+	"devicetool/core/framing"
+	"devicetool/core/protocol/dbg1"
 )
 
 func wire(typ uint16) []byte {

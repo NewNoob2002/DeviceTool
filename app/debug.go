@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/protocol/dbg1"
+	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
 )
 
 // DebugState 描述当前 App 的 DBG1 流开关、维护解锁状态与核心运行摘要。

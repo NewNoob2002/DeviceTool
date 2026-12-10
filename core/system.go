@@ -7,11 +7,11 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/hc32-proj/devicetool/core/framing"
-	"github.com/hc32-proj/devicetool/core/product"
-	"github.com/hc32-proj/devicetool/core/transport"
-	"github.com/hc32-proj/devicetool/core/transport/serial"
-	"github.com/hc32-proj/devicetool/core/transport/usb"
+	"devicetool/core/framing"
+	"devicetool/core/product"
+	"devicetool/core/transport"
+	"devicetool/core/transport/serial"
+	"devicetool/core/transport/usb"
 	"go.bug.st/serial/enumerator"
 )
 
