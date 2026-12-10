@@ -5,6 +5,7 @@
   "mode_source":"fwup_hello",
   "identity_source":"product_config",
   "app_reconnect_delay_ms":1000,
+  "post_install_reconnect_delay_ms":8000,
   "features":[
     {"page":"upgrade","id":"install","mode":"boot","fwup":7},
     {"page":"upgrade","id":"enter_recovery","mode":"app","fwup":16},

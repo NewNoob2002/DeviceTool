@@ -13,9 +13,26 @@ import (
 	"devicetool/core/transport/fake"
 )
 
-func TestReconnectUSBHostAppWithSilentSerialLink(t *testing.T) {
-	candidate := core.Candidate{Product: testSerialProductID, Port: "fake-uart"}
+func checkReconnectDelay(t *testing.T, ctx context.Context, delay, want time.Duration) {
+	t.Helper()
+	if delay != want {
+		t.Errorf("reconnect delay = %s, want %s", delay, want)
+	}
+	deadline, ok := ctx.Deadline()
+	if budget := time.Until(deadline); !ok || budget < want+15*time.Second || budget > want+16*time.Second {
+		t.Errorf("reconnect budget = %s, want %s plus 16s", budget, want)
+	}
+}
+
+func TestSwitchModeWaitsBeforeProbingSilentSerialApp(t *testing.T) {
+	candidate := core.Candidate{Transport: transport.KindSerial, Port: "fake-uart", SerialNumber: "ADAPTER1",
+		PossibleProducts: []product.ID{testSerialProductID}}
+	boot, waited := true, false
 	backend := upgradeBackend{candidate: candidate, open: func() transport.Transport {
+		isBoot := boot
+		if !isBoot && !waited {
+			t.Error("App connection opened before the reboot delay")
+		}
 		tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: 115200})
 		tr.SetResponder(func(raw []byte) []fake.Step {
 			if req, err := dbg1.DecodeFrame(raw); err == nil {
@@ -27,9 +44,12 @@ func TestReconnectUSBHostAppWithSilentSerialLink(t *testing.T) {
 			}
 			switch req.Command {
 			case fwup.CmdHello:
-				// 空闲 App 串口只在收到主动 HELLO 后应答。
+				caps := fwup.CapProductConfig | fwup.CapReboot
+				if isBoot {
+					caps |= fwup.CapBootInstallMask
+				}
 				return makeFWUPReply(t, req, fwup.StatusOK, fwup.EncodeHelloResponse(fwup.HelloResponse{
-					MaxPayload: fwup.MaxPayload, Capabilities: fwup.CapProductConfig | fwup.CapReboot,
+					MaxPayload: fwup.MaxPayload, Capabilities: caps,
 				}))
 			case fwup.CmdProductConfigGet:
 				return makeFWUPReply(t, req, fwup.StatusOK, fwup.EncodeProductConfigResponse(fwup.ProductConfig{
@@ -37,21 +57,39 @@ func TestReconnectUSBHostAppWithSilentSerialLink(t *testing.T) {
 				}))
 			case fwup.CmdDeviceInfo:
 				return makeFWUPReply(t, req, fwup.StatusOK, fwup.EncodeDeviceInfoResponse(fwup.DeviceInfoResponse{}))
+			case fwup.CmdReboot:
+				if !isBoot || fwup.RebootTarget(req.Payload[0]) != fwup.RebootApplication {
+					t.Error("expected reboot from Boot to App")
+				}
+				boot = false
+				return makeFWUPReply(t, req, fwup.StatusOK, nil)
+			case fwup.CmdAbort:
+				return makeFWUPReply(t, req, fwup.StatusOK, nil)
 			default:
 				return makeFWUPReply(t, req, fwup.StatusUnsupportedCommand, nil)
 			}
 		})
 		return tr
 	}}
-	s := &Service{client: core.New(backend, nil), ctx: t.Context()}
+	s := &Service{client: core.New(backend, nil), ctx: t.Context(), guardDir: t.TempDir()}
+	s.waitFn = func(ctx context.Context, delay time.Duration) error {
+		if boot || waited {
+			t.Error("reboot delay must run once after REBOOT")
+		}
+		checkReconnectDelay(t, ctx, delay, time.Second)
+		waited = true
+		return nil
+	}
 	t.Cleanup(func() { _ = s.detach() })
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	old := core.Device{Candidate: candidate, SerialNumber: "USBHOST1"}
-	if err := s.reconnect(ctx, old, product.ModeApp); err != nil {
+	s.Scan()
+	if err := s.Connect(key(candidate), 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Snapshot().Device; got == nil || got.SerialNumber != old.SerialNumber || got.Mode != product.ModeApp {
-		t.Fatalf("App reconnect attached the wrong device: %+v", got)
+	if err := s.SwitchMode(product.ModeApp); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot().Device; !waited || got == nil || got.SerialNumber != "USBHOST1" ||
+		got.Mode != product.ModeApp || got.Candidate.Product != testSerialProductID {
+		t.Fatalf("App reconnect = %+v, waited=%t", got, waited)
 	}
 }

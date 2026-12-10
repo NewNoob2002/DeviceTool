@@ -98,7 +98,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  devtool hello [--catch-window] [flags]")
 	fmt.Fprintln(w, "  devtool info [flags]")
 	fmt.Fprintln(w, "  devtool slot-info [flags]")
-	fmt.Fprintln(w, "  devtool install [flags] [<signed-image.bin>]")
+	fmt.Fprintln(w, "  devtool install [--post-install-wait <duration>] [flags] [<signed-image.bin>]")
 	fmt.Fprintln(w, "  devtool reboot [--target boot|app] [flags]")
 	fmt.Fprintln(w, "  devtool provision --device-serial <sn> --hw-version <ver> [--app-pid <hex>] [flags]")
 	fmt.Fprintln(w, "通用连接参数:")
@@ -329,10 +329,16 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 	var cf connFlags
 	var skipProvision bool
 	registerConnFlags(fs, &cf)
+	waitFlag := fs.Duration("post-install-wait", -time.Second, "wait after COMMIT for firmware startup (-1s: auto)")
 	fs.BoolVar(&skipProvision, "skip-provision-check", false, "skip product_config provisioned check")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+
+	if *waitFlag < 0 && *waitFlag != -time.Second {
+		return errors.New("--post-install-wait must be non-negative or -1s for auto")
+	}
+	wait := installWait(cf.transportKind, *waitFlag)
 
 	var rawImg []byte
 	var err error
@@ -375,7 +381,37 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "installed version=%s hardware=0x%08x bytes=%d\n", img.Meta.Version, info.HardwareID, len(img.Bytes))
+	if wait > 0 {
+		fmt.Fprintf(stderr, "waiting %s for firmware swap and Boot listen window...\n", wait)
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 	return nil
+}
+
+func installWait(kind string, override time.Duration) time.Duration {
+	if override != -time.Second {
+		return override
+	}
+	if !strings.EqualFold(kind, "serial") {
+		return 0
+	}
+	var delayMS int
+	for _, p := range product.All() {
+		d := p.Descriptor()
+		if d.SerialLink() {
+			delayMS = max(delayMS, d.PostInstallReconnectDelayMS)
+		}
+	}
+	if delayMS == 0 {
+		return 8 * time.Second
+	}
+	return time.Duration(delayMS) * time.Millisecond
 }
 
 // runReboot 发送 REBOOT；--target boot 进入 Recovery（App → Boot 安装入口），app 回到应用。

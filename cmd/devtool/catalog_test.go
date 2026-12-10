@@ -34,7 +34,11 @@ func TestCatalogMatchesGolden(t *testing.T) {
 			if delay := d["app_reconnect_delay_ms"]; delay != float64(1000) {
 				t.Errorf("USBHost reconnect delay = %v, want 1000", delay)
 			}
+			if delay := d["post_install_reconnect_delay_ms"]; delay != float64(8000) {
+				t.Errorf("USBHost post-install reconnect delay = %v, want 8000", delay)
+			}
 			delete(d, "app_reconnect_delay_ms")
+			delete(d, "post_install_reconnect_delay_ms")
 		}
 	}
 	if !reflect.DeepEqual(got, want) {

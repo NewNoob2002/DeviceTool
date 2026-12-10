@@ -84,8 +84,10 @@ type Descriptor struct {
 	ModeSource     ModeSource     `json:"mode_source"`
 	IdentitySource IdentitySource `json:"identity_source"`
 	// AppReconnectDelayMS 是重启到 App 后首次重连前的等待时间，0 表示立即重连。
-	AppReconnectDelayMS int       `json:"app_reconnect_delay_ms,omitempty"`
-	Features            []Feature `json:"features"`
+	AppReconnectDelayMS int `json:"app_reconnect_delay_ms,omitempty"`
+	// PostInstallReconnectDelayMS 包含固件交换耗时，0 时沿用普通 App 重连等待时间。
+	PostInstallReconnectDelayMS int       `json:"post_install_reconnect_delay_ms,omitempty"`
+	Features                    []Feature `json:"features"`
 }
 
 func (d Descriptor) SupportsFWUP() bool { return d.Transport.SupportsFWUP() }

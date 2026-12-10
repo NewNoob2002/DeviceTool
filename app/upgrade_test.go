@@ -9,11 +9,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"devicetool/core"
 	"devicetool/core/framing"
 	"devicetool/core/image"
 	"devicetool/core/product"
+	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
@@ -310,7 +312,7 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 	meta := parsed.Meta
 	oldVersion := fwup.Version{Major: 0, Minor: 9, Revision: 0}
 
-	runFlow := func(t *testing.T, startInApp bool) UpgradeState {
+	runFlow := func(t *testing.T, startInApp, serialLink bool) UpgradeState {
 		t.Helper()
 		mode := product.ModeBoot
 		pid := uint16(1)
@@ -319,16 +321,30 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 			mode = product.ModeApp
 			pid = 2
 		}
-		commitCount := 0
+		commitCount, waits := 0, 0
+		candidate := core.Candidate{Product: testUSBProductID, Mode: mode, SerialNumber: "PIPELINE1", VID: 0xcafe, PID: pid}
+		rate := 0
+		if serialLink {
+			candidate = core.Candidate{Transport: transport.KindSerial, Mode: mode, Port: "fake-uart", SerialNumber: "ADAPTER",
+				PossibleProducts: []product.ID{testSerialProductID}}
+			rate = 115200
+		}
 		var backend *upgradeBackend
 		backend = &upgradeBackend{
-			candidate: core.Candidate{Product: testUSBProductID, Mode: mode, SerialNumber: "SLAM8STEP", VID: 0xcafe, PID: pid},
+			candidate: candidate,
 			open: func() transport.Transport {
+				if serialLink && commitCount > 0 && waits == 0 {
+					t.Error("serial reconnect opened before the post-install delay")
+				}
 				curMode := backend.candidate.Mode
 				tr := fake.New(transport.Info{
-					Kind: transport.KindUSB, VID: backend.candidate.VID, PID: backend.candidate.PID, SerialNumber: backend.candidate.SerialNumber,
+					Kind: candidate.TransportKind(), VID: backend.candidate.VID, PID: backend.candidate.PID,
+					SerialNumber: backend.candidate.SerialNumber, BaudRate: rate,
 				})
 				tr.SetResponder(func(raw []byte) []fake.Step {
+					if req, err := dbg1.DecodeFrame(raw); err == nil {
+						return makeDBG1Reply(t, req, dbg1.StatusUnknownCommand, nil)
+					}
 					req, err := fwup.DecodeFrame(raw)
 					if err != nil {
 						return []fake.Step{{Err: err}}
@@ -342,7 +358,7 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 						}
 						body = fwup.EncodeHelloResponse(fwup.HelloResponse{MaxPayload: fwup.MaxPayload, Capabilities: caps})
 					case fwup.CmdProductConfigGet:
-						body = fwup.EncodeProductConfigResponse(fwup.ProductConfig{Provisioned: true, DeviceSerial: "SLAM8STEP", HardwareVersion: "1.1"})
+						body = fwup.EncodeProductConfigResponse(fwup.ProductConfig{Provisioned: true, DeviceSerial: "PIPELINE1", HardwareVersion: "1.1"})
 					case fwup.CmdDeviceInfo:
 						body = fwup.EncodeDeviceInfoResponse(fwup.DeviceInfoResponse{
 							HardwareID: meta.HardwareID, BoardID: meta.BoardID, BoardRevision: meta.BoardRevision,
@@ -381,6 +397,14 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 		}
 
 		s := &Service{client: core.New(backend, nil), ctx: t.Context(), guardDir: t.TempDir()}
+		s.waitFn = func(ctx context.Context, delay time.Duration) error {
+			if !serialLink || commitCount != 1 {
+				t.Error("unexpected post-install reconnect delay")
+			}
+			checkReconnectDelay(t, ctx, delay, 8*time.Second)
+			waits++
+			return nil
+		}
 		t.Cleanup(func() { _ = s.detach() })
 		res := s.Scan()
 		if len(res.Devices) != 1 {
@@ -399,11 +423,14 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 		if commitCount != 1 {
 			t.Fatalf("COMMIT count = %d, want 1", commitCount)
 		}
+		if serialLink && waits != 1 || !serialLink && waits != 0 {
+			t.Fatalf("post-install wait count = %d for serial=%t", waits, serialLink)
+		}
 		return s.Snapshot().Upgrade
 	}
 
 	t.Run("from App traverses all 8 steps", func(t *testing.T) {
-		up := runFlow(t, true)
+		up := runFlow(t, true, false)
 		if up.Status != verified || !up.StartedInApp || up.Step != StepReconnectApp || up.Observed != meta.Version.String() {
 			t.Fatalf("unexpected App upgrade result: %+v", up)
 		}
@@ -422,7 +449,7 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 	})
 
 	t.Run("from Boot skips steps 1-3", func(t *testing.T) {
-		up := runFlow(t, false)
+		up := runFlow(t, false, false)
 		if up.Status != verified || up.StartedInApp || up.Step != StepReconnectApp {
 			t.Fatalf("unexpected Boot upgrade result: %+v", up)
 		}
@@ -439,6 +466,13 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 			if !seen[want] {
 				t.Errorf("missing Boot-entry upgrade log for step %q; logs=%+v", want, up.Logs)
 			}
+		}
+	})
+
+	t.Run("serial waits for swap after COMMIT", func(t *testing.T) {
+		up := runFlow(t, false, true)
+		if up.Status != verified || up.Observed != meta.Version.String() {
+			t.Fatalf("unexpected serial upgrade result: %+v", up)
 		}
 	})
 }

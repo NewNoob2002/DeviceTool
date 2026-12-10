@@ -74,8 +74,10 @@ func (s *Service) switchModeWithHook(ctx context.Context, mode product.Mode, onR
 }
 
 func (s *Service) reconnect(ctx context.Context, old core.Device, target product.Mode) error {
-	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
-	defer cancel()
+	return s.reconnectWithWait(ctx, old, target, false)
+}
+
+func (s *Service) reconnectWithWait(ctx context.Context, old core.Device, target product.Mode, postInstall bool) error {
 	descriptor, err := old.Descriptor()
 	if err != nil {
 		return err
@@ -84,13 +86,23 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 	if old.SerialNumber == "" && (descriptor.IdentitySource != product.IdentityFromProductConfig || target != product.ModeUnknown) {
 		return i18nError("backend.reconnect.noSerial")
 	}
-	if delay := descriptor.AppReconnectDelayMS; delay > 0 && target == product.ModeApp {
-		wait := time.NewTimer(time.Duration(delay) * time.Millisecond)
-		defer wait.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-wait.C:
+	var delay time.Duration
+	if target == product.ModeApp {
+		ms := descriptor.AppReconnectDelayMS
+		if postInstall && descriptor.PostInstallReconnectDelayMS > 0 {
+			ms = descriptor.PostInstallReconnectDelayMS
+		}
+		delay = time.Duration(max(ms, 0)) * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(ctx, delay+16*time.Second)
+	defer cancel()
+	if delay > 0 {
+		wait := s.waitFn
+		if wait == nil {
+			wait = waitReconnectDelay
+		}
+		if err := wait(ctx, delay); err != nil {
+			return err
 		}
 	}
 	var lastErr error
@@ -153,6 +165,17 @@ func (s *Service) reconnect(ctx context.Context, old core.Device, target product
 			return wrapI18nError("backend.reconnect.sameDeviceTimeout", joinI18nErrors(ctx.Err(), lastErr))
 		case <-wait.C:
 		}
+	}
+}
+
+func waitReconnectDelay(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 

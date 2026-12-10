@@ -95,6 +95,7 @@ type Service struct {
 	rtcmRecFile       *os.File
 	rtcmRecPath       string
 	onBaudProbe       func(SerialBaudProbeEvent)
+	waitFn            func(context.Context, time.Duration) error
 	upgradeStartedAt  time.Time
 	upgradeStageSince time.Time
 	upgradeLastStage  session.InstallStage

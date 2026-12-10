@@ -15,6 +15,7 @@ const ID product.ID = "usbhost"
 
 // descriptor.json 的 app_reconnect_delay_ms=1000：boot_go 后仍有 300 ms 的监听窗口，
 // 重连 App 前等待镜像检查和窗口结束，避免 HELLO 把正常启动留在 Recovery。
+// post_install_reconnect_delay_ms 另外预留 MCUboot 的镜像交换时间。
 //
 //go:embed descriptor.json
 var descriptorJSON []byte

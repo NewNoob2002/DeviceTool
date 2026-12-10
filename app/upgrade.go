@@ -284,7 +284,7 @@ func (s *Service) Install() error {
 		s.note("WARN", err.Error())
 	}
 	s.setBusy(i18nMessage("backend.busy.waitApp"))
-	if err := s.reconnect(ctx, *s.reconnectFrom, product.ModeApp); err != nil {
+	if err := s.reconnectWithWait(ctx, *s.reconnectFrom, product.ModeApp, true); err != nil {
 		s.mutateUpgrade(func(u *UpgradeState) {
 			u.Message = i18nMessage("backend.upgrade.commitReconnectionRequired", messageArgs{"error": err.Error()})
 			s.appendUpgradeLogLocked(StepReconnectApp, "WARN", i18nMessage("backend.upgrade.appReconnectFailed", messageArgs{"error": err.Error()}))

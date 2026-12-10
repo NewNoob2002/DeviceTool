@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,37 @@ import (
 	"devicetool/core/transport/serial"
 	goserial "go.bug.st/serial"
 )
+
+func TestInstallPostInstallWait(t *testing.T) {
+	if got := installWait("serial", -time.Second); got != 8*time.Second {
+		t.Errorf("automatic serial wait = %s, want 8s", got)
+	}
+	if got := installWait("usb", -time.Second); got != 0 {
+		t.Errorf("automatic USB wait = %s, want 0s", got)
+	}
+	if got := installWait("serial", 0); got != 0 {
+		t.Errorf("explicit zero wait = %s", got)
+	}
+	for _, tt := range []struct {
+		name     string
+		args     []string
+		wantLine string
+		wantErr  error
+	}{
+		{name: "fake auto"},
+		{name: "forced wait", args: []string{"--post-install-wait", "1ms"}, wantLine: "waiting 1ms for firmware swap and Boot listen window...\n"},
+		{name: "canceled wait", args: []string{"--post-install-wait", "5s", "--timeout", "1"},
+			wantLine: "waiting 5s for firmware swap and Boot listen window...\n", wantErr: context.DeadlineExceeded},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := run(append([]string{"install", "--transport", "fake"}, tt.args...), &out, &stderr)
+			if !errors.Is(err, tt.wantErr) || stderr.String() != tt.wantLine || !strings.Contains(out.String(), "installed version=") {
+				t.Fatalf("install stdout=%q stderr=%q err=%v", &out, &stderr, err)
+			}
+		})
+	}
+}
 
 func TestCLIHelloInfoAndInstallFake(t *testing.T) {
 	var out, errOut bytes.Buffer
