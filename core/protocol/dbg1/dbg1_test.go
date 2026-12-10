@@ -188,3 +188,28 @@ func TestRejectsInvalidFramesAndArgs(t *testing.T) {
 		t.Fatalf("expected invalid REG_READ device to fail")
 	}
 }
+
+func TestProductCommandRange(t *testing.T) {
+	for _, cmd := range []Command{CmdProductMin, 0x65, CmdProductMax} {
+		if !cmd.IsProductCommand() || cmd.Idempotent() {
+			t.Fatalf("command 0x%x not recognized as non-idempotent", uint8(cmd))
+		}
+		for _, size := range []int{0, 3, MaxPayload} {
+			wire, err := NewRequest(cmd, 2, make([]byte, size)).Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f, err := DecodeFrame(wire); err != nil || f.Command != cmd || len(f.Payload) != size {
+				t.Fatalf("frame = %+v, err = %v", f, err)
+			}
+		}
+		if err := NewRequest(cmd, 1, make([]byte, MaxPayload+1)).Validate(); err == nil {
+			t.Fatal("accepted oversized request")
+		}
+	}
+	for _, cmd := range []Command{0x4f, CmdEvtTelemetry, 0x82} {
+		if cmd.IsProductCommand() || NewRequest(cmd, 1, nil).Validate() == nil {
+			t.Fatalf("command 0x%x accepted as a product request", uint8(cmd))
+		}
+	}
+}

@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"devicetool/core"
+	"devicetool/core/framing"
 	"devicetool/core/image"
 	"devicetool/core/product"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/session"
+	"devicetool/core/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -37,6 +39,9 @@ type ImagePreview struct {
 	HardwareID    uint32
 	BoardID       uint32
 	BoardRevision uint16
+	Format        string
+	ProjectName   string
+	FlashOffset   uint32
 }
 
 type firmware struct {
@@ -74,6 +79,7 @@ type UpgradeState struct {
 	Stage        session.InstallStage
 	Step         UpgradeStep
 	StartedInApp bool
+	DirectFlash  bool
 	Product      product.ID
 	Message      string
 	Serial       string
@@ -99,16 +105,29 @@ func (s *Service) ChooseFirmware() error {
 	}
 	defer end()
 	state := s.Snapshot()
-	if state.Info == nil || state.Info.ImageCapacity == 0 {
-		return i18nError("backend.upgrade.capacityRequired")
+	var inspector product.FirmwareInspector
+	if s.conn != nil && !s.conn.Descriptor().SupportsFWUP() {
+		inspector, _ = s.conn.Product().(product.FirmwareInspector)
+	}
+	capacity := int64(4 << 20)
+	if inspector == nil {
+		if state.Info == nil || state.Info.ImageCapacity == 0 {
+			return i18nError("backend.upgrade.capacityRequired")
+		}
+		capacity = int64(state.Info.ImageCapacity)
 	}
 	if blocksInstall(state.Upgrade.Status) {
 		return i18nError("backend.upgrade.verifyPrevious")
 	}
 	title, filter := s.dialogLabels("选择已签名的 MCUboot 镜像", "MCUboot 镜像", "Choose a signed MCUboot image", "MCUboot image")
-	desktop := application.Get()
-	path, err := desktop.Dialog.OpenFile().AttachToWindow(desktop.Window.Current()).
-		SetTitle(title).AddFilter(filter, "*.bin").PromptForSingleSelection()
+	if inspector != nil {
+		title, filter = s.dialogLabels("选择固件镜像", "固件镜像", "Choose firmware image", "Firmware image")
+	}
+	choose := s.chooseFirmwareFile
+	if choose == nil {
+		choose = chooseFirmwareDialog
+	}
+	path, err := choose(title, filter)
 	if path == "" || err != nil {
 		return err
 	}
@@ -117,27 +136,42 @@ func (s *Service) ChooseFirmware() error {
 		return err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, int64(state.Info.ImageCapacity)+1))
+	data, err := io.ReadAll(io.LimitReader(file, capacity+1))
 	if err != nil {
 		return err
 	}
-	if uint64(len(data)) > uint64(state.Info.ImageCapacity) {
+	if int64(len(data)) > capacity {
 		return i18nError("backend.upgrade.capacityExceeded")
 	}
-	parsed, err := image.Parse(data)
-	if err != nil {
-		return err
+	preview := ImagePreview{Name: filepath.Base(path), Size: len(data)}
+	if inspector != nil {
+		parsed, err := inspector.InspectFirmware(data)
+		if err != nil {
+			return wrapI18nError("backend.upgrade.inspectFailed", err)
+		}
+		preview.Format, preview.Version, preview.ProjectName = parsed.Format, parsed.Version, parsed.ProjectName
+		preview.FlashOffset = parsed.FlashOffset
+		preview.HardwareID, preview.BoardID, preview.BoardRevision = parsed.HardwareID, parsed.BoardID, parsed.BoardRevision
+	} else {
+		parsed, err := image.Parse(data)
+		if err != nil {
+			return err
+		}
+		m := parsed.Meta
+		preview.Version, preview.HardwareID, preview.BoardID, preview.BoardRevision = m.Version.String(), m.HardwareID, m.BoardID, m.BoardRevision
 	}
-	m := parsed.Meta
-	s.prepared = &firmware{bytes: data, preview: ImagePreview{
-		Name: filepath.Base(path), Size: len(data), Version: m.Version.String(),
-		HardwareID: m.HardwareID, BoardID: m.BoardID, BoardRevision: m.BoardRevision,
-	}}
+	s.prepared = &firmware{bytes: data, preview: preview}
 	s.mu.Lock()
 	s.state.Image = &s.prepared.preview
 	s.dirty = true
 	s.mu.Unlock()
 	return nil
+}
+
+func chooseFirmwareDialog(title, filter string) (string, error) {
+	desktop := application.Get()
+	return desktop.Dialog.OpenFile().AttachToWindow(desktop.Window.Current()).
+		SetTitle(title).AddFilter(filter, "*.bin").PromptForSingleSelection()
 }
 
 func (s *Service) Install() error {
@@ -155,6 +189,9 @@ func (s *Service) Install() error {
 	}
 	selected := s.prepared
 	d := s.conn.Device()
+	if flasher, ok := s.conn.Product().(product.FirmwareFlasher); ok && !s.conn.Descriptor().SupportsFWUP() {
+		return s.installDirect(d, selected, flasher)
+	}
 	if d.SerialNumber == "" {
 		return i18nError("backend.upgrade.serialRequired")
 	}
@@ -295,6 +332,92 @@ func (s *Service) Install() error {
 	s.recordUpgradeLog(StepReconnectApp, "INFO",
 		i18nMessage("backend.upgrade.appReconnected", messageArgs{"mode": reconnected.Mode, "serial": reconnected.SerialNumber}))
 	return s.verify(ctx)
+}
+
+func (s *Service) installDirect(old core.Device, selected *firmware, flasher product.FirmwareFlasher) error {
+	descriptor := s.conn.Descriptor()
+	baudRate := descriptor.Transport.BootBaud
+	if baudRate == 0 {
+		baudRate = session.BootUARTBaudRate
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	now := time.Now()
+	s.mu.Lock()
+	s.cancelUpgrade, s.state.CanCancel = cancel, true
+	s.upgradeStartedAt = now
+	s.state.Upgrade = UpgradeState{
+		Status: installing, Step: StepBegin, StartedInApp: true, DirectFlash: true, Product: old.Candidate.Product,
+		Serial: old.SerialNumber, Target: selected.preview.Version, Total: selected.preview.Size,
+		StartedAtMs: now.UnixMilli(),
+	}
+	s.dirty = true
+	s.mu.Unlock()
+
+	fail := func(err error) error {
+		msg := i18nMessage("backend.upgrade.flashFailed", messageArgs{"error": err.Error()})
+		s.mutateUpgrade(func(u *UpgradeState) {
+			u.Status, u.Message = failed, msg
+			s.appendUpgradeLogLocked(u.Step, "ERROR", msg)
+		})
+		return err
+	}
+	if err := s.detach(); err != nil {
+		return fail(err)
+	}
+	tr, err := s.client.OpenRaw(ctx, old.Candidate, framing.KindDBG1, baudRate)
+	if err != nil {
+		return fail(err)
+	}
+	var previousStage string
+	flashErr := flasher.FlashFirmware(ctx, tr, selected.bytes, updater.FlashOptions{
+		Offset: selected.preview.FlashOffset, VerifyMD5: true,
+		OnProgress: func(p updater.Progress) {
+			s.mutateUpgrade(func(u *UpgradeState) {
+				u.Sent, u.Total = p.SentBytes, p.TotalBytes
+				key := ""
+				switch p.Stage {
+				case updater.StageReset:
+					u.Step, u.Stage, key = StepBegin, "", "backend.upgrade.flashReset"
+				case updater.StageSync:
+					u.Step, u.Stage, key = StepBegin, "", "backend.upgrade.flashSync"
+				case updater.StageErase:
+					u.Step, u.Stage, key = StepBegin, session.StageErasing, "backend.upgrade.flashErase"
+				case updater.StageTransferring:
+					u.Step, u.Stage, key = StepTransfer, session.StageTransferring, "backend.upgrade.flashTransfer"
+				case updater.StageVerifying:
+					u.Step, u.Stage, key = StepVerifyCommit, session.StageVerifying, "backend.upgrade.flashVerify"
+				case updater.StageRebooting:
+					u.Step, u.Stage, key = StepReconnectApp, "", "backend.upgrade.flashReboot"
+				}
+				if key != "" && previousStage != p.Stage {
+					s.appendUpgradeLogLocked(u.Step, "INFO", i18nMessage(key))
+				}
+				if p.Message != "" {
+					s.appendUpgradeLogLocked(u.Step, "INFO", p.Message)
+				}
+				previousStage = p.Stage
+			})
+		},
+	})
+	if err := errors.Join(flashErr, tr.Close()); err != nil {
+		return fail(err)
+	}
+	s.mu.Lock()
+	s.state.CanCancel = false
+	s.mu.Unlock()
+	s.setBusy(i18nMessage("backend.busy.waitApp"))
+	s.advanceUpgradeStep(StepReconnectApp, "INFO", i18nMessage("backend.upgrade.flashReconnect"))
+	if err := s.reconnectWithWait(ctx, old, product.ModeApp, true); err != nil {
+		return fail(wrapI18nError("backend.upgrade.flashReconnectFailed", err))
+	}
+	msg := i18nMessage("backend.upgrade.flashVerified")
+	s.mutateUpgrade(func(u *UpgradeState) {
+		u.Status, u.Message = verified, msg
+		u.Sent = u.Total
+		s.appendUpgradeLogLocked(StepReconnectApp, "INFO", msg)
+	})
+	return nil
 }
 
 func (s *Service) applyUpgradeProgress(p session.InstallProgress) {

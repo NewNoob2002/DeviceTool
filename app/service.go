@@ -90,17 +90,18 @@ type Service struct {
 	logSequence   int
 	sourceDropped int
 
-	adminKey          *ecdsa.PrivateKey
-	adminChallenge    [fwup.AdminChallengeSize]byte
-	adminHasChallenge bool
-	unlockTimeoutSec  uint16
-	rtcmRecFile       *os.File
-	rtcmRecPath       string
-	onBaudProbe       func(SerialBaudProbeEvent)
-	waitFn            func(context.Context, time.Duration) error
-	upgradeStartedAt  time.Time
-	upgradeStageSince time.Time
-	upgradeLastStage  session.InstallStage
+	adminKey           *ecdsa.PrivateKey
+	adminChallenge     [fwup.AdminChallengeSize]byte
+	adminHasChallenge  bool
+	unlockTimeoutSec   uint16
+	rtcmRecFile        *os.File
+	rtcmRecPath        string
+	onBaudProbe        func(SerialBaudProbeEvent)
+	chooseFirmwareFile func(title, filter string) (string, error)
+	waitFn             func(context.Context, time.Duration) error
+	upgradeStartedAt   time.Time
+	upgradeStageSince  time.Time
+	upgradeLastStage   session.InstallStage
 }
 
 func New() (*Service, error) {

@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -289,5 +291,35 @@ func TestCLIProvision(t *testing.T) {
 	}
 	if _, err = provision("--device-serial", "USBH0002", "--hw-version", "V1.1"); err == nil || !strings.Contains(err.Error(), "already provisioned") {
 		t.Fatalf("expected conflict error, got %v", err)
+	}
+}
+
+func TestSerialROMImageSelectsRawInstall(t *testing.T) {
+	imagePath := filepath.Join(t.TempDir(), "app.bin")
+	data := make([]byte, 0x120)
+	data[0] = 0xe9
+	binary.LittleEndian.PutUint32(data[0x20:], 0xabcd5432)
+	if err := os.WriteFile(imagePath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	originalOpen := openSerialPort
+	t.Cleanup(func() { openSerialPort = originalOpen })
+	opened := 0
+	errOpen := errors.New("fake serial open")
+	openSerialPort = func(cfg serial.Config) (transport.Transport, error) {
+		opened++
+		if cfg.PortName != "fake-serial" || cfg.BaudRate != 115200 {
+			t.Fatalf("open config = %+v", cfg)
+		}
+		return nil, errOpen
+	}
+	for _, opts := range [][]string{{"--product", "extspeaker"}, {"--transport", "serial"}} {
+		args := append(append([]string{}, opts...), "--port", "fake-serial", "--baud", "460800", imagePath)
+		if err := runInstall(args, io.Discard, io.Discard); !errors.Is(err, errOpen) {
+			t.Fatalf("install %v returned %v", opts, err)
+		}
+	}
+	if opened != 2 {
+		t.Fatalf("opened %d transports", opened)
 	}
 }

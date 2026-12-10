@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"devicetool/products/extspeaker"
 	"devicetool/products/usbhost"
 )
 
@@ -30,6 +31,9 @@ func TestCatalogMatchesGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range got {
+		if d["id"] == string(extspeaker.ID) && d["post_install_reconnect_delay_ms"] != float64(2500) {
+			t.Errorf("ExtSpeaker post-install reconnect delay = %v, want 2500", d["post_install_reconnect_delay_ms"])
+		}
 		if d["id"] == string(usbhost.ID) {
 			if delay := d["app_reconnect_delay_ms"]; delay != float64(1000) {
 				t.Errorf("USBHost reconnect delay = %v, want 1000", delay)

@@ -39,6 +39,8 @@ const (
 	CmdClearStats   Command = 0x42
 	CmdDriverList   Command = 0x43
 	CmdReprobe      Command = 0x44
+	CmdProductMin   Command = 0x50
+	CmdProductMax   Command = 0x7f
 	CmdEvtTelemetry Command = 0x80
 	CmdEvtLog       Command = 0x81
 )
@@ -48,9 +50,15 @@ func (c Command) IsEvent() bool {
 	return c == CmdEvtTelemetry || c == CmdEvtLog
 }
 
+// IsProductCommand 判断命令是否属于产品扩展范围。
+func (c Command) IsProductCommand() bool { return c >= CmdProductMin && c <= CmdProductMax }
+
 // Idempotent 判断该命令在传输超时时是否可安全重发。
 // 写配置、复位、统计清零和重探测不得因超时自动重发。
 func (c Command) Idempotent() bool {
+	if c.IsProductCommand() {
+		return false
+	}
 	switch c {
 	case CmdConfigSet, CmdConfigReset, CmdReboot, CmdClearStats, CmdReprobe:
 		return false
@@ -239,6 +247,12 @@ func (f Frame) Validate() error {
 }
 
 func validateRequestPayload(cmd Command, b []byte) error {
+	if cmd.IsProductCommand() {
+		if len(b) > MaxPayload {
+			return ErrInvalidPayload
+		}
+		return nil
+	}
 	switch cmd {
 	case CmdHello, CmdTelemetryGet, CmdConfigReset, CmdStats, CmdClearStats, CmdReprobe:
 		if len(b) != 0 {
@@ -715,7 +729,7 @@ func isKnownCommand(c Command) bool {
 		CmdEvtTelemetry, CmdEvtLog:
 		return true
 	default:
-		return false
+		return c.IsProductCommand()
 	}
 }
 

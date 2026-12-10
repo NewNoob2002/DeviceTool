@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"devicetool/core/baud"
 	"devicetool/core/framing"
@@ -111,6 +112,14 @@ func NewLocal() (*Client, error) {
 // Discover 返回本机 USB 设备和可供用户选择的串口。一个后端失败时可能有部分结果。
 func (c *Client) Discover(ctx context.Context) ([]Candidate, error) {
 	return c.backend.Discover(ctx)
+}
+
+// OpenRaw 打开独占传输，无协议协商。调用方负责关闭。
+func (c *Client) OpenRaw(ctx context.Context, candidate Candidate, protocol framing.Kind, baudRate int) (transport.Transport, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.backend.Open(ctx, candidate, protocol, baudRate)
 }
 
 type ConnectOptions struct {
@@ -352,6 +361,17 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 				return nil, err
 			}
 			d.SerialNumber = cfg.DeviceSerial
+		}
+	}
+	if identity, ok := resolved.(product.TelemetryIdentityProvider); ok &&
+		d.SerialNumber == "" && conn.debug != nil && d.DBG1.Capabilities&dbg1.CapTelemetry != 0 {
+		readCtx, cancel := context.WithTimeout(ctx, time.Second)
+		body, err := conn.debug.RequestDBG1(readCtx, dbg1.CmdTelemetryGet, nil)
+		cancel()
+		if err == nil {
+			if fields, err := conn.DecodeTLVs(body); err == nil {
+				d.SerialNumber = identity.TelemetryIdentity(fields)
+			}
 		}
 	}
 	if opts.ExpectedDeviceSerial != "" && opts.ExpectedDeviceSerial != d.SerialNumber {

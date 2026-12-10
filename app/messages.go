@@ -116,6 +116,19 @@ func plainMessage(text string) string {
 }
 
 var plainMessages = map[string]string{
+	"backend.debug.actionMAC":                   "请输入有效的蓝牙 MAC 地址，格式为 AA:BB:CC:DD:EE:FF。",
+	"backend.debug.actionRange":                 "参数 {arg} 必须为 {min} 到 {max} 之间的整数。",
+	"backend.upgrade.inspectFailed":             "无法识别固件镜像：{error}",
+	"backend.upgrade.flashFailed":               "直接烧录失败：{error}",
+	"backend.upgrade.flashReset":                "正在复位并进入 ROM 下载模式",
+	"backend.upgrade.flashSync":                 "正在与 ROM 下载器同步",
+	"backend.upgrade.flashErase":                "正在擦除目标 Flash 区域",
+	"backend.upgrade.flashTransfer":             "正在写入压缩固件数据",
+	"backend.upgrade.flashVerify":               "正在校验 Flash 数据的 MD5",
+	"backend.upgrade.flashReboot":               "正在复位设备",
+	"backend.upgrade.flashReconnect":            "正在等待设备应用重连",
+	"backend.upgrade.flashReconnectFailed":      "固件已写入并校验，但设备未重连：{error}",
+	"backend.upgrade.flashVerified":             "固件已写入并通过 MD5 校验，设备已重连。",
 	"backend.admin.authenticated":               "管理员认证已通过（当前会话有效）",
 	"backend.admin.authenticationFailed":        "管理员认证失败：{error}",
 	"backend.admin.authenticationRequired":      "请先完成管理员签名认证",

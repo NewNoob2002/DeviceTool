@@ -17,6 +17,9 @@ func TestProductModesAndCapabilities(t *testing.T) {
 	app := fwup.CapProductConfig | fwup.CapReboot
 	for _, p := range product.All() {
 		d := p.Descriptor()
+		if !d.SupportsFWUP() {
+			continue
+		}
 		for _, tt := range []struct {
 			mode            product.Mode
 			pid             uint16

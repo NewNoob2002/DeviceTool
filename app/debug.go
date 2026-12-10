@@ -529,6 +529,7 @@ func (s *Service) DebugReboot() error {
 		return err
 	}
 	old := s.conn.Device()
+	canReconnect := old.SerialNumber != "" || (old.Candidate.Port != "" && !s.conn.Descriptor().SupportsFWUP())
 	payload, err := dbg1.EncodeReboot(0)
 	if err != nil {
 		return err
@@ -544,7 +545,7 @@ func (s *Service) DebugReboot() error {
 	if err := s.detach(); err != nil {
 		s.note("WARN", err.Error())
 	}
-	if old.SerialNumber == "" {
+	if !canReconnect {
 		return rebootErr
 	}
 	s.setBusy(i18nMessage("backend.busy.waitApp"))

@@ -14,7 +14,7 @@ var (
 func testProductID(kind transport.Kind) product.ID {
 	for _, p := range product.All() {
 		d := p.Descriptor()
-		if d.Transport.Kind == kind {
+		if d.Transport.Kind == kind && d.SupportsFWUP() {
 			return d.ID
 		}
 	}

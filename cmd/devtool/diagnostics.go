@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -164,12 +165,30 @@ func probeCandidate(ctx context.Context, client *core.Client, candidate core.Can
 }
 
 func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) (core.Candidate, error) {
+	id := product.ID(cf.productID)
+	if id != "" {
+		p, ok := product.Lookup(id)
+		if !ok {
+			return core.Candidate{}, fmt.Errorf("%w: %q", core.ErrProductUnknown, id)
+		}
+		if cf.transportKind != "fake" && !strings.EqualFold(string(p.Descriptor().Transport.Kind), cf.transportKind) {
+			return core.Candidate{}, fmt.Errorf("product %q does not support %s transport", id, cf.transportKind)
+		}
+	}
 	switch strings.ToLower(cf.transportKind) {
 	case "serial":
 		if cf.port == "" {
 			return core.Candidate{}, errors.New("serial: port name is required")
 		}
-		return core.Candidate{Transport: transport.KindSerial, Port: cf.port}, nil
+		candidate := core.Candidate{Product: id, Transport: transport.KindSerial, Port: cf.port}
+		if id == "" {
+			for _, p := range product.All() {
+				if d := p.Descriptor(); d.SerialLink() {
+					candidate.PossibleProducts = append(candidate.PossibleProducts, d.ID)
+				}
+			}
+		}
+		return candidate, nil
 	case "usb", "fake":
 	default:
 		return core.Candidate{}, fmt.Errorf("unsupported transport %q", cf.transportKind)
@@ -191,6 +210,7 @@ func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) 
 	found := false
 	for _, candidate := range candidates {
 		if candidate.TransportKind() != transport.KindUSB ||
+			id != "" && candidate.Product != id && !slices.Contains(candidate.PossibleProducts, id) ||
 			cf.serialNumber != "" && candidate.SerialNumber != cf.serialNumber ||
 			pid != 0 && candidate.PID != uint16(pid) ||
 			mode == usb.ModeBoot && candidate.Mode != product.ModeBoot ||
@@ -204,6 +224,9 @@ func selectDBGCandidate(ctx context.Context, client *core.Client, cf connFlags) 
 	}
 	if !found {
 		return core.Candidate{}, errors.Join(transport.ErrNotFound, discoverErr)
+	}
+	if id != "" {
+		selected.Product = id
 	}
 	return selected, nil
 }
@@ -226,6 +249,7 @@ func runDBG(ctx context.Context, client *core.Client, args []string, stdout, std
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	applyProductTransport(fs, &cf)
 	if fs.NArg() != 0 {
 		return errors.New("dbg takes no positional arguments")
 	}

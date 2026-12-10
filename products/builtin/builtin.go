@@ -2,6 +2,7 @@
 package builtin
 
 import (
+	_ "devicetool/products/extspeaker"
 	_ "devicetool/products/slam"
 	_ "devicetool/products/usbhost"
 )

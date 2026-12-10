@@ -9,11 +9,26 @@ import (
 	"devicetool/core/protocol/dbg1"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
+	"devicetool/core/updater"
 )
 
 // Product 提供产品发现与连接所需的静态描述。
 type Product interface {
 	Descriptor() Descriptor
+}
+
+// FirmwareInspector 和 FirmwareFlasher 提供可选的产品专用升级路径。
+type FirmwareInspector interface {
+	InspectFirmware(data []byte) (updater.ImageInfo, error)
+}
+
+type FirmwareFlasher interface {
+	FlashFirmware(ctx context.Context, tr transport.Transport, data []byte, opts updater.FlashOptions) error
+}
+
+// TelemetryIdentityProvider 从遥测提取备用设备标识，用于没有转接器序列号的连接。
+type TelemetryIdentityProvider interface {
+	TelemetryIdentity(fields []dbg1.TLV) string
 }
 
 type DebugConfigEncoder interface {

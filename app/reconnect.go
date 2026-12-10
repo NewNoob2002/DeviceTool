@@ -83,7 +83,8 @@ func (s *Service) reconnectWithWait(ctx context.Context, old core.Device, target
 		return err
 	}
 	serialLink := descriptor.SerialLink()
-	if old.SerialNumber == "" && (descriptor.IdentitySource != product.IdentityFromProductConfig || target != product.ModeUnknown) {
+	if old.SerialNumber == "" && (!serialLink || descriptor.SupportsFWUP()) &&
+		(descriptor.IdentitySource != product.IdentityFromProductConfig || target != product.ModeUnknown) {
 		return i18nError("backend.reconnect.noSerial")
 	}
 	var delay time.Duration

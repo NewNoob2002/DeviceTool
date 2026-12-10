@@ -119,6 +119,9 @@ export interface ImagePreview {
     "HardwareID": number;
     "BoardID": number;
     "BoardRevision": number;
+    "Format": string;
+    "ProjectName": string;
+    "FlashOffset": number;
 }
 
 export interface LogBatch {
@@ -330,6 +333,7 @@ export interface UpgradeState {
     "Stage": session$0.InstallStage;
     "Step": UpgradeStep;
     "StartedInApp": boolean;
+    "DirectFlash": boolean;
     "Product": product$0.ID;
     "Message": string;
     "Serial": string;

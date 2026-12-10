@@ -1,0 +1,28 @@
+{
+  "id": "extspeaker",
+  "name": "ExtSpeaker",
+  "transport": {
+    "kind": "serial",
+    "auto_baud": false,
+    "boot_baud": 115200,
+    "protocols": ["dbg1"],
+    "usb_bridges": [
+      {"vid": 6790, "pid": 29987},
+      {"vid": 6790, "pid": 21972},
+      {"vid": 4292, "pid": 60000},
+      {"vid": 1027, "pid": 24577}
+    ]
+  },
+  "mode_source": "",
+  "identity_source": "usb_serial",
+  "app_reconnect_delay_ms": 2000,
+  "post_install_reconnect_delay_ms": 2500,
+  "features": [
+    {"page": "speaker", "id": "speaker_control", "mode": "app", "dbg1": 1},
+    {"page": "upgrade", "id": "esp_flash", "mode": "app"},
+    {"page": "debug", "id": "telemetry", "mode": "app", "dbg1": 1},
+    {"page": "debug", "id": "config", "mode": "app", "dbg1": 4},
+    {"page": "debug", "id": "registers", "mode": "app", "dbg1": 8},
+    {"page": "debug", "id": "debug_reboot", "mode": "app", "dbg1": 16}
+  ]
+}

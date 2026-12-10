@@ -22,18 +22,23 @@ import (
 	"devicetool/core/transport"
 	"devicetool/core/transport/serial"
 	"devicetool/core/transport/usb"
+	"devicetool/core/updater"
+	"devicetool/core/updater/esprom"
 	_ "devicetool/products/builtin"
 	"devicetool/products/slam"
 )
 
 type connFlags struct {
+	productID     string
 	transportKind string
 	port          string
 	baud          int
+	baudSet       bool
 	serialNumber  string
 	mode          string
 	pidHex        string
 	timeoutSec    int
+	timeoutSet    bool
 }
 
 func main() {
@@ -98,21 +103,25 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  devtool hello [--catch-window] [flags]")
 	fmt.Fprintln(w, "  devtool info [flags]")
 	fmt.Fprintln(w, "  devtool slot-info [flags]")
-	fmt.Fprintln(w, "  devtool install [--post-install-wait <duration>] [flags] [<signed-image.bin>]")
+	fmt.Fprintln(w, "  devtool install [--post-install-wait <duration>] [flags] [<image.bin>]")
 	fmt.Fprintln(w, "  devtool reboot [--target boot|app] [flags]")
 	fmt.Fprintln(w, "  devtool provision --device-serial <sn> --hw-version <ver> [--app-pid <hex>] [flags]")
 	fmt.Fprintln(w, "通用连接参数:")
 	fmt.Fprintln(w, "  --transport usb|serial|fake  传输方式（默认 usb）")
+	fmt.Fprintln(w, "  --product <id>               产品标识（dbg / install）")
 	fmt.Fprintln(w, "  --port <path>                串口设备路径（serial 模式必填）")
 	fmt.Fprintln(w, "  --baud <rate>                串口波特率（默认 115200）")
 	fmt.Fprintln(w, "  --serial <usb-sn>            USB 序列号过滤")
 	fmt.Fprintln(w, "  --mode any|boot|app          USB 设备模式过滤（默认 any）")
 	fmt.Fprintln(w, "  --pid <hex>                  USB PID 十六进制过滤")
-	fmt.Fprintln(w, "  --timeout <sec>              命令总超时秒数（默认 15）")
+	fmt.Fprintln(w, "  --timeout <sec>              命令总超时秒数（默认 15，直接烧录为 180）")
 	fmt.Fprintln(w, "scan 的 --timeout 对每个候选单独计时（默认 3 秒）。dbg --watch 每次读取单独计时，按 Ctrl-C 停止。")
 }
 
 func registerConnFlags(fs *flag.FlagSet, cf *connFlags) {
+	if fs.Name() == "dbg" || fs.Name() == "install" {
+		fs.StringVar(&cf.productID, "product", "", "product ID")
+	}
 	fs.StringVar(&cf.transportKind, "transport", "usb", "transport type: usb|serial|fake")
 	fs.StringVar(&cf.port, "port", "", "serial port path")
 	fs.IntVar(&cf.baud, "baud", serial.DefaultBaudRate, "serial baud rate")
@@ -120,6 +129,17 @@ func registerConnFlags(fs *flag.FlagSet, cf *connFlags) {
 	fs.StringVar(&cf.mode, "mode", "any", "USB mode filter: any|boot|app")
 	fs.StringVar(&cf.pidHex, "pid", "", "USB product ID in hex")
 	fs.IntVar(&cf.timeoutSec, "timeout", 15, "overall timeout in seconds")
+}
+
+func applyProductTransport(fs *flag.FlagSet, cf *connFlags) {
+	if cf.productID == "" {
+		return
+	}
+	var explicit bool
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "transport" })
+	if p, ok := product.Lookup(product.ID(cf.productID)); ok && !explicit {
+		cf.transportKind = string(p.Descriptor().Transport.Kind)
+	}
 }
 
 var openSerialPort = func(cfg serial.Config) (transport.Transport, error) {
@@ -151,8 +171,18 @@ func openSession(cf connFlags) (*session.Session, error) {
 			}
 			pid = uint16(v)
 		}
-		p, _ := product.Lookup(slam.ID)
-		fwupNames, _ := p.(product.USBInterfaceNamer).USBInterfaceNames()
+		id := product.ID(cf.productID)
+		if id == "" {
+			id = slam.ID
+		}
+		p, ok := product.Lookup(id)
+		if !ok || p.Descriptor().Transport.Kind != transport.KindUSB || !p.Descriptor().SupportsFWUP() {
+			return nil, fmt.Errorf("product %q does not support USB FWUP", id)
+		}
+		var fwupNames []string
+		if names, ok := p.(product.USBInterfaceNamer); ok {
+			fwupNames, _ = names.USBInterfaceNames()
+		}
 		tr, err = usb.Open(usb.OpenConfig{
 			VID:            p.Descriptor().Transport.VID,
 			InterfaceNames: fwupNames,
@@ -335,6 +365,16 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	applyProductTransport(fs, &cf)
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "baud":
+			cf.baudSet = true
+		case "timeout":
+			cf.timeoutSet = true
+		}
+	})
+
 	if *waitFlag < 0 && *waitFlag != -time.Second {
 		return errors.New("--post-install-wait must be non-negative or -1s for auto")
 	}
@@ -350,11 +390,43 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 	} else if fs.NArg() == 0 && strings.EqualFold(cf.transportKind, "fake") {
 		rawImg = buildSyntheticTestImage(0x00004600, 1, 2, fwup.Version{Major: 2, Minor: 0, Revision: 1})
 	} else {
-		return errors.New("install requires <signed-image.bin> (or omit path only with --transport fake)")
+		return errors.New("install requires <image.bin> (or omit path only with --transport fake)")
+	}
+
+	var selected product.Product
+	isSerial := strings.EqualFold(cf.transportKind, "serial")
+	if cf.productID != "" {
+		var ok bool
+		selected, ok = product.Lookup(product.ID(cf.productID))
+		if !ok {
+			return fmt.Errorf("%w: %q", core.ErrProductUnknown, cf.productID)
+		}
+		if !strings.EqualFold(cf.transportKind, "fake") && selected.Descriptor().Transport.Kind != transport.Kind(strings.ToLower(cf.transportKind)) {
+			return fmt.Errorf("product %q does not support %s transport", cf.productID, cf.transportKind)
+		}
+	}
+	if flasher, ok := selected.(product.FirmwareFlasher); ok {
+		if !isSerial {
+			return errors.New("direct firmware flashing requires --transport serial")
+		}
+		var info updater.ImageInfo
+		if inspector, ok := selected.(product.FirmwareInspector); ok {
+			info, err = inspector.InspectFirmware(rawImg)
+			if err != nil {
+				return err
+			}
+		}
+		baud := selected.Descriptor().Transport.BootBaud
+		return installDirect(cf, rawImg, info, baud, flasher.FlashFirmware, stdout)
 	}
 
 	img, err := image.Parse(rawImg)
 	if err != nil {
+		if cf.productID == "" && isSerial {
+			if info, inspectErr := esprom.ParseImage(rawImg); inspectErr == nil {
+				return installDirect(cf, rawImg, info, esprom.BootBaud, esprom.Flash, stdout)
+			}
+		}
 		return err
 	}
 
@@ -394,6 +466,52 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 		case <-timer.C:
 		}
 	}
+	return nil
+}
+
+func installDirect(cf connFlags, data []byte, info updater.ImageInfo, bootBaud int,
+	flash func(context.Context, transport.Transport, []byte, updater.FlashOptions) error, stdout io.Writer,
+) error {
+	if cf.port == "" || cf.baud <= 0 || cf.timeoutSec <= 0 {
+		return errors.New("direct flashing requires --port and positive --timeout and --baud values")
+	}
+	if bootBaud <= 0 {
+		bootBaud = serial.DefaultBaudRate
+	}
+	tr, err := openSerialPort(serial.Config{PortName: cf.port, BaudRate: bootBaud})
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if !cf.timeoutSet {
+		cf.timeoutSec = 180
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	baud := cf.baud
+	if !cf.baudSet {
+		// 0 lets the product select its default flash speed.
+		baud = 0
+	}
+	opts := updater.FlashOptions{
+		BaudRate: baud, Offset: info.FlashOffset, VerifyMD5: true,
+		OnProgress: func(p updater.Progress) {
+			if p.Stage == updater.StageTransferring {
+				fmt.Fprintf(stdout, "transfer %d/%d\n", p.SentBytes, p.TotalBytes)
+			} else {
+				fmt.Fprintln(stdout, p.Stage)
+			}
+			if p.Message != "" {
+				fmt.Fprintln(stdout, p.Message)
+			}
+		},
+	}
+	if err := errors.Join(flash(ctx, tr, data, opts), tr.Close()); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "installed format=%s project=%q version=%q offset=0x%x bytes=%d\n",
+		info.Format, info.ProjectName, info.Version, info.FlashOffset, len(data))
 	return nil
 }
 

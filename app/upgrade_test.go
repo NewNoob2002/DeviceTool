@@ -3,10 +3,14 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +23,8 @@ import (
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
+	"devicetool/core/updater/esprom"
+	"devicetool/products/extspeaker"
 )
 
 type upgradeBackend struct {
@@ -475,4 +481,136 @@ func TestUpgradeEightStepPipelineFromAppAndBoot(t *testing.T) {
 			t.Fatalf("unexpected serial upgrade result: %+v", up)
 		}
 	})
+}
+
+type directUpgradeBackend struct {
+	candidate core.Candidate
+	open      func(core.Candidate, framing.Kind, int) (transport.Transport, error)
+}
+
+func (b directUpgradeBackend) Discover(context.Context) ([]core.Candidate, error) {
+	return []core.Candidate{b.candidate}, nil
+}
+
+func (b directUpgradeBackend) Open(_ context.Context, c core.Candidate, kind framing.Kind, baud int) (transport.Transport, error) {
+	return b.open(c, kind, baud)
+}
+
+func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
+	data := make([]byte, 0x120)
+	data[0] = 0xe9
+	binary.LittleEndian.PutUint32(data[0x20:], 0xabcd5432)
+	copy(data[0x30:], "2.5.0")
+	copy(data[0x50:], "external_speak")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "speaker.bin")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	candidate := core.Candidate{Product: extspeaker.ID, Port: "fake-serial", Transport: transport.KindSerial}
+	hello, err := dbg1.EncodeHelloInfo(dbg1.HelloInfo{
+		Major: dbg1.VersionMajor, Minor: dbg1.VersionMinor, MaxPayload: dbg1.MaxPayload,
+		Capabilities: dbg1.CapTelemetry, ProductID: string(extspeaker.ID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opened []*fake.Transport
+	var ops []byte
+	b := directUpgradeBackend{candidate: candidate, open: func(c core.Candidate, kind framing.Kind, baud int) (transport.Transport, error) {
+		if c.Port != candidate.Port || c.Product != candidate.Product || kind != framing.KindDBG1 || baud != 115200 {
+			t.Fatalf("wrong port opened: %+v kind=%v baud=%v", c, kind, baud)
+		}
+		if n := len(opened); n != 0 && !errors.Is(opened[n-1].Send(t.Context(), nil), transport.ErrClosed) {
+			t.Fatal("previous transport still open")
+		}
+		tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: baud})
+		opened = append(opened, tr)
+		if len(opened) == 2 {
+			tr.SetResponder(func(raw []byte) []fake.Step {
+				var d esprom.SLIPDecoder
+				frames := d.Feed(raw)
+				if len(frames) != 1 || len(frames[0]) < 8 {
+					return []fake.Step{{Err: fmt.Errorf("invalid ROM packet %x", raw)}}
+				}
+				packet := frames[0]
+				op := packet[1]
+				ops = append(ops, op)
+				var body []byte
+				if op == esprom.OpSPIFlashMD5 {
+					if len(packet) != 24 || binary.LittleEndian.Uint32(packet[8:]) != 0x10000 ||
+						binary.LittleEndian.Uint32(packet[12:]) != uint32(len(data)) {
+						return []fake.Step{{Err: fmt.Errorf("wrong verify range %x", packet)}}
+					}
+					body = fmt.Appendf(nil, "%x", md5.Sum(data))
+				}
+				res := binary.LittleEndian.AppendUint16([]byte{1, op}, uint16(len(body)+4))
+				res = append(res, 0, 0, 0, 0)
+				res = append(res, body...)
+				res = append(res, 0, 0, 0, 0)
+				wire := esprom.EncodeSLIP(res)
+				if op == esprom.OpSync {
+					wire = bytes.Repeat(wire, 8)
+				}
+				return []fake.Step{{Data: wire}}
+			})
+		} else {
+			tr.SetResponder(func(raw []byte) []fake.Step {
+				req, err := dbg1.DecodeFrame(raw)
+				if err != nil {
+					return []fake.Step{{Err: err}}
+				}
+				var body []byte
+				switch req.Command {
+				case dbg1.CmdHello:
+					body = hello
+				case dbg1.CmdTelemetryGet:
+					body = []byte{extspeaker.TagBTIdentity, 8, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 1, 'S'}
+				default:
+					return []fake.Step{{Err: fmt.Errorf("unexpected DBG1 command %v", req.Command)}}
+				}
+				return makeDBG1Reply(t, req, dbg1.StatusOK, body)
+			})
+		}
+		return tr, nil
+	}}
+	var waits []time.Duration
+	s := &Service{client: core.New(b, nil), ctx: t.Context(), guardDir: dir,
+		chooseFirmwareFile: func(_, _ string) (string, error) { return path, nil },
+		waitFn: func(_ context.Context, delay time.Duration) error {
+			waits = append(waits, delay)
+			return nil
+		},
+	}
+	t.Cleanup(func() { _ = s.detach() })
+	found := s.Scan()
+	if len(found.Devices) != 1 {
+		t.Fatalf("discovery = %+v", found)
+	}
+	if err := s.Connect(found.Devices[0].Key, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChooseFirmware(); err != nil {
+		t.Fatal(err)
+	}
+	before := s.Snapshot()
+	if before.Info != nil || before.Config != nil || before.Device.SerialNumber != "12:34:56:78:9A:BC" ||
+		before.Image == nil || before.Image.Name != "speaker.bin" || before.Image.Format != "esp32-app" ||
+		before.Image.ProjectName != "external_speak" || before.Image.Version != "2.5.0" || before.Image.FlashOffset != 0x10000 {
+		t.Fatalf("before = %+v, image = %+v", before, before.Image)
+	}
+	if err := s.Install(); err != nil {
+		t.Fatal(err)
+	}
+	after := s.Snapshot()
+	wantOps := []byte{esprom.OpSync, esprom.OpSPIAttach, esprom.OpSPISetParams, esprom.OpChangeBaud,
+		esprom.OpFlashDeflBegin, esprom.OpFlashDeflData, esprom.OpSPIFlashMD5}
+	if len(opened) != 3 || !slices.Equal(ops, wantOps) || !slices.Equal(waits, []time.Duration{2500 * time.Millisecond}) {
+		t.Fatalf("opened=%d ops=%x waits=%v", len(opened), ops, waits)
+	}
+	if after.Upgrade.Status != verified || after.Upgrade.Sent != len(data) || after.Upgrade.Step != StepReconnectApp ||
+		len(after.Upgrade.Logs) != 8 || !after.Upgrade.DirectFlash || after.Device == nil ||
+		after.Device.SerialNumber != before.Device.SerialNumber || after.Telemetry == nil || after.CanCancel {
+		t.Fatalf("after = %+v, upgrade = %+v", after, after.Upgrade)
+	}
 }
