@@ -333,6 +333,35 @@ func TestSerialDBG1OnlyAndProductTelemetryTags(t *testing.T) {
 	}
 }
 
+func TestSerialFixedBaudDBG1OnlySkipsBaudMatch(t *testing.T) {
+	fixed := serialFixture("fixed-dbg1")
+	fixed.descriptor.Transport.AutoBaud = false
+	fixed.descriptor.Transport.BootBaud = 230400
+	fixed.descriptor.Transport.Protocols = []string{"dbg1"}
+	reg := product.NewRegistry()
+	reg.Register(fixed)
+
+	link := identityLink{productID: "fixed-dbg1"}
+	var openedRate int
+	var tr *fake.Transport
+	client := NewWithRegistry(testBackend{open: func(_ Candidate, k framing.Kind, rate int) (transport.Transport, error) {
+		if k != framing.KindDBG1 {
+			t.Fatalf("Open kind = %v, want DBG1", k)
+		}
+		openedRate = rate
+		tr = link.open(t, transport.Info{Kind: transport.KindSerial, BaudRate: rate})
+		return tr, nil
+	}}, nil, reg)
+	conn, err := client.Connect(t.Context(), Candidate{Transport: transport.KindSerial, Port: "fixed"}, ConnectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if openedRate != 230400 || conn.Device().BaudRate != 230400 || conn.Device().BaudEvidence != "" || conn.Device().Candidate.Product != "fixed-dbg1" {
+		t.Fatalf("unexpected fixed-baud connection: openedRate=%d device=%+v", openedRate, conn.Device())
+	}
+}
+
 func checkNoFWUP(t *testing.T, ctx context.Context, conn *Connection) {
 	t.Helper()
 	_, info := conn.DeviceInfo(ctx)

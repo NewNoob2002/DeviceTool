@@ -377,17 +377,20 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 			}
 		},
 	})
+	_ = sess.Close()
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "installed version=%s hardware=0x%08x bytes=%d\n", img.Meta.Version, info.HardwareID, len(img.Bytes))
 	if wait > 0 {
 		fmt.Fprintf(stderr, "waiting %s for firmware swap and Boot listen window...\n", wait)
+		waitCtx, stop := signal.NotifyContext(ctx, os.Interrupt)
+		defer stop()
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-waitCtx.Done():
+			return waitCtx.Err()
 		case <-timer.C:
 		}
 	}

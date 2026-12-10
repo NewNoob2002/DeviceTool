@@ -199,7 +199,7 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 		}
 	}
 	serialLink := kind == transport.KindSerial
-	var tryFWUP, tryDBG1, hasDBG1Only bool
+	var tryFWUP, tryDBG1, hasDBG1Only, anyAutoBaud bool
 	var bootBaud int
 	var fwupErr error
 	for _, p := range eligible {
@@ -207,7 +207,8 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 		tryFWUP = tryFWUP || d.SupportsFWUP()
 		tryDBG1 = tryDBG1 || d.SupportsDBG1()
 		hasDBG1Only = hasDBG1Only || (!d.SupportsFWUP() && d.SupportsDBG1())
-		if bootBaud == 0 && d.SupportsFWUP() {
+		anyAutoBaud = anyAutoBaud || d.Transport.AutoBaud
+		if bootBaud == 0 && d.Transport.BootBaud > 0 {
 			bootBaud = d.Transport.BootBaud
 		}
 	}
@@ -224,7 +225,7 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 
 	d := Device{Candidate: candidate}
 	cacheKey := baud.Key{USBSerial: candidate.SerialNumber, DeviceSerial: opts.ExpectedDeviceSerial}
-	auto := serialLink && !opts.CatchBootWindow && opts.BaudRate == 0
+	auto := serialLink && anyAutoBaud && !opts.CatchBootWindow && opts.BaudRate == 0
 	initial := opts.BaudRate
 	last := 0
 	if auto && c.store != nil {
@@ -236,7 +237,7 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 	}
 	if auto {
 		initial = baud.Candidates(last)[0]
-	} else if opts.CatchBootWindow {
+	} else if serialLink && initial == 0 {
 		initial = bootBaud
 		if initial == 0 {
 			initial = session.BootUARTBaudRate
