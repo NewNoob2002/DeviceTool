@@ -61,13 +61,14 @@ type Feature struct {
 }
 
 type Descriptor struct {
-	ID                  ID             `json:"id"`
-	Name                string         `json:"name"`
-	Transport           Transport      `json:"transport"`
-	ModeSource          ModeSource     `json:"mode_source"`
-	IdentitySource      IdentitySource `json:"identity_source"`
-	AppReconnectDelayMS int            `json:"app_reconnect_delay_ms,omitempty"`
-	Features            []Feature      `json:"features"`
+	ID             ID             `json:"id"`
+	Name           string         `json:"name"`
+	Transport      Transport      `json:"transport"`
+	ModeSource     ModeSource     `json:"mode_source"`
+	IdentitySource IdentitySource `json:"identity_source"`
+	// AppReconnectDelayMS 是重启到 App 后首次重连前的等待时间，0 表示立即重连。
+	AppReconnectDelayMS int       `json:"app_reconnect_delay_ms,omitempty"`
+	Features            []Feature `json:"features"`
 }
 
 // SerialLink 表示两个维护协议共用串口传输。
