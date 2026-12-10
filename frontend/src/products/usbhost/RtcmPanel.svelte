@@ -1,28 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import * as Service from '../bindings/devicetool/app/service';
-  import type { RTCMSnapshot, State } from '../bindings/devicetool/app/models';
-  import { failure, formatBytes, probeStateName, rtcmMessageName } from './display';
-  import { locale, t, translateMessage } from './i18n';
+  import * as Service from '../../../bindings/devicetool/app/service';
+  import type { RTCMSnapshot } from '../../../bindings/devicetool/app/models';
+  import { failure, formatBytes } from '../../display';
+  import { locale, t, translateMessage } from '../../i18n';
+
+  import type { PageProps } from '../../shell/pageRegistry';
+  import { probeStateName, rtcmMessageName, type UsbHostTelemetryView } from './types';
 
   type RecordingSummary = Awaited<ReturnType<typeof Service.StopRTCMRecording>>;
 
   let {
     state: snapshot,
     busy,
-    onopenLinkTab,
+    onopenDebug,
     ontoApp,
     onerror,
-  }: {
-    state: State;
-    busy: boolean;
-    onopenLinkTab: () => void;
-    ontoApp: () => void;
-    onerror: (msg: string) => void;
-  } = $props();
+  }: PageProps = $props();
 
   const device = $derived(snapshot.Device);
-  const baudProbe = $derived(snapshot.Telemetry?.BaudProbe ?? null);
+  const baudProbe = $derived((snapshot.Telemetry?.Product as UsbHostTelemetryView | null)?.BaudProbe ?? null);
 
   let windowSec = $state(5);
   let rtcm = $state<RTCMSnapshot>({
@@ -214,7 +211,7 @@
             <span>
               {$t('rtcmDownstreamStatus', { status: probeStateName(baudProbe.State, $t) })}
             </span>
-            <button class="small-btn" onclick={onopenLinkTab}>{$t('rtcmOpenLink')}</button>
+            <button class="small-btn" onclick={() => onopenDebug('link')}>{$t('rtcmOpenLink')}</button>
           </div>
         {:else}
           <p class="muted">{$t('rtcmEmpty')}</p>

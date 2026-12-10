@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { State } from '../bindings/devicetool/app/models';
-  import { baudEvidenceName, hex, modeName, version } from './display';
-  import { locale, t, translateMessage } from './i18n';
+  import type { State } from '../../bindings/devicetool/app/models';
+  import { baudEvidenceName, hex, modeName, version } from '../display';
+  import { locale, t, translateMessage } from '../i18n';
   let { state }: { state: State } = $props();
   const device = $derived(state.Device);
   const info = $derived(state.Info);
@@ -13,7 +13,7 @@
     <section class="panel">
       <h3>{$t('infoIdentity')}</h3>
       <dl>
-        <dt>{$t('infoProduct')}</dt><dd>{device.Candidate.Product === 'slam' ? 'SLAM' : 'USBHost'}</dd>
+        <dt>{$t('infoProduct')}</dt><dd>{device.ProductName}</dd>
         <dt>{$t('infoSerial')}</dt><dd>{device.SerialNumber || $t('infoSerialMissing')}</dd>
         <dt>{$t('infoHardwareVersion')}</dt><dd>{config?.HardwareVersion || '—'}</dd>
         <dt>{$t('infoConfig')}</dt><dd>{$t(config ? (config.Provisioned ? 'infoProvisioned' : 'infoUnprovisioned') : 'infoUnavailable')}</dd>

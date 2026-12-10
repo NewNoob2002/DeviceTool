@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { State } from '../bindings/devicetool/app/models';
-  import { hasFeature } from './display';
-  import { t } from './i18n';
+  import type { State } from '../../bindings/devicetool/app/models';
+  import { hasFeature } from '../display';
+  import { t } from '../i18n';
 
   let {
     state: snapshot,

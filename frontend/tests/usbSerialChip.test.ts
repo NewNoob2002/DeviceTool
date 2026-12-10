@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { usbSerialChip } from '../src/usbSerialChip.ts';
+import { usbSerialChip } from '../src/products/usbhost/usbSerialChip.ts';
 
 test('USB serial chip names distinguish the two IDs handled by ch9102', () => {
   assert.equal(usbSerialChip(0x1a86, 0x55d3), 'CH343P');

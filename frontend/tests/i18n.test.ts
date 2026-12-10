@@ -28,11 +28,14 @@ test('both dictionaries define every key and use the same parameters', () => {
 });
 
 test('every backend message key has a frontend translation', () => {
-  const app = new URL('../../app/', import.meta.url);
-  for (const file of readdirSync(app).filter(name => name.endsWith('.go') && !name.endsWith('_test.go'))) {
-    const source = readFileSync(new URL(file, app), 'utf8');
-    for (const [, key] of source.matchAll(/"(backend\.[\w.]+)"/g)) {
-      assert(Object.hasOwn(backend.zh, key), `${file}: missing translation for ${key}`);
+  for (const folder of ['app', 'products']) {
+    const directory = new URL(`../../${folder}/`, import.meta.url);
+    const files = readdirSync(directory, { recursive: true, encoding: 'utf8' });
+    for (const file of files.filter(name => name.endsWith('.go') && !name.endsWith('_test.go'))) {
+      const source = readFileSync(new URL(file, directory), 'utf8');
+      for (const [, key] of source.matchAll(/"(backend\.[\w.]*\w)"/g)) {
+        assert(Object.hasOwn(backend.zh, key), `${file}: missing translation for ${key}`);
+      }
     }
   }
 });

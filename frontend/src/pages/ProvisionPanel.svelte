@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { ProvisionResult, State } from '../bindings/devicetool/app/models';
-  import { hex, modeName } from './display';
-  import { t, translateMessage } from './i18n';
+  import type { ProvisionResult, State } from '../../bindings/devicetool/app/models';
+  import { hex, modeName } from '../display';
+  import { t, translateMessage } from '../i18n';
 
   let {
     state: snapshot,
@@ -19,7 +19,11 @@
 
   const device = $derived(snapshot.Device);
   const config = $derived(snapshot.Config);
-  const isSLAM = $derived(device?.Candidate.Product === 'slam');
+  const usesUSBPID = $derived(device?.Descriptor.mode_source === 'usb_pid');
+  const pidMin = $derived(usesUSBPID ? (device?.Descriptor.transport.app_pid_min ?? 1) : 1);
+  const pidMax = $derived(usesUSBPID ? (device?.Descriptor.transport.app_pid_max ?? 0xffff) : 0xffff);
+  const defaultPID = $derived(usesUSBPID ? pidMin : 2);
+  const pidRange = $derived({ min: hex(pidMin, 4), max: hex(pidMax, 4) });
   const isBoot = $derived(device?.Mode === 'boot');
 
   let deviceSerial = $state('');
@@ -37,11 +41,11 @@
       if (config?.Provisioned) {
         deviceSerial = config.DeviceSerial;
         hardwareVersion = config.HardwareVersion;
-        appPidHex = (config.ApplicationPID || 2).toString(16).toUpperCase().padStart(4, '0');
+        appPidHex = (config.ApplicationPID || defaultPID).toString(16).toUpperCase().padStart(4, '0');
       } else {
         deviceSerial = '';
         hardwareVersion = '1.1';
-        appPidHex = '0002';
+        appPidHex = hex(defaultPID, 4).slice(2);
       }
       confirming = false;
       lastResult = null;
@@ -56,7 +60,7 @@
     return parseInt(cleaned, 16);
   });
   const pidValid = $derived(
-    Number.isInteger(parsedPid) && (isSLAM ? parsedPid >= 0x0002 && parsedPid <= 0x00ff : parsedPid >= 1 && parsedPid <= 0xffff),
+    Number.isInteger(parsedPid) && parsedPid >= pidMin && parsedPid <= pidMax,
   );
 
   const exactMatch = $derived(
@@ -100,7 +104,7 @@
         <dt>{$t('provisionApplicationPID')}</dt>
         <dd>
           {hex(config.ApplicationPID, 4)}
-          {#if !isSLAM}<span class="subtle">{$t('provisionReservedSerialPID')}</span>{/if}
+          {#if !usesUSBPID}<span class="subtle">{$t('provisionReservedSerialPID')}</span>{/if}
         </dd>
       </dl>
     {:else}
@@ -181,9 +185,9 @@
         {/if}
       </div>
 
-      {#if isSLAM || showAdvancedPid}
+      {#if usesUSBPID || showAdvancedPid}
         <div class="field">
-          <label for="prov-pid">{isSLAM ? $t('provisionSLAMPIDLabel') : $t('provisionSerialPIDLabel')}</label>
+          <label for="prov-pid">{usesUSBPID ? $t('provisionUSBPIDLabel', pidRange) : $t('provisionSerialPIDLabel')}</label>
           <input
             id="prov-pid"
             class="mono"
@@ -194,7 +198,7 @@
             autocomplete="off"
           />
           {#if !pidValid}
-            <span class="field-err">{isSLAM ? $t('provisionSLAMPIDInvalid') : $t('provisionSerialPIDInvalid')}</span>
+            <span class="field-err">{usesUSBPID ? $t('provisionUSBPIDInvalid', pidRange) : $t('provisionSerialPIDInvalid')}</span>
           {/if}
         </div>
       {:else}

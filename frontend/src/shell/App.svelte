@@ -1,22 +1,23 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import { DevicetoolChanged, SerialBaudProbe } from '../bindings/events';
-  import * as Service from '../bindings/devicetool/app/service';
-  import { UpgradeStep, type Candidate, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../bindings/devicetool/app/models';
-  import { Mode } from '../bindings/devicetool/core/product/models';
-  import { InstallStage } from '../bindings/devicetool/core/session/models';
-  import AdminPanel from './AdminPanel.svelte';
+  import { DevicetoolChanged, SerialBaudProbe } from '../../bindings/events';
+  import * as Service from '../../bindings/devicetool/app/service';
+  import { UpgradeStep, type Candidate, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../../bindings/devicetool/app/models';
+  import { Mode, type Descriptor } from '../../bindings/devicetool/core/product/models';
+  import { InstallStage } from '../../bindings/devicetool/core/session/models';
+  import AdminPanel from '../pages/AdminPanel.svelte';
   import BaudProbePanel from './BaudProbePanel.svelte';
-  import DebugPanel from './DebugPanel.svelte';
-  import DeviceInfo from './DeviceInfo.svelte';
+  import DebugPanel from '../pages/DebugPanel.svelte';
+  import DeviceInfo from '../pages/DeviceInfo.svelte';
   import LogPanel from './LogPanel.svelte';
-  import ProvisionPanel from './ProvisionPanel.svelte';
-  import RtcmPanel from './RtcmPanel.svelte';
-  import SlotInfoPanel from './SlotInfoPanel.svelte';
-  import UpgradePanel from './UpgradePanel.svelte';
-  import { failure, formatUptime, modeName } from './display';
-  import { locale, setLocale, t, translateMessage } from './i18n';
+  import ProvisionPanel from '../pages/ProvisionPanel.svelte';
+  import SlotInfoPanel from '../pages/SlotInfoPanel.svelte';
+  import UpgradePanel from '../pages/UpgradePanel.svelte';
+  import { failure, formatUptime, hex, modeName } from '../display';
+  import { locale, setLocale, t, translateMessage } from '../i18n';
+
+  import { resolvePages } from './pageRegistry';
 
   type ThemePref = 'dark' | 'light' | 'system';
 
@@ -35,17 +36,8 @@
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
   };
-  const pages = [
-    { id: 'info', title: 'shellInfo' },
-    { id: 'upgrade', title: 'shellUpgrade' },
-    { id: 'slots', title: 'shellSlots' },
-    { id: 'production', title: 'shellProduction' },
-    { id: 'admin', title: 'shellAdmin' },
-    { id: 'debug', title: 'shellDebug' },
-    { id: 'rtcm', title: 'shellRtcm' },
-  ] as const;
-
   let snapshot = $state.raw<State>(empty);
+  let products = $state.raw(new Map<string, Descriptor>());
   let devices = $state.raw<Candidate[]>([]);
   let logs = $state.raw<LogEntry[]>([]);
   let dropped = $state(0);
@@ -74,12 +66,6 @@
   let mounted = false;
   let bodyScroll: HTMLDivElement | undefined;
 
-  function productName(id: string): string {
-    if (id === 'slam') return 'SLAM';
-    if (id === 'usbhost') return 'USBHost';
-    return id;
-  }
-
   const device = $derived(snapshot.Device);
   const filteredDevices = $derived(
     devices.filter(item => filterKind === 'all' || (filterKind === 'usb' ? !item.Port : !!item.Port)),
@@ -88,9 +74,8 @@
   const busy = $derived(acting || !!snapshot.Busy);
   const blocked = $derived(['unknown', 'pending', 'submitted'].includes(snapshot.Upgrade.Status));
   const appLogs = $derived(snapshot.LogStreaming && !snapshot.ReceiveError);
-  const showPages = $derived(
-    pages.filter(tab => tab.id === 'info' || tab.id === 'upgrade' || device?.Features?.some(f => f.page === tab.id)),
-  );
+  const showPages = $derived(resolvePages(device?.Candidate.Product, device?.Features));
+  const upgradeTransport = $derived(products.get(snapshot.Upgrade.Product)?.transport ?? device?.Descriptor.transport);
   const tab = $derived(showPages.find(item => item.id === page) ?? showPages[0]);
   const effectiveTheme = $derived<'dark' | 'light'>(
     themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref,
@@ -288,6 +273,9 @@
     });
     window.addEventListener('keydown', handleKeydown);
     void refresh().catch(reason => { error = failure(reason); });
+    void Service.Products().then(descriptors => {
+      if (mounted) products = new Map((descriptors ?? []).map(descriptor => [descriptor.id, descriptor]));
+    }).catch(reason => { error = failure(reason); });
     void scan();
     return () => {
       mounted = false;
@@ -312,7 +300,7 @@
     {#if snapshot.Busy}
       <span class="activity-dot"></span><span>{translateMessage(snapshot.Busy, $t)}</span>
     {:else if device}
-      <span class="badge">{productName(device.Candidate.Product)}</span>
+      <span class="badge">{device.ProductName}</span>
       <span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
         {modeName(device.Mode, $t)}
       </span>
@@ -390,7 +378,7 @@
           onclick={() => { selectedKey = item.Key; baud = 0; }}
         >
           <span class="device-label">
-            <strong>{productID ? productName(productID) : item.Port ? $t('shellSerial') : 'USB'}</strong>
+            <strong>{productID ? (active ? device?.ProductName : products.get(productID)?.name) ?? productID : item.Port ? $t('shellSerial') : 'USB'}</strong>
             {#if baudProbe && !baudProbe.done && baudProbe.key === item.Key}
               <span class="badge badge-info">{$t('shellMatchingBaud')}</span>
             {:else}
@@ -494,6 +482,7 @@
           <UpgradePanel
             state={snapshot}
             {busy}
+            transport={upgradeTransport}
             choose={() => perform(Service.ChooseFirmware)}
             install={() => perform(Service.Install)}
             cancel={() => Service.CancelUpgrade().catch(reason => { error = failure(reason); })}
@@ -511,14 +500,15 @@
               : $t('shellWelcomeHelp')}
           </p>
           <div class="connection-help">
-            <div>
-              <strong>SLAM <span class="mono muted">USB 0xCAFE</span></strong>
-              <p>{$t('shellUsbHelp')}</p>
-            </div>
-            <div>
-              <strong>USBHost <span class="mono muted">RS232 / UART</span></strong>
-              <p>{$t('shellSerialHelp')}</p>
-            </div>
+            {#each products.values() as product (product.id)}
+              {@const transport = product.transport}
+              {@const usb = transport.kind === 'usb'}
+              {@const vid = transport.vid === undefined ? '' : hex(transport.vid, 4)}
+              <div>
+                <strong>{product.name} <span class="mono muted">{usb ? (vid ? `USB ${vid}` : 'USB') : 'RS232 / UART'}</span></strong>
+                <p>{usb ? $t('shellUsbHelp', { vid }) : $t('shellSerialHelp')}</p>
+              </div>
+            {/each}
           </div>
           <div class="actions">
             <button class="primary" onclick={scan} disabled={scanning || busy}>{$t('shellRescan')}</button>
@@ -556,24 +546,26 @@
           ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
         />
       {:else if tab.id === 'debug'}
-        <DebugPanel
+        {#key `${device.Key}:${device.Mode}`}
+          <DebugPanel
+            state={snapshot}
+            {logs}
+            {dropped}
+            {busy}
+            {exporting}
+            initialSubtab={debugInitialSubtab}
+            onrefreshState={refresh}
+            onclearLogs={clearLogs}
+            onexportLogs={exportLogs}
+            ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+            onerror={msg => { error = msg; }}
+          />
+        {/key}
+      {:else if tab.component}
+        <tab.component
           state={snapshot}
-          {logs}
-          {dropped}
           {busy}
-          {exporting}
-          initialSubtab={debugInitialSubtab}
-          onrefreshState={refresh}
-          onclearLogs={clearLogs}
-          onexportLogs={exportLogs}
-          ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-          onerror={msg => { error = msg; }}
-        />
-      {:else if tab.id === 'rtcm'}
-        <RtcmPanel
-          state={snapshot}
-          {busy}
-          onopenLinkTab={() => { debugInitialSubtab = 'link'; page = 'debug'; }}
+          onopenDebug={subtab => { debugInitialSubtab = subtab; page = 'debug'; }}
           ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
           onerror={msg => { error = msg; }}
         />

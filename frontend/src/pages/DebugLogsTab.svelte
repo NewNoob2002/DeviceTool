@@ -1,23 +1,23 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { LogEntry, State } from '../bindings/devicetool/app/models';
-  import { formatUptime } from './display';
-  import { t, translateMessage } from './i18n';
+  import type { LogEntry, State } from '../../bindings/devicetool/app/models';
+  import { formatUptime } from '../display';
+  import { t, translateMessage } from '../i18n';
 
   let {
     state: snapshot,
-    entries,
+    logs: entries,
     dropped,
     exporting,
-    onclear,
-    onexport,
+    onclearLogs: onclear,
+    onexportLogs: onexport,
   }: {
     state: State;
-    entries: LogEntry[];
+    logs: LogEntry[];
     dropped: number;
     exporting: boolean;
-    onclear: () => void;
-    onexport: () => void;
+    onclearLogs: () => void;
+    onexportLogs: () => void;
   } = $props();
 
   const allLevels = ['ASSERT', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'VERBOSE'];

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { SlotView, State } from '../bindings/devicetool/app/models';
-  import { formatBytes, hasFeature, swapMagicName } from './display';
-  import { t, translateMessage } from './i18n';
+  import type { SlotView, State } from '../../bindings/devicetool/app/models';
+  import { formatBytes, hasFeature, swapMagicName } from '../display';
+  import { t, translateMessage } from '../i18n';
 
   let {
     state: snapshot,

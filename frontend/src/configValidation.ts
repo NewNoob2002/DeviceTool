@@ -1,4 +1,4 @@
-// Debug 配置页数值与端口选择纯函数校验逻辑（与组件解耦，便于 node --test 单测）。
+import type { MessageKey } from './i18n';
 
 export interface ConfigEntryMeta {
   Key: number;
@@ -9,25 +9,20 @@ export interface ConfigEntryMeta {
   Unit?: number;
 }
 
-type ConfigValidationError =
-  | {
-      key: 'debugValidationIntegerMissing' | 'debugValidationIntegerOnly' | 'debugValidationInt32' | 'debugValidationRange';
-      params: { range: string };
-    }
-  | {
-      key: 'debugValidationVidHex' | 'debugValidationVidZero' | 'debugValidationPidHex' | 'debugValidationPidRange';
-      params?: undefined;
-    };
+export interface ConfigValidationError {
+  key: MessageKey;
+  params?: { range: string };
+}
+
+export interface ConfigValidatorOptions {
+  isNumeric?: (entry: ConfigEntryMeta) => boolean;
+  unit?: (entry: ConfigEntryMeta) => string;
+  validate?: (entry: ConfigEntryMeta) => ConfigValidationError | null | undefined;
+}
 
 export interface NumericValidationResult {
   valid: boolean;
   value: number | null;
-  error: ConfigValidationError | null;
-}
-
-export interface VidPidValidationResult {
-  valid: boolean;
-  packed: number | null;
   error: ConfigValidationError | null;
 }
 
@@ -37,12 +32,11 @@ export interface ConfigValidationSummary {
   errorCount: number;
 }
 
-const USBHOST_NON_TEXT_KEYS = new Set([1, 3, 4, 5, 6, 7, 8, 9, 11]);
 const INT32_MIN = -2147483648;
 const INT32_MAX = 2147483647;
 
-/** 根据 ConfigEntry.Unit 与 USBHost 约定返回单位文本。 */
-export function configUnitText(entry: ConfigEntryMeta, isUSBHost: boolean): string {
+/** 根据 ConfigEntry.Unit 返回单位文本。 */
+export function configUnitText(entry: ConfigEntryMeta): string {
   switch (entry.Unit) {
     case 1:
       return 'mA';
@@ -53,18 +47,13 @@ export function configUnitText(entry: ConfigEntryMeta, isUSBHost: boolean): stri
     case 4:
       return '0.1 °C';
     default:
-      if (isUSBHost && (entry.Key === 2 || entry.Key === 10)) return 'bps';
-      if (isUSBHost && entry.Key === 12) return 'ms';
       return '';
   }
 }
 
 /** 判断某配置项在表单中是否由数字输入框编辑。 */
-export function isNumericConfigInput(entry: ConfigEntryMeta, isUSBHost: boolean): boolean {
-  if (isUSBHost) {
-    return !USBHOST_NON_TEXT_KEYS.has(entry.Key);
-  }
-  return entry.ValueType !== 1 && entry.Name !== 'led_override';
+export function isNumericConfigInput(entry: ConfigEntryMeta): boolean {
+  return entry.ValueType !== 1;
 }
 
 function formatRange(min: number, max: number, unit: string): string {
@@ -98,51 +87,25 @@ export function validateNumericConfigInput(
   return { valid: true, value, error: null };
 }
 
-/** 校验 USBHost usb.port_select 的 vid_pid 模式输入（VID 非零 1..4 位十六进制，PID 1..4 位十六进制）。 */
-export function validatePortSelectVidPid(vidHex: string, pidHex: string): VidPidValidationResult {
-  const cleanVid = vidHex.trim().replace(/^0x/i, '');
-  const cleanPid = pidHex.trim().replace(/^0x/i, '');
-  if (!/^[0-9a-fA-F]{1,4}$/.test(cleanVid)) {
-    return { valid: false, packed: null, error: { key: 'debugValidationVidHex' } };
-  }
-  const vid = parseInt(cleanVid, 16);
-  if (!Number.isInteger(vid) || vid <= 0 || vid > 0xffff) {
-    return { valid: false, packed: null, error: { key: 'debugValidationVidZero' } };
-  }
-  if (!/^[0-9a-fA-F]{1,4}$/.test(cleanPid)) {
-    return { valid: false, packed: null, error: { key: 'debugValidationPidHex' } };
-  }
-  const pid = parseInt(cleanPid, 16);
-  if (!Number.isInteger(pid) || pid < 0 || pid > 0xffff) {
-    return { valid: false, packed: null, error: { key: 'debugValidationPidRange' } };
-  }
-  return { valid: true, packed: ((vid << 16) | pid) | 0, error: null };
-}
-
 /** 汇总校验整个配置表单草稿，返回按 Key 索引的错误消息与总体状态。 */
 export function validateConfigDraft(
   entries: readonly ConfigEntryMeta[],
   rawText: Readonly<Record<number, string>>,
   draft: Readonly<Record<number, number>>,
-  options: {
-    isUSBHost: boolean;
-    portMode?: 'first' | 'hub' | 'vidpid';
-    portVidHex?: string;
-    portPidHex?: string;
-  },
+  options: ConfigValidatorOptions = {},
 ): ConfigValidationSummary {
   const errors: Partial<Record<number, ConfigValidationError>> = {};
+  const isNumeric = options.isNumeric ?? isNumericConfigInput;
+  const unit = options.unit ?? configUnitText;
   for (const entry of entries) {
-    if (options.isUSBHost && entry.Key === 9 && options.portMode === 'vidpid') {
-      const vp = validatePortSelectVidPid(options.portVidHex ?? '', options.portPidHex ?? '');
-      if (vp.error) {
-        errors[entry.Key] = vp.error;
-      }
+    const custom = options.validate?.(entry);
+    if (custom !== undefined) {
+      if (custom) errors[entry.Key] = custom;
       continue;
     }
-    if (isNumericConfigInput(entry, options.isUSBHost)) {
+    if (isNumeric(entry)) {
       const input = rawText[entry.Key] !== undefined ? rawText[entry.Key] : draft[entry.Key];
-      const res = validateNumericConfigInput(input, entry, configUnitText(entry, options.isUSBHost));
+      const res = validateNumericConfigInput(input, entry, unit(entry));
       if (res.error) {
         errors[entry.Key] = res.error;
       }
@@ -152,7 +115,7 @@ export function validateConfigDraft(
     if (val !== undefined && entry.Min <= entry.Max && (val < entry.Min || val > entry.Max)) {
       errors[entry.Key] = {
         key: 'debugValidationRange',
-        params: { range: formatRange(entry.Min, entry.Max, configUnitText(entry, options.isUSBHost)) },
+        params: { range: formatRange(entry.Min, entry.Max, unit(entry)) },
       };
     }
   }

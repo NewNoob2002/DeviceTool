@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import {
   validateConfigDraft,
   validateNumericConfigInput,
-  validatePortSelectVidPid,
   type ConfigEntryMeta,
 } from '../src/configValidation.ts';
+import { configValidator, validatePortSelectVidPid } from '../src/products/usbhost/configValidation.ts';
 
 const usbBaudEntry: ConfigEntryMeta = { Key: 2, Name: 'usb.baud', Min: 1200, Max: 921600, Unit: 0 };
 const uartBaudEntry: ConfigEntryMeta = { Key: 10, Name: 'uart.baud', Min: 9600, Max: 230400, Unit: 0 };
@@ -78,7 +78,7 @@ test('validateConfigDraft 汇总多项非法输入并允许合法表单通过', 
     entries,
     { 2: '115200', 10: '115200', 12: '5000' },
     { 1: 0, 2: 115200, 9: 0, 10: 115200, 12: 5000 },
-    { isUSBHost: true, portMode: 'first' },
+    configValidator(),
   );
   assert.equal(validSummary.hasErrors, false);
   assert.equal(validSummary.errorCount, 0);
@@ -87,7 +87,7 @@ test('validateConfigDraft 汇总多项非法输入并允许合法表单通过', 
     entries,
     { 2: '9999999', 10: '115200', 12: '' },
     { 1: 0, 2: 9999999, 9: 0, 10: 115200, 12: 5000 },
-    { isUSBHost: true, portMode: 'vidpid', portVidHex: '0000', portPidHex: '7523' },
+    configValidator({ vid: '0000', pid: '7523' }),
   );
   assert.equal(invalidSummary.hasErrors, true);
   assert.equal(invalidSummary.errorCount, 3);

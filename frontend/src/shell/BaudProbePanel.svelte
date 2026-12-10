@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { SerialBaudProbeEvent } from '../bindings/devicetool/app/models';
-  import { baudEvidenceName } from './display';
-  import { t, translateMessage } from './i18n';
+  import type { SerialBaudProbeEvent } from '../../bindings/devicetool/app/models';
+  import { baudEvidenceName } from '../display';
+  import { t, translateMessage } from '../i18n';
 
   let { probe }: { probe: SerialBaudProbeEvent } = $props();
 

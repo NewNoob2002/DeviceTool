@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { UpgradeStep, type State } from '../bindings/devicetool/app/models';
-  import { InstallStage } from '../bindings/devicetool/core/session/models';
-  import { hex, modeName, version } from './display';
-  import { t, translateMessage } from './i18n';
+  import { UpgradeStep, type State } from '../../bindings/devicetool/app/models';
+  import type { Transport } from '../../bindings/devicetool/core/product/models';
+  import { InstallStage } from '../../bindings/devicetool/core/session/models';
+  import { hex, modeName, version } from '../display';
+  import { t, translateMessage } from '../i18n';
 
-  let { state: snapshot, busy, choose, install, cancel, verify, clearGuard, toApp }: {
+  let { state: snapshot, transport, busy, choose, install, cancel, verify, clearGuard, toApp }: {
     state: State;
+    transport?: Transport;
     busy: boolean;
     choose: () => void;
     install: () => void;
@@ -28,7 +30,7 @@
   const supported = $derived(device?.Available?.some(f => f.id === 'install' || f.id === 'enter_recovery') ?? false);
   const ready = $derived(supported && compatible && snapshot.Config?.Provisioned && device?.SerialNumber);
 
-  const isSLAM = $derived((upgrade.Product || device?.Candidate.Product) === 'slam');
+  const isUSB = $derived((transport ?? device?.Descriptor.transport)?.kind === 'usb');
   const startedInApp = $derived(upgrade.Status ? upgrade.StartedInApp : device?.Mode === 'app');
 
   const pipelineSteps = $derived([
@@ -36,7 +38,7 @@
       id: UpgradeStep.StepPrepareApp,
       num: 1,
       label: $t('upgradeStepPrepareApp'),
-      detail: isSLAM ? $t('upgradeStepPrepareUSB') : $t('upgradeStepPrepareSerial'),
+      detail: isUSB ? $t('upgradeStepPrepareUSB') : $t('upgradeStepPrepareSerial'),
     },
     {
       id: UpgradeStep.StepEnterRecovery,
@@ -47,8 +49,8 @@
     {
       id: UpgradeStep.StepConnectBoot,
       num: 3,
-      label: isSLAM ? $t('upgradeStepConnectUSB') : $t('upgradeStepConnectSerial'),
-      detail: isSLAM ? $t('upgradeStepWaitBootUSB') : $t('upgradeStepPollBootSerial'),
+      label: isUSB ? $t('upgradeStepConnectUSB') : $t('upgradeStepConnectSerial'),
+      detail: isUSB ? $t('upgradeStepWaitBootUSB') : $t('upgradeStepPollBootSerial'),
     },
     {
       id: UpgradeStep.StepVerifyBoot,
@@ -77,7 +79,7 @@
     {
       id: UpgradeStep.StepReconnectApp,
       num: 8,
-      label: isSLAM ? $t('upgradeStepReconnectUSBApp') : $t('upgradeStepReconnectSerialApp'),
+      label: isUSB ? $t('upgradeStepReconnectUSBApp') : $t('upgradeStepReconnectSerialApp'),
       detail: $t('upgradeStepWaitSwap'),
     },
   ]);
@@ -154,7 +156,7 @@
       if (upgrade.Stage === InstallStage.StageVerifying) return $t('upgradeHintVerifying');
       if (upgrade.Stage === InstallStage.StageCommitting) return $t('upgradeHintCommitting');
       if (effectiveStep === UpgradeStep.StepEnterRecovery) return $t('upgradeHintEnterRecovery');
-      if (effectiveStep === UpgradeStep.StepConnectBoot) return isSLAM ? $t('upgradeHintConnectUSB') : $t('upgradeHintConnectSerial');
+      if (effectiveStep === UpgradeStep.StepConnectBoot) return isUSB ? $t('upgradeHintConnectUSB') : $t('upgradeHintConnectSerial');
       return $t('upgradeHintVerifyBoot');
     }
     if (upgrade.Status === 'submitted') return $t('upgradeHintWaitForSwap');
