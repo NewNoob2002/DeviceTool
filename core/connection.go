@@ -573,6 +573,12 @@ func (c *Connection) Stats(ctx context.Context) ([]dbg1.TLV, error) {
 // Install 在 Boot Recovery 安装 MCUboot 镜像，并向订阅发送进度。
 // COMMIT 应答无法确认时，返回可用 errors.Is 匹配的 session.ErrCommitOutcomeUnknown。
 func (c *Connection) Install(ctx context.Context, data []byte) (fwup.DeviceInfoResponse, error) {
+	return c.InstallWithProgress(ctx, data, nil)
+}
+
+// InstallWithProgress 在安装返回前同步报告进度，并继续向订阅发送事件。
+// 回调需迅速返回且不能同步调用此连接。
+func (c *Connection) InstallWithProgress(ctx context.Context, data []byte, onProgress func(session.InstallProgress)) (fwup.DeviceInfoResponse, error) {
 	if err := c.begin(); err != nil {
 		return fwup.DeviceInfoResponse{}, err
 	}
@@ -583,6 +589,14 @@ func (c *Connection) Install(ctx context.Context, data []byte) (fwup.DeviceInfoR
 	}
 	return c.fw.Install(ctx, img.Bytes, img.Meta, session.InstallOptions{
 		OnProgress: func(p session.InstallProgress) {
+			if onProgress != nil {
+				update := p
+				if p.DeviceInfo != nil {
+					info := *p.DeviceInfo
+					update.DeviceInfo = &info
+				}
+				onProgress(update)
+			}
 			if p.DeviceInfo != nil {
 				copy := *p.DeviceInfo
 				p.DeviceInfo = &copy

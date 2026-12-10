@@ -233,7 +233,7 @@ func (s *Service) Install() error {
 		return s.failInstall(wrapI18nError("backend.upgrade.guardSaveFailed", err))
 	}
 	s.noPendingSerial = ""
-	_, installErr := s.conn.Install(ctx, selected.bytes)
+	_, installErr := s.conn.InstallWithProgress(ctx, selected.bytes, s.applyUpgradeProgress)
 	if installErr != nil && !errors.Is(installErr, session.ErrCommitOutcomeUnknown) {
 		if err := removeGuard(path); err != nil {
 			s.mutateUpgrade(func(u *UpgradeState) {
@@ -295,6 +295,57 @@ func (s *Service) Install() error {
 	s.recordUpgradeLog(StepReconnectApp, "INFO",
 		i18nMessage("backend.upgrade.appReconnected", messageArgs{"mode": reconnected.Mode, "serial": reconnected.SerialNumber}))
 	return s.verify(ctx)
+}
+
+func (s *Service) applyUpgradeProgress(p session.InstallProgress) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	prevStage := s.upgradeLastStage
+	s.state.Upgrade.Stage = p.Stage
+	s.state.Upgrade.Sent, s.state.Upgrade.Total = p.SentBytes, p.TotalBytes
+	if p.Stage != prevStage {
+		stageElapsedMs := int64(0)
+		if !s.upgradeStageSince.IsZero() {
+			stageElapsedMs = max(now.Sub(s.upgradeStageSince).Milliseconds(), 0)
+		}
+		switch p.Stage {
+		case session.StageDeviceInfo:
+			s.state.Upgrade.Step = StepVerifyBoot
+			s.appendUpgradeLogLocked(StepVerifyBoot, "INFO", i18nMessage("backend.upgrade.protocolInfoVerified"))
+		case session.StageErasing:
+			s.state.Upgrade.Step = StepBegin
+			if prevStage == session.StageTransferring || prevStage == session.StageVerifying {
+				s.appendUpgradeLogLocked(StepBegin, "WARN", i18nMessage("backend.upgrade.frameSyncRetry"))
+			} else {
+				s.appendUpgradeLogLocked(StepBegin, "INFO", i18nMessage("backend.upgrade.secondaryErasing"))
+			}
+		case session.StageTransferring:
+			s.state.Upgrade.Step = StepTransfer
+			s.appendUpgradeLogLocked(StepTransfer, "INFO",
+				i18nMessage("backend.upgrade.eraseCompleted", messageArgs{"elapsedMs": stageElapsedMs, "bytes": p.TotalBytes}))
+		case session.StageVerifying:
+			s.state.Upgrade.Step = StepVerifyCommit
+			if stageElapsedMs > 0 && p.TotalBytes > 0 {
+				kbps := float64(p.TotalBytes) / float64(stageElapsedMs) // B/ms ≈ kB/s (1000 B/s)
+				s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
+					i18nMessage("backend.upgrade.transferCompletedMeasured", messageArgs{"bytes": p.TotalBytes, "elapsedMs": stageElapsedMs, "rate": fmt.Sprintf("%.1f", kbps*1000.0/1024.0)}))
+			} else {
+				s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
+					i18nMessage("backend.upgrade.transferCompleted", messageArgs{"bytes": p.TotalBytes}))
+			}
+		case session.StageCommitting:
+			s.state.Upgrade.Step = StepVerifyCommit
+			s.state.CanCancel = false
+			s.appendUpgradeLogLocked(StepVerifyCommit, "INFO",
+				i18nMessage("backend.upgrade.commitSending", messageArgs{"elapsedMs": stageElapsedMs}))
+		}
+		s.upgradeLastStage = p.Stage
+		s.upgradeStageSince = now
+	} else if p.Stage == session.StageCommitting {
+		s.state.CanCancel = false
+	}
+	s.dirty = true
 }
 
 func checkPreflight(state State, img ImagePreview) error {
