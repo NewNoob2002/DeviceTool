@@ -116,15 +116,21 @@ func romResponse(op byte, body []byte, status ...byte) []byte {
 
 func TestFlash(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		statusBytes int
-		rejectBaud  bool
-		badMD5      bool
-		failData    bool
+		name           string
+		statusBytes    int
+		md5StatusBytes int
+		rejectBaud     bool
+		badMD5         bool
+		failData       bool
+		failMD5ROM     bool
 	}{
-		{"rom", 4, false, false, false}, {"two-byte", 2, false, false, false},
-		{"fallback", 4, true, false, false}, {"wrong MD5", 4, false, true, false},
-		{"ROM error", 4, false, false, true},
+		{"rom", 4, 4, false, false, false, false},
+		{"rom-2byte-md5-status", 4, 2, false, false, false, false},
+		{"two-byte", 2, 2, false, false, false, false},
+		{"fallback", 4, 4, true, false, false, false},
+		{"wrong MD5", 4, 4, false, true, false, false},
+		{"MD5 ROM error", 4, 4, false, false, false, true},
+		{"ROM error", 4, 4, false, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := make([]byte, 4099)
@@ -197,6 +203,10 @@ func TestFlash(t *testing.T) {
 						uint32((len(compressed)+1023)/1024) != blocks {
 						t.Fatalf("md5 = %x, compressed size = %d", data, len(compressed))
 					}
+					if tc.failMD5ROM {
+						status[0], status[1] = 1, 7
+						break
+					}
 					z, err := zlib.NewReader(bytes.NewReader(compressed))
 					if err != nil {
 						t.Fatal(err)
@@ -212,6 +222,7 @@ func TestFlash(t *testing.T) {
 					if tc.badMD5 {
 						body = bytes.Repeat([]byte("0"), 32)
 					}
+					status = make([]byte, tc.md5StatusBytes)
 				default:
 					t.Fatalf("unexpected opcode %x", op)
 				}
@@ -232,6 +243,11 @@ func TestFlash(t *testing.T) {
 			switch {
 			case tc.badMD5:
 				if err == nil || !strings.Contains(err.Error(), "MD5 mismatch") {
+					t.Fatalf("error = %v", err)
+				}
+			case tc.failMD5ROM:
+				var failure *romError
+				if !errors.As(err, &failure) || failure.op != OpSPIFlashMD5 || failure.code != 7 {
 					t.Fatalf("error = %v", err)
 				}
 			case tc.failData:

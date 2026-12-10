@@ -28,10 +28,13 @@ const (
 	OpFlashDeflEnd   byte = 0x12
 	OpSPIFlashMD5    byte = 0x13
 
-	BootBaud       = 115200
-	FlashSize      = 4 * 1024 * 1024
-	blockSize      = 1024
-	commandTimeout = 3 * time.Second
+	BootBaud         = 115200
+	FlashSize        = 4 * 1024 * 1024
+	blockSize        = 1024
+	commandTimeout   = 3 * time.Second
+	deflDataTimeout  = 10 * time.Second
+	syncTimeout      = 250 * time.Millisecond
+	syncTriesPerBoot = 5
 )
 
 type client struct {
@@ -57,7 +60,7 @@ func words(values ...uint32) []byte {
 	return data
 }
 
-func (c *client) command(ctx context.Context, timeout time.Duration, op byte, data []byte, checksum byte) ([]byte, error) {
+func (c *client) command(ctx context.Context, timeout time.Duration, op byte, data []byte, checksum byte, respDataLen int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	packet := binary.LittleEndian.AppendUint16([]byte{0, op}, uint16(len(data)))
@@ -65,14 +68,14 @@ func (c *client) command(ctx context.Context, timeout time.Duration, op byte, da
 	if err := c.tr.Send(ctx, EncodeSLIP(append(packet, data...))); err != nil {
 		return nil, fmt.Errorf("esprom: send command 0x%02x: %w", op, err)
 	}
-	body, err := c.receive(ctx, op)
+	body, err := c.receive(ctx, op, respDataLen)
 	if err != nil {
 		return nil, fmt.Errorf("esprom: receive command 0x%02x: %w", op, err)
 	}
 	return body, nil
 }
 
-func (c *client) receive(ctx context.Context, op byte) ([]byte, error) {
+func (c *client) receive(ctx context.Context, op byte, respDataLen int) ([]byte, error) {
 	var buf [2048]byte
 	for {
 		if err := ctx.Err(); err != nil {
@@ -92,36 +95,37 @@ func (c *client) receive(ctx context.Context, op byte) ([]byte, error) {
 			continue
 		}
 		data := packet[8:]
-		status := c.statusBytes
 		if op == OpSync {
-			// ESP32 ROM adds two reserved bytes after the status/error pair.
-			status = len(data)
-			if status != 2 && status != 4 {
+			// ESP32 ROM appends two reserved bytes after the status/error pair (4 total); stubs return 2.
+			if len(data) != 2 && len(data) != 4 {
 				return nil, errors.New("invalid sync status length")
 			}
-			c.statusBytes = status
+			c.statusBytes = len(data)
 		}
-		if len(data) < status {
+		if len(data) < respDataLen+2 {
+			if len(data) >= 2 && data[0] != 0 {
+				return nil, &romError{op, data[1]}
+			}
 			return nil, errors.New("truncated status")
 		}
-		body, result := data[:len(data)-status], data[len(data)-status:]
+		result := data[respDataLen : respDataLen+2]
 		if result[0] != 0 {
 			return nil, &romError{op, result[1]}
 		}
-		return body, nil
+		return data[:respDataLen], nil
 	}
 }
 
 func (c *client) sync(ctx context.Context) error {
 	data := append([]byte{7, 7, 0x12, 0x20}, bytes.Repeat([]byte{0x55}, 32)...)
-	if _, err := c.command(ctx, 500*time.Millisecond, OpSync, data, 0); err != nil {
+	if _, err := c.command(ctx, syncTimeout, OpSync, data, 0, 0); err != nil {
 		return err
 	}
 	// A SYNC burst can contain up to eight responses, including the one above.
 	drain, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
 	defer cancel()
 	for range 7 {
-		if _, err := c.receive(drain, OpSync); err != nil {
+		if _, err := c.receive(drain, OpSync, 0); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				return nil
 			}
@@ -132,21 +136,25 @@ func (c *client) sync(ctx context.Context) error {
 }
 
 func (c *client) configure(ctx context.Context) error {
-	if _, err := c.command(ctx, commandTimeout, OpSPIAttach, words(0, 0), 0); err != nil {
+	if _, err := c.command(ctx, commandTimeout, OpSPIAttach, words(0, 0), 0, 0); err != nil {
 		return err
 	}
-	_, err := c.command(ctx, commandTimeout, OpSPISetParams, words(0, FlashSize, 65536, 4096, 256, 0xffff), 0)
+	_, err := c.command(ctx, commandTimeout, OpSPISetParams, words(0, FlashSize, 65536, 4096, 256, 0xffff), 0, 0)
 	return err
 }
 
 func (c *client) changeBaud(ctx context.Context, bc transport.BaudController, baud int, wait sleeper) error {
-	if _, err := c.command(ctx, commandTimeout, OpChangeBaud, words(uint32(baud), 0), 0); err != nil {
+	if _, err := c.command(ctx, commandTimeout, OpChangeBaud, words(uint32(baud), 0), 0, 0); err != nil {
 		return err
 	}
 	if err := bc.SetBaudRate(baud); err != nil {
 		return fmt.Errorf("esprom: set host baud rate: %w", err)
 	}
-	return wait(ctx, 50*time.Millisecond)
+	if err := wait(ctx, 50*time.Millisecond); err != nil {
+		return err
+	}
+	c.decoder, c.pending = SLIPDecoder{}, nil
+	return nil
 }
 
 // Flash 独占传输进行烧录；调用方负责打开和关闭传输。
@@ -191,10 +199,24 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 				if err := reset(ctx, mc, true, wait); err != nil {
 					return fmt.Errorf("esprom: reset into bootloader: %w", err)
 				}
+				if err := wait(ctx, 50*time.Millisecond); err != nil {
+					return err
+				}
 			}
 			progress(updater.StageSync, 0, "")
-			if err = c.sync(ctx); err == nil {
-				return c.configure(ctx)
+			for attempt := range syncTriesPerBoot {
+				if attempt > 0 {
+					if err := wait(ctx, 50*time.Millisecond); err != nil {
+						return err
+					}
+					c.decoder, c.pending = SLIPDecoder{}, nil
+				}
+				if err = c.sync(ctx); err == nil {
+					return c.configure(ctx)
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 			}
 		}
 		return err
@@ -224,7 +246,7 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 	size := uint32(len(rawImage))
 	data := compressed.Bytes()
 	params := words((size+blockSize-1)/blockSize*blockSize, uint32((len(data)+blockSize-1)/blockSize), blockSize, opts.Offset)
-	if _, err := c.command(ctx, 60*time.Second, OpFlashDeflBegin, params, 0); err != nil {
+	if _, err := c.command(ctx, 60*time.Second, OpFlashDeflBegin, params, 0, 0); err != nil {
 		return err
 	}
 	for start := 0; start < len(data); start += blockSize {
@@ -235,20 +257,20 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 			checksum ^= b
 		}
 		payload := append(words(uint32(len(chunk)), uint32(start/blockSize), 0, 0), chunk...)
-		if _, err := c.command(ctx, commandTimeout, OpFlashDeflData, payload, checksum); err != nil {
+		if _, err := c.command(ctx, deflDataTimeout, OpFlashDeflData, payload, checksum, 0); err != nil {
 			return err
 		}
 		progress(updater.StageTransferring, int(int64(end)*int64(len(rawImage))/int64(len(data))), "")
 	}
 	// The ESP32 ROM exits on FLASH_DEFL_END, so leave it pending until after MD5.
 	if c.statusBytes == 2 {
-		if _, err := c.command(ctx, commandTimeout, OpFlashDeflEnd, words(1), 0); err != nil {
+		if _, err := c.command(ctx, commandTimeout, OpFlashDeflEnd, words(1), 0, 0); err != nil {
 			return err
 		}
 	}
 	if opts.VerifyMD5 || !opts.SkipMD5 {
 		progress(updater.StageVerifying, len(rawImage), "")
-		hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(opts.Offset, size, 0, 0), 0)
+		hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(opts.Offset, size, 0, 0), 0, 32)
 		if err != nil {
 			return err
 		}
@@ -263,6 +285,6 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 		}
 		return nil
 	}
-	_, err := c.command(ctx, commandTimeout, OpFlashDeflEnd, words(0), 0)
+	_, err := c.command(ctx, commandTimeout, OpFlashDeflEnd, words(0), 0, 0)
 	return err
 }
