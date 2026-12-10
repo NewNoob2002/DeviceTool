@@ -6,6 +6,8 @@
   const device = $derived(state.Device);
   const info = $derived(state.Info);
   const config = $derived(state.Config);
+  const protocols = $derived(device?.Descriptor.transport.protocols);
+  const supportsFWUP = $derived(!protocols?.length || protocols.includes('fwup'));
 </script>
 
 {#if device}
@@ -15,28 +17,32 @@
       <dl>
         <dt>{$t('infoProduct')}</dt><dd>{device.ProductName}</dd>
         <dt>{$t('infoSerial')}</dt><dd>{device.SerialNumber || $t('infoSerialMissing')}</dd>
-        <dt>{$t('infoHardwareVersion')}</dt><dd>{config?.HardwareVersion || '—'}</dd>
-        <dt>{$t('infoConfig')}</dt><dd>{$t(config ? (config.Provisioned ? 'infoProvisioned' : 'infoUnprovisioned') : 'infoUnavailable')}</dd>
+        {#if supportsFWUP}
+          <dt>{$t('infoHardwareVersion')}</dt><dd>{config?.HardwareVersion || '—'}</dd>
+          <dt>{$t('infoConfig')}</dt><dd>{$t(config ? (config.Provisioned ? 'infoProvisioned' : 'infoUnprovisioned') : 'infoUnavailable')}</dd>
+        {/if}
         <dt>{$t('infoMode')}</dt><dd><span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>{modeName(device.Mode, $t)}</span></dd>
       </dl>
       {#if state.ConfigError}<p class="inline-error">{translateMessage(state.ConfigError, $t)}</p>{/if}
     </section>
-    <section class="panel">
-      <h3>{$t('infoFirmware')}</h3>
-      {#if info}
-        <dl>
-          <dt>{$t('infoAppVersion')}</dt><dd>{version(info.ApplicationVersion)}</dd>
-          <dt>{$t('infoBootVersion')}</dt><dd>{version(info.BootloaderVersion)}</dd>
-          <dt>{$t('infoHardwareId')}</dt><dd>{hex(info.HardwareID)}</dd>
-          <dt>{$t('infoBoard')}</dt><dd>{info.BoardID} / {info.BoardRevision}</dd>
-          <dt>{$t('infoCapacity')}</dt><dd>{info.ImageCapacity.toLocaleString($locale)} B</dd>
-          <dt>{$t('infoAlignment')}</dt><dd>{info.WriteAlignment} / {info.EraseAlignment} B</dd>
-        </dl>
-      {:else}
-        <p class:inline-error={state.InfoError}>{state.InfoError ? translateMessage(state.InfoError, $t) : $t('infoReading')}</p>
-      {/if}
-    </section>
-    <section class="panel full-width">
+    {#if supportsFWUP}
+      <section class="panel">
+        <h3>{$t('infoFirmware')}</h3>
+        {#if info}
+          <dl>
+            <dt>{$t('infoAppVersion')}</dt><dd>{version(info.ApplicationVersion)}</dd>
+            <dt>{$t('infoBootVersion')}</dt><dd>{version(info.BootloaderVersion)}</dd>
+            <dt>{$t('infoHardwareId')}</dt><dd>{hex(info.HardwareID)}</dd>
+            <dt>{$t('infoBoard')}</dt><dd>{info.BoardID} / {info.BoardRevision}</dd>
+            <dt>{$t('infoCapacity')}</dt><dd>{info.ImageCapacity.toLocaleString($locale)} B</dd>
+            <dt>{$t('infoAlignment')}</dt><dd>{info.WriteAlignment} / {info.EraseAlignment} B</dd>
+          </dl>
+        {:else}
+          <p class:inline-error={state.InfoError}>{state.InfoError ? translateMessage(state.InfoError, $t) : $t('infoReading')}</p>
+        {/if}
+      </section>
+    {/if}
+    <section class="panel" class:full-width={supportsFWUP}>
       <h3>{$t('infoConnection')}</h3>
       <dl>
         {#if device.Candidate.Port}
@@ -47,7 +53,11 @@
           <dt>VID : PID</dt><dd>{hex(device.Candidate.VID, 4)} : {hex(device.Candidate.PID, 4)}</dd>
           <dt>{$t('infoBus')}</dt><dd>{device.Candidate.Bus} / {device.Candidate.Address}</dd>
         {/if}
-        <dt>{$t('infoFwupCaps')}</dt><dd>{hex(device.FWUP.Capabilities)}</dd>
+        {#if supportsFWUP}
+          <dt>{$t('infoFwupCaps')}</dt><dd>{hex(device.FWUP.Capabilities)}</dd>
+        {:else}
+          <dt>{$t('infoProtocols')}</dt><dd>{protocols?.map(protocol => protocol.toUpperCase()).join(', ')}</dd>
+        {/if}
         <dt>{$t('infoDbg1Caps')}</dt><dd>{hex(device.DBG1.Capabilities)}</dd>
       </dl>
       {#if device.DebugError}<p class="inline-error">{$t('infoDbg1Error', { detail: translateMessage(device.DebugError, $t) })}</p>{/if}

@@ -1,0 +1,212 @@
+<script lang="ts">
+  import * as Service from '../../../bindings/devicetool/app/service';
+  import { failure, hasFeature } from '../../display';
+  import { messageCode, t } from '../../i18n';
+  import type { PageProps } from '../../shell/pageRegistry';
+  import SpeakerLink from './SpeakerLink.svelte';
+  import SpeakerStatus from './SpeakerStatus.svelte';
+  import { tones, validMAC, type ExtSpeakerTelemetryView, type ScanResults } from './types';
+
+  let { state: snapshot, busy, onerror }: PageProps = $props();
+  const telemetry = $derived(snapshot.Telemetry?.Product as ExtSpeakerTelemetryView | null | undefined);
+  const canControl = $derived(hasFeature(snapshot.Device, 'speaker_control'));
+  const canVolume = $derived(hasFeature(snapshot.Device, 'config'));
+  const canReboot = $derived(hasFeature(snapshot.Device, 'debug_reboot'));
+  let working = $state(false);
+  const disabled = $derived(busy || working);
+  let draft = $state<number | null>(null);
+  const volume = $derived(draft ?? telemetry?.Speaker?.Volume);
+  let scan = $state<ScanResults | null>(null);
+  const scanning = $derived(scan?.Scanning ?? telemetry?.Scan?.Scanning ?? false);
+  let mac = $state('');
+  let confirmingPowerOff = $state(false);
+
+  $effect(() => {
+    if (!canControl || !scanning) return;
+    const timer = setInterval(() => {
+      if (!disabled) void pollScan();
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
+  async function run(action: () => Promise<void>) {
+    if (disabled) return;
+    working = true;
+    onerror('');
+    try {
+      await action();
+    } catch (err) {
+      onerror(failure(err));
+    } finally {
+      working = false;
+    }
+  }
+
+  function refresh() {
+    return run(async () => { await Service.FetchTelemetry(); });
+  }
+
+  function toggleStream(input: HTMLInputElement) {
+    const next = input.checked;
+    input.checked = snapshot.Debug.TelemetryStreaming;
+    return run(() => Service.SetDebugStream(snapshot.Debug.StreamPeriodMs || 1000, next, snapshot.Debug.LogStreaming));
+  }
+
+  function action(name: string, args: Record<string, unknown> = {}, fetchTelemetry = true) {
+    return run(async () => {
+      await Service.InvokeProductAction(name, args);
+      if (fetchTelemetry) await Service.FetchTelemetry();
+    });
+  }
+
+  function saveVolume() {
+    if (draft === null) return;
+    const value = draft;
+    return run(async () => {
+      await Service.InvokeProductAction('set_volume', { volume: value });
+      draft = null;
+      await Service.FetchTelemetry();
+    });
+  }
+
+  async function readScan() {
+    scan = await Service.InvokeProductAction('bt_scan_results', {}) as ScanResults;
+  }
+
+  function pollScan() {
+    return run(async () => {
+      try {
+        await readScan();
+      } catch (err) {
+        scan = { Scanning: false, Devices: scan?.Devices ?? [] };
+        throw err;
+      }
+    });
+  }
+
+  function startScan() {
+    return run(async () => {
+      await Service.InvokeProductAction('bt_scan_start', {});
+      scan = { Scanning: true, Devices: [] };
+    });
+  }
+
+  function stopScan() {
+    return run(async () => {
+      await Service.InvokeProductAction('bt_scan_stop', {});
+      scan = { Scanning: false, Devices: scan?.Devices ?? [] };
+      await readScan();
+    });
+  }
+
+  function pair(value: string) {
+    if (!validMAC(value)) {
+      onerror(messageCode('backend.debug.actionMAC'));
+      return;
+    }
+    return action('bt_pair', { mac: value.trim() });
+  }
+</script>
+
+<div class="two-col speaker-panels">
+  <section class="panel">
+    <h3>{$t('speakerOverview')}</h3>
+    <SpeakerStatus {telemetry} />
+    <div class="actions">
+      <button onclick={refresh} disabled={disabled || !canControl}>{$t('debugFetchTelemetry')}</button>
+      <label class="toolbar-group">
+        <input type="checkbox" checked={snapshot.Debug.TelemetryStreaming} disabled={disabled || !canControl}
+          onchange={event => toggleStream(event.currentTarget)} />
+        {$t('debugTelemetryStream')}
+      </label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h3>{$t('speakerAudioControls')}</h3>
+    <div class="actions">
+      <label class="field volume-input">
+        <span>{$t('speakerVolume')} <strong>{volume === undefined ? '—' : `${volume}%`}</strong></span>
+        <input type="range" min="0" max="100" value={volume ?? 0}
+          oninput={event => { draft = event.currentTarget.valueAsNumber; }} disabled={disabled || !canVolume} />
+      </label>
+      <button class="primary" onclick={saveVolume} disabled={disabled || !canVolume || draft === null}>{$t('speakerSaveVolume')}</button>
+    </div>
+    <p>{$t('speakerTestTone')}</p>
+    <div class="segmented" role="group" aria-label={$t('speakerTestTone')}>
+      {#each tones as tone, id (tone)}
+        <button class:active={telemetry?.Speaker?.TestTone === id} aria-pressed={telemetry?.Speaker?.TestTone === id}
+          onclick={() => action('test_tone', { tone: id })} disabled={disabled || !canControl}>{$t(tone)}</button>
+      {/each}
+    </div>
+  </section>
+
+  <section class="panel full-width">
+    <h3>{$t('speakerBluetooth')}</h3>
+    <SpeakerLink link={telemetry?.Link} />
+    <div class="actions">
+      {#if scanning}
+        <button onclick={stopScan} disabled={disabled || !canControl}>{$t('speakerStopScan')}</button>
+        <span role="status" class="badge badge-info">{$t('speakerScanning')}</span>
+      {:else}
+        <button class="primary" onclick={startScan} disabled={disabled || !canControl}>{$t('speakerStartScan')}</button>
+      {/if}
+      <button onclick={() => action('bt_unpair')} disabled={disabled || !canControl || !telemetry?.Link?.HasTarget}>{$t('speakerUnpair')}</button>
+    </div>
+    {#if scan?.Devices.length}
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>{$t('speakerBluetoothName')}</th><th>MAC</th><th>RSSI</th><th>{$t('speakerPair')}</th></tr>
+          </thead>
+          <tbody>
+            {#each scan.Devices as device, index (index)}
+              <tr>
+                <td>{device.Name || '—'}</td><td class="mono">{device.MAC}</td><td>{device.RSSI} dBm</td>
+                <td><button class="small-btn" onclick={() => pair(device.MAC)} disabled={disabled || !canControl}>{$t('speakerPair')}</button></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else if scan && !scanning}
+      <p class="muted" role="status">{$t('speakerScanEmpty')}</p>
+    {/if}
+    <form class="actions" onsubmit={event => { event.preventDefault(); void pair(mac); }}>
+      <label class="field">
+        <span>{$t('speakerManualMAC')}</span>
+        <input type="text" placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" autocomplete="off" spellcheck={false}
+          class="mono" bind:value={mac} disabled={disabled || !canControl}
+          aria-invalid={mac.length > 0 && !validMAC(mac)} />
+      </label>
+      <button type="submit" disabled={disabled || !canControl || !validMAC(mac)}>{$t('speakerPair')}</button>
+    </form>
+  </section>
+
+  <section class="panel full-width">
+    <h3>{$t('speakerMaintenance')}</h3>
+    <div class="actions">
+      {#if snapshot.Device?.SerialNumber && !snapshot.Debug.Unlocked}
+        <button onclick={() => run(async () => { await Service.UnlockDebug(snapshot.Device?.SerialNumber ?? ''); })}
+          disabled={disabled || !canControl}>{$t('debugUnlockMaintenance')}</button>
+      {/if}
+      <button onclick={() => run(Service.DebugReboot)} disabled={disabled || !canReboot}>{$t('debugReboot')}</button>
+      {#if confirmingPowerOff}
+        <span class="inline-confirm">
+          <span>{$t('speakerPowerConfirm')}</span>
+          <button class="small-btn" onclick={() => { confirmingPowerOff = false; }}>{$t('uiCancel')}</button>
+          <button class="danger small-btn" disabled={disabled || !canControl}
+            onclick={() => { confirmingPowerOff = false; void action('power_off', {}, false); }}>{$t('speakerPowerOff')}</button>
+        </span>
+      {:else}
+        <button class="danger" onclick={() => { confirmingPowerOff = true; }} disabled={disabled || !canControl}>{$t('speakerPowerOff')}</button>
+      {/if}
+    </div>
+  </section>
+</div>
+
+<style>
+  .speaker-panels .actions { align-items: end; }
+  .volume-input { flex: 1 1 10rem; }
+  .volume-input input { width: 100%; }
+</style>

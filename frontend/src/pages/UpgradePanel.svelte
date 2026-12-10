@@ -26,14 +26,25 @@
   const blocked = $derived(['unknown', 'submitted', 'pending'].includes(upgrade.Status));
   const sameVersion = $derived(blocked && upgrade.Status !== 'submitted' && !!upgrade.Before && upgrade.Before === upgrade.Target);
   const canClearGuard = $derived(!!device?.SerialNumber && device.SerialNumber === upgrade.Serial);
-  const compatible = $derived(!!image && !!info && image.HardwareID === info.HardwareID && image.BoardID === info.BoardID && image.BoardRevision === info.BoardRevision && image.Size <= info.ImageCapacity);
-  const supported = $derived(device?.Available?.some(f => f.id === 'install' || f.id === 'enter_recovery') ?? false);
-  const ready = $derived(supported && compatible && snapshot.Config?.Provisioned && device?.SerialNumber);
+  const protocols = $derived((device?.Descriptor.transport ?? transport)?.protocols);
+  const direct = $derived(upgrade.DirectFlash || (!!protocols?.length && !protocols.includes('fwup')));
+  const compatible = $derived(!!image && (direct ? !!image.Format :
+    !!info && image.HardwareID === info.HardwareID && image.BoardID === info.BoardID &&
+    image.BoardRevision === info.BoardRevision && image.Size <= info.ImageCapacity));
+  const supported = $derived(device?.Available?.some(f =>
+    direct ? f.page === 'upgrade' : f.id === 'install' || f.id === 'enter_recovery') ?? false);
+  const canChoose = $derived(supported && (direct || !!info?.ImageCapacity));
+  const ready = $derived(supported && compatible && (direct || (snapshot.Config?.Provisioned && device?.SerialNumber)));
 
   const isUSB = $derived((transport ?? device?.Descriptor.transport)?.kind === 'usb');
   const startedInApp = $derived(upgrade.Status ? upgrade.StartedInApp : device?.Mode === 'app');
 
-  const pipelineSteps = $derived([
+  const pipelineSteps = $derived(direct ? [
+    { id: UpgradeStep.StepBegin, num: 1, label: $t('upgradeDirectPrepare'), detail: $t('upgradeDirectPrepareDetail') },
+    { id: UpgradeStep.StepTransfer, num: 2, label: $t('upgradeDirectTransfer'), detail: $t('upgradeDirectTransferDetail') },
+    { id: UpgradeStep.StepVerifyCommit, num: 3, label: $t('upgradeDirectVerify'), detail: $t('upgradeDirectVerifyDetail') },
+    { id: UpgradeStep.StepReconnectApp, num: 4, label: $t('upgradeDirectReconnect'), detail: $t('upgradeDirectReconnectDetail') },
+  ] : [
     {
       id: UpgradeStep.StepPrepareApp,
       num: 1,
@@ -104,7 +115,7 @@
   const activeStepIndex = $derived(pipelineSteps.findIndex(s => s.id === effectiveStep));
 
   function stepStatus(index: number): PipelineStatus {
-    if (!startedInApp && index < 3) return 'skipped';
+    if (!direct && !startedInApp && index < 3) return 'skipped';
     if (!upgrade.Status) return 'pending';
     if (upgrade.Status === 'verified') return 'complete';
     if (upgrade.Status === 'installing' || upgrade.Status === 'submitted') {
@@ -151,6 +162,13 @@
   );
   const subStageHint = $derived.by(() => {
     if (upgrade.Status === 'installing') {
+      if (direct) {
+        if (upgrade.Stage === InstallStage.StageErasing) return $t('backend.upgrade.flashErase');
+        if (effectiveStep === UpgradeStep.StepReconnectApp) return $t('backend.upgrade.flashReconnect');
+        if (effectiveStep === UpgradeStep.StepVerifyCommit) return $t('backend.upgrade.flashVerify');
+        if (effectiveStep === UpgradeStep.StepTransfer) return $t('upgradeDirectPercent', { percent: transferPercent.toFixed(1) });
+        return $t('upgradeDirectPrepareDetail');
+      }
       if (upgrade.Stage === InstallStage.StageErasing) return $t('upgradeHintErasing');
       if (upgrade.Stage === InstallStage.StageTransferring) return $t('upgradeHintTransferring', { percent: transferPercent.toFixed(1) });
       if (upgrade.Stage === InstallStage.StageVerifying) return $t('upgradeHintVerifying');
@@ -186,7 +204,7 @@
     {#if upgrade.Serial}
       <dl>
         <dt>{$t('upgradeDeviceSerial')}</dt><dd>{upgrade.Serial}</dd>
-        <dt>{$t('upgradePreviousVersion')}</dt><dd>{upgrade.Before || '—'}</dd>
+        {#if !direct}<dt>{$t('upgradePreviousVersion')}</dt><dd>{upgrade.Before || '—'}</dd>{/if}
         <dt>{$t('upgradeTargetVersion')}</dt><dd>{upgrade.Target || '—'}</dd>
         {#if upgrade.Observed}<dt>{$t('upgradeObservedVersion')}</dt><dd>{upgrade.Observed}</dd>{/if}
       </dl>
@@ -219,18 +237,24 @@
 
 {#if device || upgrade.Status === 'installing'}
   <section class="panel upgrade-image">
-    <div class="panel-header"><h3>{$t('upgradeImageCompatibility')}</h3><button onclick={() => { accepted = false; choose(); }} disabled={busy || blocked || !supported || !info?.ImageCapacity} title={blocked ? $t('upgradeVerifyFirst') : !supported ? $t('upgradeFirmwareUnsupported') : !info?.ImageCapacity ? $t('upgradeCapacityUnread') : undefined}>{$t('upgradeChooseImage')}</button></div>
+    <div class="panel-header"><h3>{$t('upgradeImageCompatibility')}</h3><button onclick={() => { accepted = false; choose(); }} disabled={busy || blocked || !canChoose} title={blocked ? $t('upgradeVerifyFirst') : !supported ? $t('upgradeFirmwareUnsupported') : !canChoose ? $t('upgradeCapacityUnread') : undefined}>{$t('upgradeChooseImage')}</button></div>
     {#if image}
       <div class="image-name"><strong>{image.Name}</strong><span class="mono muted">{image.Size.toLocaleString()} B</span></div>
       <dl>
-        <dt>{$t('upgradeImageVersion')}</dt><dd>{image.Version}</dd>
-        <dt>{$t('upgradeHardwareID')}</dt><dd>{hex(image.HardwareID)}</dd>
-        <dt>{$t('upgradeBoardRevision')}</dt><dd>{image.BoardID} / {image.BoardRevision}</dd>
+        <dt>{$t('upgradeImageVersion')}</dt><dd>{image.Version || '—'}</dd>
+        {#if direct}
+          <dt>{$t('upgradeDirectProject')}</dt><dd>{image.ProjectName || '—'}</dd>
+          <dt>{$t('upgradeDirectFormat')}</dt><dd>{image.Format}</dd>
+          <dt>{$t('upgradeDirectOffset')}</dt><dd class="mono">{hex(image.FlashOffset)}</dd>
+        {:else}
+          <dt>{$t('upgradeHardwareID')}</dt><dd>{hex(image.HardwareID)}</dd>
+          <dt>{$t('upgradeBoardRevision')}</dt><dd>{image.BoardID} / {image.BoardRevision}</dd>
+        {/if}
       </dl>
     {:else}
-      <p class="muted">{$t('upgradeChooseInstructions')}</p>
+      <p class="muted">{$t(direct ? 'upgradeDirectChooseInstructions' : 'upgradeChooseInstructions')}</p>
     {/if}
-    {#if device}
+    {#if device && !direct}
       <div class="preflight">
         <span>{$t('upgradeDeviceApp')} <strong class="mono">{version(info?.ApplicationVersion)}</strong></span>
         <span>{$t('upgradeDeviceMode')} <strong>{modeName(device.Mode, $t)}</strong></span>
@@ -238,24 +262,24 @@
         {#if image && info}<span class:warn={!compatible}>{compatible ? $t('upgradeImageFits') : $t('upgradeImageDoesNotFit')}</span>{/if}
       </div>
     {/if}
-    {#if image && info && image.Version === version(info.ApplicationVersion)}
+    {#if !direct && image && info && image.Version === version(info.ApplicationVersion)}
       <p class="inline-warning warn">{$t('upgradeSameVersionImage')}</p>
     {/if}
     {#if !supported && device}<p class="inline-error">{$t('upgradeFirmwareUnsupported')}</p>{/if}
-    {#if device && !device.SerialNumber}<p class="inline-error">{$t('upgradeMissingSerial')}</p>{/if}
+    {#if device && !direct && !device.SerialNumber}<p class="inline-error">{$t('upgradeMissingSerial')}</p>{/if}
     {#if ready && !blocked && upgrade.Status !== 'installing'}
-      <label class="confirm"><input type="checkbox" bind:checked={accepted} /> {$t('upgradeConfirmDeviceAndVersion')}</label>
+      <label class="confirm"><input type="checkbox" bind:checked={accepted} /> {$t(direct ? 'upgradeDirectConfirm' : 'upgradeConfirmDeviceAndVersion')}</label>
     {/if}
     <div class="actions">
       <button
         class="primary"
         disabled={busy || blocked || !ready || !accepted}
-        title={blocked ? $t('upgradeVerifyFirst') : !ready ? $t('upgradeImageRequirements') : !accepted ? $t('upgradeCheckConfirmation') : undefined}
+        title={blocked ? $t('upgradeVerifyFirst') : !ready ? $t(direct ? 'upgradeDirectImageRequired' : 'upgradeImageRequirements') : !accepted ? $t('upgradeCheckConfirmation') : undefined}
         onclick={() => { accepted = false; install(); }}
-      >{device?.Mode === 'app' ? $t('upgradeEnterBootAndInstall') : $t('upgradeStartInstall')}</button>
+      >{!direct && device?.Mode === 'app' ? $t('upgradeEnterBootAndInstall') : $t('upgradeStartInstall')}</button>
       {#if upgrade.Status === 'installing'}
-        <button class="danger" disabled={!snapshot.CanCancel} title={!snapshot.CanCancel ? $t('upgradeCannotAbortDuringCommit') : $t('upgradeAbortAndStayInBoot')} onclick={cancel}>{$t('upgradeAbort')}</button>
-        {#if !snapshot.CanCancel}
+        <button class="danger" disabled={!snapshot.CanCancel} title={direct ? undefined : $t(snapshot.CanCancel ? 'upgradeAbortAndStayInBoot' : 'upgradeCannotAbortDuringCommit')} onclick={cancel}>{$t('upgradeAbort')}</button>
+        {#if !snapshot.CanCancel && !direct}
           <span class="subtle">{$t('upgradeCannotAbortPendingImage')}</span>
         {/if}
       {/if}
@@ -269,7 +293,7 @@
       <h3>{$t('upgradePipelineTitle')}</h3>
       <span class="badge" class:badge-info={upgrade.Status === 'installing' || upgrade.Status === 'submitted'} class:badge-ok={upgrade.Status === 'verified'} class:badge-warn={upgrade.Status === 'unknown' || upgrade.Status === 'pending'} class:badge-err={upgrade.Status === 'failed'}>
         {
-          !upgrade.Status ? (startedInApp ? $t('upgradePipelineAppEntry') : $t('upgradePipelineBootEntry')) :
+          !upgrade.Status ? $t(direct ? 'upgradeDirectEntry' : startedInApp ? 'upgradePipelineAppEntry' : 'upgradePipelineBootEntry') :
           upgrade.Status === 'installing' ? $t('upgradePipelineInstalling') :
           upgrade.Status === 'submitted' ? $t('upgradePipelineSubmitted') :
           upgrade.Status === 'verified' ? $t('upgradePipelineVerified') :

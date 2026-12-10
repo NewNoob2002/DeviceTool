@@ -32,7 +32,7 @@
     },
     Telemetry: null, Image: null,
     Upgrade: {
-      Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, Product: '',
+      Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, DirectFlash: false, Product: '',
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
   };

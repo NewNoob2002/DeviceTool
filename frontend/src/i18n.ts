@@ -4,13 +4,14 @@ import { en as debugEn, zh as debugZh } from './messages/debug.ts';
 import { en as maintenanceEn, zh as maintenanceZh } from './messages/maintenance.ts';
 import { en as monitorEn, zh as monitorZh } from './messages/monitor.ts';
 import { en as shellEn, zh as shellZh } from './messages/shell.ts';
+import { en as speakerEn, zh as speakerZh } from './messages/speaker.ts';
 
 export type Locale = 'zh-CN' | 'en';
 export const localeStorageKey = 'devicetool-locale';
 
 export const dictionaries = {
-  'zh-CN': { ...shellZh, ...monitorZh, ...debugZh, ...maintenanceZh, ...backendZh },
-  en: { ...shellEn, ...monitorEn, ...debugEn, ...maintenanceEn, ...backendEn },
+  'zh-CN': { ...shellZh, ...monitorZh, ...debugZh, ...maintenanceZh, ...speakerZh, ...backendZh },
+  en: { ...shellEn, ...monitorEn, ...debugEn, ...maintenanceEn, ...speakerEn, ...backendEn },
 };
 
 export type MessageKey = keyof typeof dictionaries['zh-CN'];

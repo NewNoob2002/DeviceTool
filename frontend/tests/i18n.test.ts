@@ -7,6 +7,7 @@ import * as debug from '../src/messages/debug.ts';
 import * as maintenance from '../src/messages/maintenance.ts';
 import * as monitor from '../src/messages/monitor.ts';
 import * as shell from '../src/messages/shell.ts';
+import * as speaker from '../src/messages/speaker.ts';
 
 function placeholders(text: string) {
   return [...new Set(Array.from(text.matchAll(/\{(\w+)\}/g), match => match[1]))].sort();
@@ -14,7 +15,7 @@ function placeholders(text: string) {
 
 test('both dictionaries define every key and use the same parameters', () => {
   const keys = new Set<string>();
-  for (const { zh, en } of [backend, debug, maintenance, monitor, shell]) {
+  for (const { zh, en } of [backend, debug, maintenance, monitor, shell, speaker]) {
     assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
     for (const [key, text] of Object.entries(zh)) {
       assert(!keys.has(key), `duplicate key ${key}`);

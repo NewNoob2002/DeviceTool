@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createPageRegistry } from '../src/shell/pageRegistry.ts';
+import { registersTab, speakerPage, telemetryTab } from '../src/products/extspeaker/registration.ts';
+import { validMAC } from '../src/products/extspeaker/types.ts';
 
 type Feature = { page: string; id: string };
 function features(product: string): Feature[] {
@@ -10,7 +12,7 @@ function features(product: string): Feature[] {
 
 test('main pages are ordered and filtered by declared features and product', () => {
   const registry = createPageRegistry();
-  registry.registerPage({ id: 'audio', product: 'extspeaker', title: 'shellInfo', order: 80 });
+  registry.registerPage(speakerPage);
   registry.registerPage({ id: 'rtcm', product: 'usbhost', title: 'shellRtcm', order: 70 });
   registry.registerPage({ id: 'debug', title: 'shellDebug', order: 60 });
   registry.registerPage({ id: 'slots', title: 'shellSlots', order: 30 });
@@ -25,7 +27,7 @@ test('main pages are ordered and filtered by declared features and product', () 
   assert.deepEqual(ids('slam', features('slam')), ['info', 'upgrade', 'production', 'admin', 'debug']);
   assert.deepEqual(ids('usbhost', features('usbhost')), ['info', 'upgrade', 'slots', 'production', 'debug', 'rtcm']);
   assert.deepEqual(ids('usbhost', []), ['info', 'upgrade']);
-  assert.deepEqual(ids('extspeaker', [{ page: 'audio', id: 'levels' }, { page: 'rtcm', id: 'rtcm' }]), ['info', 'upgrade', 'audio']);
+  assert.deepEqual(ids('extspeaker', features('extspeaker')), ['info', 'speaker', 'upgrade', 'debug']);
 });
 
 test('debug subtabs preserve declaration, capability gating, and product-specific order', () => {
@@ -33,7 +35,8 @@ test('debug subtabs preserve declaration, capability gating, and product-specifi
   const component = () => ({});
   registry.registerDebugSubtab({ id: 'logs', title: 'debugLogsTab', order: 40, component });
   registry.registerDebugSubtab({ id: 'link', product: 'usbhost', title: 'debugLinkTab', order: 10, component });
-  registry.registerDebugSubtab({ id: 'audio', product: 'extspeaker', title: 'debugTelemetryTab', order: 15, component });
+  registry.registerDebugSubtab({ ...telemetryTab, component });
+  registry.registerDebugSubtab({ ...registersTab, component });
   registry.registerDebugSubtab({ id: 'config', title: 'debugConfigTab', order: 25, component });
   registry.registerDebugSubtab({ id: 'telemetry', product: 'slam', title: 'debugTelemetryTab', order: 10, component });
   registry.registerDebugSubtab({
@@ -50,7 +53,13 @@ test('debug subtabs preserve declaration, capability gating, and product-specifi
   assert.deepEqual(ids('slam', slam), ['telemetry', 'config', 'registers', 'logs']);
   assert.deepEqual(ids('slam', slam.filter(f => f.id !== 'registers')), ['telemetry', 'config', 'logs']);
   assert.deepEqual(ids('usbhost', usbhost), ['link', 'stats', 'config', 'logs']);
-  assert.deepEqual(ids('extspeaker', [{ page: 'debug', id: 'audio' }]), ['audio', 'config', 'logs']);
+  const speaker = features('extspeaker');
+  assert.deepEqual(ids('extspeaker', speaker), ['telemetry', 'config', 'registers', 'logs']);
+  assert.deepEqual(ids('extspeaker', speaker.filter(f => f.id !== 'registers')), ['telemetry', 'config', 'logs']);
+  assert.deepEqual(
+    registry.resolveDebugSubtabs('extspeaker', speaker, speaker).filter(tab => tab.enabled).map(tab => tab.id),
+    ['telemetry', 'config', 'registers'],
+  );
 
   const telemOnly = usbhost.filter(f => f.id === 'link');
   assert.deepEqual(
@@ -86,4 +95,11 @@ test('duplicate registrations are rejected within their scope', () => {
   assert.throws(() => registry.registerDebugSubtab(tab), /Duplicate/);
   registry.registerConfigEditor('usbhost', {});
   assert.throws(() => registry.registerConfigEditor('usbhost', {}), /Duplicate/);
+});
+
+test('speaker MAC validation accepts six hex octets and rejects reserved addresses', () => {
+  assert(validMAC('aa:bb:cc:dd:ee:ff'));
+  for (const mac of ['00:00:00:00:00:00', 'FF:FF:FF:FF:FF:FF', 'aa:bb:cc:dd:ee', 'aa-bb-cc-dd-ee-ff']) {
+    assert(!validMAC(mac), mac);
+  }
 });
