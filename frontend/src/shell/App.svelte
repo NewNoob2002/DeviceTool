@@ -55,16 +55,29 @@
   let warning = $state('');
   let logsExported = $state(false);
   const LOGS_PREF_KEY = 'devicetool-logs-open';
+  const REFRESH_INTERVAL_MS = 150;
+  const LOG_LIMIT = 1000;
 
-  let themePref = $state<ThemePref>('system');
-  let systemDark = $state(true);
-  let logsUserPref = $state<boolean | null>(null);
-  let narrowViewport = $state(false);
-  let baudProbe = $state<SerialBaudProbeEvent | null>(null);
+  const initialTheme = document.documentElement.dataset.themePreference;
+  const savedLogs = localStorage.getItem(LOGS_PREF_KEY);
+  const themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+  const narrowMedia = window.matchMedia('(max-width: 1140px)');
+  let themePref = $state<ThemePref>(initialTheme === 'dark' || initialTheme === 'light' ? initialTheme : 'system');
+  let systemDark = $state(themeMedia.matches);
+  let logsUserPref = $state(savedLogs === 'true' ? true : savedLogs === 'false' ? false : null);
+  let narrowViewport = $state(narrowMedia.matches);
+  let baudProbe = $state.raw<SerialBaudProbeEvent | null>(null);
+  let pendingProbe: SerialBaudProbeEvent | undefined;
+  let probeFrame: number | undefined;
   let refreshJob: Promise<void> | undefined;
-  let refreshAgain = false;
+  let queuedRefresh: Promise<void> | undefined;
+  let refreshTimer: number | undefined;
+  let refreshPending = false;
+  let nextEventRefreshAt = 0;
+  let logGeneration = 0;
   let mounted = false;
-  let bodyScroll: HTMLDivElement | undefined;
+  let bodyScroll = $state<HTMLDivElement>();
+  let logToggle: HTMLButtonElement;
 
   const device = $derived(snapshot.Device);
   const filteredDevices = $derived(
@@ -77,6 +90,9 @@
   const showPages = $derived(resolvePages(device?.Candidate.Product, device?.Features));
   const upgradeTransport = $derived(products.get(snapshot.Upgrade.Product)?.transport ?? device?.Descriptor.transport);
   const tab = $derived(showPages.find(item => item.id === page) ?? showPages[0]);
+  const tabID = $derived(tab.id);
+  const sessionStatus = $derived(snapshot.Busy ? 'busy' : device?.Mode ?? 'offline');
+  const probingKey = $derived(baudProbe?.key);
   const effectiveTheme = $derived<'dark' | 'light'>(
     themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref,
   );
@@ -95,28 +111,86 @@
 
   // 切换主功能页签时将内容区滚动条复位到顶部，避免沿用上一页的滚动位置。
   $effect(() => {
-    void tab.id;
+    void tabID;
     if (bodyScroll) bodyScroll.scrollTop = 0;
   });
 
-  function refresh(): Promise<void> {
-    if (refreshJob) {
-      refreshAgain = true;
-      return refreshJob;
-    }
+  function reportRefreshError(reason: unknown) {
+    if (mounted) error = failure(reason);
+  }
+
+  function scheduleRefresh() {
+    refreshPending = true;
+    if (refreshTimer !== undefined || refreshJob || queuedRefresh) return;
+    const delay = Math.max(0, Math.ceil(nextEventRefreshAt - performance.now()));
+    refreshTimer = window.setTimeout(() => {
+      refreshTimer = undefined;
+      void refresh().catch(reportRefreshError);
+    }, delay);
+  }
+
+  function readState(): Promise<void> {
+    if (!mounted) return Promise.resolve();
+    window.clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+    refreshPending = false;
+    nextEventRefreshAt = performance.now() + REFRESH_INTERVAL_MS;
+    const after = logs.at(-1)?.Sequence ?? 0;
+    const generation = logGeneration;
     refreshJob = (async () => {
-      do {
-        refreshAgain = false;
-        const after = logs.at(-1)?.Sequence ?? 0;
-        const [next, batch] = await Promise.all([Service.Snapshot(), Service.ReadLogs(after)]);
-        if (!mounted) return;
-        snapshot = next;
-        if (next.Device) selectedKey = next.Device.Key;
-        if (batch.Entries?.length) logs = [...logs, ...batch.Entries].slice(-1000);
-        dropped = batch.Dropped;
-      } while (refreshAgain);
-    })().finally(() => { refreshJob = undefined; });
+      const [stateResult, logResult] = await Promise.allSettled([Service.Snapshot(), Service.ReadLogs(after)]);
+      if (!mounted) return;
+      if (stateResult.status === 'rejected') throw stateResult.reason;
+      if (logResult.status === 'rejected') throw logResult.reason;
+      snapshot = stateResult.value;
+      if (snapshot.Device) selectedKey = snapshot.Device.Key;
+      if (generation !== logGeneration) return;
+      const batch = logResult.value;
+      if (batch.Entries?.length) {
+        const keep = LOG_LIMIT - batch.Entries.length;
+        const next = keep > 0 ? logs.slice(-keep) : batch.Entries.slice(-LOG_LIMIT);
+        if (keep > 0) next.push(...batch.Entries);
+        logs = next;
+      }
+      dropped = batch.Dropped;
+    })().finally(() => {
+      refreshJob = undefined;
+      if (mounted && refreshPending) scheduleRefresh();
+    });
     return refreshJob;
+  }
+
+  function refresh(): Promise<void> {
+    if (queuedRefresh) return queuedRefresh;
+    if (!refreshJob) return readState();
+    // 操作完成后的主动刷新需要读取当前在途请求之后的状态。
+    const readQueuedState = () => {
+      queuedRefresh = undefined;
+      return readState();
+    };
+    queuedRefresh = refreshJob.then(readQueuedState, readQueuedState);
+    return queuedRefresh;
+  }
+
+  function clearProbe() {
+    if (probeFrame !== undefined) cancelAnimationFrame(probeFrame);
+    probeFrame = undefined;
+    pendingProbe = undefined;
+    baudProbe = null;
+  }
+
+  function updateProbe(payload: SerialBaudProbeEvent | undefined) {
+    if (!payload || payload.done) {
+      clearProbe();
+      return;
+    }
+    pendingProbe = payload;
+    if (probeFrame !== undefined) return;
+    probeFrame = requestAnimationFrame(() => {
+      probeFrame = undefined;
+      baudProbe = pendingProbe ?? null;
+      pendingProbe = undefined;
+    });
   }
 
   async function scan() {
@@ -153,7 +227,7 @@
     if (!selected) return;
     void perform(() => Service.Connect(selected.Key, catchBoot ? 0 : (baud ?? 0), catchBoot)).finally(() => {
       // 连接完成（无论成功或失败）兜底收起波特率探测过程面板。
-      baudProbe = null;
+      clearProbe();
     });
   }
 
@@ -181,9 +255,13 @@
   }
 
   async function clearLogs() {
-    await perform(() => Service.ClearLogs());
-    logs = [];
-    dropped = 0;
+    await perform(async () => {
+      await Service.ClearLogs();
+      // 丢弃清空前已经发出、随后才返回的日志读取。
+      logGeneration++;
+      logs = [];
+      dropped = 0;
+    });
   }
 
   async function exportLogs() {
@@ -202,6 +280,7 @@
   function cycleTheme() {
     const order: ThemePref[] = ['dark', 'light', 'system'];
     themePref = order[(order.indexOf(themePref) + 1) % order.length];
+    document.documentElement.dataset.themePreference = themePref;
     localStorage.setItem('devicetool-theme', themePref);
   }
 
@@ -242,37 +321,16 @@
 
   onMount(() => {
     mounted = true;
-    const saved = localStorage.getItem('devicetool-theme');
-    if (saved === 'dark' || saved === 'light' || saved === 'system') {
-      themePref = saved;
-    }
-    const savedLogs = localStorage.getItem(LOGS_PREF_KEY);
-    if (savedLogs === 'true' || savedLogs === 'false') {
-      logsUserPref = savedLogs === 'true';
-    }
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    systemDark = mq.matches;
     const onMedia = (ev: MediaQueryListEvent) => { systemDark = ev.matches; };
-    mq.addEventListener('change', onMedia);
+    themeMedia.addEventListener('change', onMedia);
 
-    const narrowMq = window.matchMedia('(max-width: 1140px)');
-    narrowViewport = narrowMq.matches;
     const onNarrow = (ev: MediaQueryListEvent) => { narrowViewport = ev.matches; };
-    narrowMq.addEventListener('change', onNarrow);
+    narrowMedia.addEventListener('change', onNarrow);
 
-    const off = Events.On(DevicetoolChanged, () => {
-      void refresh().catch(reason => { error = failure(reason); });
-    });
-    const offProbe = Events.On(SerialBaudProbe, ev => {
-      const payload = ev.data;
-      if (!payload || payload.done) {
-        baudProbe = null;
-      } else {
-        baudProbe = payload;
-      }
-    });
+    const off = Events.On(DevicetoolChanged, scheduleRefresh);
+    const offProbe = Events.On(SerialBaudProbe, ev => updateProbe(ev.data));
     window.addEventListener('keydown', handleKeydown);
-    void refresh().catch(reason => { error = failure(reason); });
+    void refresh().catch(reportRefreshError);
     void Service.Products().then(descriptors => {
       if (mounted) products = new Map((descriptors ?? []).map(descriptor => [descriptor.id, descriptor]));
     }).catch(reason => { error = failure(reason); });
@@ -281,8 +339,10 @@
       mounted = false;
       off();
       offProbe();
-      mq.removeEventListener('change', onMedia);
-      narrowMq.removeEventListener('change', onNarrow);
+      window.clearTimeout(refreshTimer);
+      clearProbe();
+      themeMedia.removeEventListener('change', onMedia);
+      narrowMedia.removeEventListener('change', onNarrow);
       window.removeEventListener('keydown', handleKeydown);
     };
   });
@@ -297,18 +357,20 @@
   </div>
 
   <div class="session" aria-live="polite">
-    {#if snapshot.Busy}
-      <span class="activity-dot"></span><span>{translateMessage(snapshot.Busy, $t)}</span>
-    {:else if device}
-      <span class="badge">{device.ProductName}</span>
-      <span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
-        {modeName(device.Mode, $t)}
-      </span>
-      <span class="mono">{device.SerialNumber || device.Candidate.Port || device.Candidate.Name}</span>
-      {#if device.BaudRate}<span class="subtle mono">{device.BaudRate}</span>{/if}
-    {:else}
-      <span class="offline-dot"></span><span class="muted">{$t('shellDisconnected')}</span>
-    {/if}
+    {#key sessionStatus}
+      {#if snapshot.Busy}
+        <span class="activity-dot status-indicator"></span><span>{translateMessage(snapshot.Busy, $t)}</span>
+      {:else if device}
+        <span class="badge">{device.ProductName}</span>
+        <span class="badge status-indicator" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
+          {modeName(device.Mode, $t)}
+        </span>
+        <span class="mono">{device.SerialNumber || device.Candidate.Port || device.Candidate.Name}</span>
+        {#if device.BaudRate}<span class="subtle mono">{device.BaudRate}</span>{/if}
+      {:else}
+        <span class="offline-dot status-indicator"></span><span class="muted">{$t('shellDisconnected')}</span>
+      {/if}
+    {/key}
   </div>
 
   <div class="top-controls">
@@ -332,6 +394,7 @@
     <button
       type="button"
       class="small-btn"
+      bind:this={logToggle}
       onclick={toggleLogs}
       aria-expanded={logsOpen}
       aria-controls="log-panel"
@@ -379,8 +442,8 @@
         >
           <span class="device-label">
             <strong>{productID ? (active ? device?.ProductName : products.get(productID)?.name) ?? productID : item.Port ? $t('shellSerial') : 'USB'}</strong>
-            {#if baudProbe && !baudProbe.done && baudProbe.key === item.Key}
-              <span class="badge badge-info">{$t('shellMatchingBaud')}</span>
+            {#if probingKey === item.Key}
+              <span class="badge badge-info status-indicator">{$t('shellMatchingBaud')}</span>
             {:else}
               <span class="badge" class:app-mode={mode === 'app'} class:boot-mode={mode === 'boot'}>
                 {!active && item.Port ? $t('shellAwaitingProbe') : modeName(mode, $t)}
@@ -460,7 +523,7 @@
           <button class="small-btn" disabled={busy} onclick={() => perform(Service.ResumeReceive)}>{$t('shellResumeReceive')}</button>
         </div>
       {/if}
-      {#if baudProbe && !baudProbe.done}
+      {#if baudProbe}
         <BaudProbePanel probe={baudProbe} />
       {/if}
       {#if blocked && tab.id !== 'upgrade'}
@@ -470,106 +533,110 @@
         </div>
       {/if}
 
-      <div class="page-heading">
-        <h1>{$t(tab.title)}</h1>
-        {#if tab.id === 'info' && device}
-          <button class="small-btn" onclick={() => perform(Service.RefreshInfo)} disabled={busy}>{$t('shellRefresh')}</button>
-        {/if}
-      </div>
+      {#key tabID}
+        <div class="page-content">
+          <div class="page-heading">
+            <h1>{$t(tab.title)}</h1>
+            {#if tab.id === 'info' && device}
+              <button class="small-btn" onclick={() => perform(Service.RefreshInfo)} disabled={busy}>{$t('shellRefresh')}</button>
+            {/if}
+          </div>
 
-      {#if tab.id === 'upgrade' && (device || snapshot.Upgrade.Status)}
-        {#key `${device?.Key ?? ''}:${snapshot.Upgrade.Serial}:${device?.SerialNumber ?? ''}`}
-          <UpgradePanel
-            state={snapshot}
-            {busy}
-            transport={upgradeTransport}
-            choose={() => perform(Service.ChooseFirmware)}
-            install={() => perform(Service.Install)}
-            cancel={() => Service.CancelUpgrade().catch(reason => { error = failure(reason); })}
-            verify={() => perform(Service.VerifyUpgrade)}
-            clearGuard={serial => perform(() => Service.ClearUpgradeGuard(serial))}
-            toApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-          />
-        {/key}
-      {:else if !device}
-        <section class="panel welcome">
-          <h3>{$t(devices.length > 0 ? 'shellChooseConnection' : 'shellNoConnectionDetected')}</h3>
-          <p class="muted">
-            {devices.length > 0
-              ? $t('shellCandidatesFound', { count: devices.length })
-              : $t('shellWelcomeHelp')}
-          </p>
-          <div class="connection-help">
-            {#each products.values() as product (product.id)}
-              {@const transport = product.transport}
-              {@const usb = transport.kind === 'usb'}
-              {@const vid = transport.vid === undefined ? '' : hex(transport.vid, 4)}
-              <div>
-                <strong>{product.name} <span class="mono muted">{usb ? (vid ? `USB ${vid}` : 'USB') : 'RS232 / UART'}</span></strong>
-                <p>{usb ? $t('shellUsbHelp', { vid }) : $t('shellSerialHelp')}</p>
+          {#if tab.id === 'upgrade' && (device || snapshot.Upgrade.Status)}
+            {#key `${device?.Key ?? ''}:${snapshot.Upgrade.Serial}:${device?.SerialNumber ?? ''}`}
+              <UpgradePanel
+                state={snapshot}
+                {busy}
+                transport={upgradeTransport}
+                choose={() => perform(Service.ChooseFirmware)}
+                install={() => perform(Service.Install)}
+                cancel={() => Service.CancelUpgrade().catch(reason => { error = failure(reason); })}
+                verify={() => perform(Service.VerifyUpgrade)}
+                clearGuard={serial => perform(() => Service.ClearUpgradeGuard(serial))}
+                toApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+              />
+            {/key}
+          {:else if !device}
+            <section class="panel welcome">
+              <h3>{$t(devices.length > 0 ? 'shellChooseConnection' : 'shellNoConnectionDetected')}</h3>
+              <p class="muted">
+                {devices.length > 0
+                  ? $t('shellCandidatesFound', { count: devices.length })
+                  : $t('shellWelcomeHelp')}
+              </p>
+              <div class="connection-help">
+                {#each products.values() as product (product.id)}
+                  {@const transport = product.transport}
+                  {@const usb = transport.kind === 'usb'}
+                  {@const vid = transport.vid === undefined ? '' : hex(transport.vid, 4)}
+                  <div>
+                    <strong>{product.name} <span class="mono muted">{usb ? (vid ? `USB ${vid}` : 'USB') : 'RS232 / UART'}</span></strong>
+                    <p>{usb ? $t('shellUsbHelp', { vid }) : $t('shellSerialHelp')}</p>
+                  </div>
+                {/each}
               </div>
-            {/each}
-          </div>
-          <div class="actions">
-            <button class="primary" onclick={scan} disabled={scanning || busy}>{$t('shellRescan')}</button>
-          </div>
-        </section>
-      {:else if tab.id === 'info'}
-        <DeviceInfo state={snapshot} />
-      {:else if tab.id === 'slots'}
-        <SlotInfoPanel
-          state={snapshot}
-          {busy}
-          loading={loadingSlots}
-          onrefresh={readSlots}
-          ontoBootAndRead={switchToBootAndReadSlots}
-          ongoUpgrade={() => { page = 'upgrade'; }}
-        />
-      {:else if tab.id === 'production'}
-        <ProvisionPanel
-          state={snapshot}
-          {busy}
-          onprovision={provision}
-          onrefresh={() => perform(Service.RefreshInfo)}
-          ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
-        />
-      {:else if tab.id === 'admin'}
-        <AdminPanel
-          state={snapshot}
-          {busy}
-          onchallenge={() => perform(Service.RequestAdminChallenge)}
-          onchooseKey={() => perform(Service.ChooseAdminKey)}
-          onclearKey={() => perform(Service.ClearAdminKey)}
-          onauthKey={() => perform(Service.AuthenticateAdminWithKey)}
-          onauthSig={sigHex => perform(() => Service.AuthenticateAdminWithSignature(sigHex))}
-          onerase={confirmSerial => perform(() => Service.FactoryErase(confirmSerial))}
-          ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
-        />
-      {:else if tab.id === 'debug'}
-        {#key `${device.Key}:${device.Mode}`}
-          <DebugPanel
-            state={snapshot}
-            {logs}
-            {dropped}
-            {busy}
-            {exporting}
-            initialSubtab={debugInitialSubtab}
-            onrefreshState={refresh}
-            onclearLogs={clearLogs}
-            onexportLogs={exportLogs}
-            ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-            onerror={msg => { error = msg; }}
-          />
-        {/key}
-      {:else if tab.component}
-        <tab.component
-          state={snapshot}
-          {busy}
-          onopenDebug={subtab => { debugInitialSubtab = subtab; page = 'debug'; }}
-          ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-          onerror={msg => { error = msg; }}
-        />
-      {/if}
+              <div class="actions">
+                <button class="primary" onclick={scan} disabled={scanning || busy}>{$t('shellRescan')}</button>
+              </div>
+            </section>
+          {:else if tab.id === 'info'}
+            <DeviceInfo state={snapshot} />
+          {:else if tab.id === 'slots'}
+            <SlotInfoPanel
+              state={snapshot}
+              {busy}
+              loading={loadingSlots}
+              onrefresh={readSlots}
+              ontoBootAndRead={switchToBootAndReadSlots}
+              ongoUpgrade={() => { page = 'upgrade'; }}
+            />
+          {:else if tab.id === 'production'}
+            <ProvisionPanel
+              state={snapshot}
+              {busy}
+              onprovision={provision}
+              onrefresh={() => perform(Service.RefreshInfo)}
+              ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
+            />
+          {:else if tab.id === 'admin'}
+            <AdminPanel
+              state={snapshot}
+              {busy}
+              onchallenge={() => perform(Service.RequestAdminChallenge)}
+              onchooseKey={() => perform(Service.ChooseAdminKey)}
+              onclearKey={() => perform(Service.ClearAdminKey)}
+              onauthKey={() => perform(Service.AuthenticateAdminWithKey)}
+              onauthSig={sigHex => perform(() => Service.AuthenticateAdminWithSignature(sigHex))}
+              onerase={confirmSerial => perform(() => Service.FactoryErase(confirmSerial))}
+              ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
+            />
+          {:else if tab.id === 'debug'}
+            {#key `${device.Key}:${device.Mode}`}
+              <DebugPanel
+                state={snapshot}
+                {logs}
+                {dropped}
+                {busy}
+                {exporting}
+                initialSubtab={debugInitialSubtab}
+                onrefreshState={refresh}
+                onclearLogs={clearLogs}
+                onexportLogs={exportLogs}
+                ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+                onerror={msg => { error = msg; }}
+              />
+            {/key}
+          {:else if tab.component}
+            <tab.component
+              state={snapshot}
+              {busy}
+              onopenDebug={subtab => { debugInitialSubtab = subtab; page = 'debug'; }}
+              ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+              onerror={msg => { error = msg; }}
+            />
+          {/if}
+        </div>
+      {/key}
     </div>
 
     <footer class="statusbar">
@@ -609,7 +676,7 @@
     supported={appLogs}
     {exporting}
     open={logsOpen}
-    oncollapse={() => setLogsOpen(false)}
+    oncollapse={() => { setLogsOpen(false); logToggle.focus(); }}
     onclear={clearLogs}
     onexport={exportLogs}
   />

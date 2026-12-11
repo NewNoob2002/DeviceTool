@@ -4,8 +4,131 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DeviceTool · 设备维护</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg-canvas: #0e1116;
+        --splash-text: #e6edf3;
+        --splash-muted: #8494a7;
+        --splash-ring: rgba(96, 165, 250, 0.18);
+        --splash-accent: #60a5fa;
+        --splash-bar-bg: rgba(148, 163, 184, 0.16);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+        --bg-canvas: #f3f5f8;
+        --splash-text: #0f172a;
+        --splash-muted: #64748b;
+        --splash-ring: rgba(37, 99, 235, 0.16);
+        --splash-accent: #2563eb;
+        --splash-bar-bg: rgba(15, 23, 42, 0.1);
+      }
+      html, body { margin: 0; background: var(--bg-canvas); }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: var(--bg-canvas);
+        color: var(--splash-text);
+        font-family: 'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+        opacity: 1;
+        transform: scale(1);
+        transition: opacity 220ms cubic-bezier(.2, .7, .3, 1), transform 220ms cubic-bezier(.2, .7, .3, 1);
+        user-select: none;
+      }
+      #boot-splash.is-leaving {
+        opacity: 0;
+        transform: scale(1.018);
+        pointer-events: none;
+      }
+      .splash-spinner {
+        position: relative;
+        width: 44px;
+        height: 44px;
+      }
+      .splash-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 2.5px solid var(--splash-ring);
+        border-top-color: var(--splash-accent);
+        animation: splash-spin 820ms cubic-bezier(.45, .15, .55, .85) infinite;
+      }
+      .splash-core {
+        position: absolute;
+        inset: 14px;
+        border-radius: 50%;
+        background: var(--splash-accent);
+        opacity: 0.85;
+        animation: splash-pulse 1.4s ease-in-out infinite;
+      }
+      .splash-title {
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .splash-track {
+        width: 120px;
+        height: 2px;
+        border-radius: 999px;
+        background: var(--splash-bar-bg);
+        overflow: hidden;
+      }
+      .splash-bar {
+        width: 48px;
+        height: 100%;
+        border-radius: 999px;
+        background: var(--splash-accent);
+        animation: splash-slide 1.1s cubic-bezier(.4, 0, .2, 1) infinite;
+      }
+      @keyframes splash-spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes splash-pulse {
+        0%, 100% { transform: scale(0.75); opacity: 0.55; }
+        50% { transform: scale(1); opacity: 0.95; }
+      }
+      @keyframes splash-slide {
+        0% { transform: translateX(-52px); }
+        100% { transform: translateX(124px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash { transition: none; }
+        .splash-ring, .splash-core, .splash-bar { animation: none; }
+        .splash-bar { width: 100%; transform: none; opacity: 0.5; }
+      }
+    </style>
+    <script>
+      (() => {
+        let preference = 'system';
+        try {
+          const saved = localStorage.getItem('devicetool-theme');
+          if (saved === 'dark' || saved === 'light') preference = saved;
+        } catch {
+          // 无法读取存储时使用系统主题。
+        }
+        const root = document.documentElement;
+        root.dataset.themePreference = preference;
+        root.dataset.theme = preference === 'system'
+          ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          : preference;
+      })();
+    </script>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-label="DeviceTool loading">
+      <div class="splash-spinner" aria-hidden="true">
+        <div class="splash-ring"></div>
+        <div class="splash-core"></div>
+      </div>
+      <div class="splash-title">DeviceTool</div>
+      <div class="splash-track" aria-hidden="true"><div class="splash-bar"></div></div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

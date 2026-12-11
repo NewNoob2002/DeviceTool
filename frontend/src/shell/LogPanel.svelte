@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import type { LogEntry } from '../../bindings/devicetool/app/models';
   import { formatUptime } from '../display';
   import { t, translateMessage } from '../i18n';
@@ -30,24 +29,41 @@
     onexport: () => void;
   } = $props();
 
-  let frozen = $state<LogEntry[] | null>(null);
+  let frozen = $state.raw<LogEntry[] | null>(null);
   let frozenAt = $state(0);
   let keyword = $state('');
   let minLevel = $state<'ALL' | 'WARN' | 'ERROR'>('ALL');
-  let terminal: HTMLDivElement;
+  let terminal = $state<HTMLDivElement>();
 
   const base = $derived(frozen ?? entries);
+  const logStatus = $derived(frozen ? 'logPaused' : supported ? 'logReceiving' : 'logTool');
   const pending = $derived(frozen ? Math.max(0, (entries.at(-1)?.Sequence ?? 0) - frozenAt) : 0);
-  const visible = $derived.by(() => {
-    const q = keyword.trim().toLowerCase();
+  const entryText = $derived.by(() => {
     const translate = $t;
+    const cache = new WeakMap<LogEntry, string>();
+    return (entry: LogEntry) => {
+      let text = cache.get(entry);
+      if (text === undefined) {
+        text = translateMessage(entry.Text, translate);
+        cache.set(entry, text);
+      }
+      return text;
+    };
+  });
+  const query = $derived(keyword.trim().toLowerCase());
+  const visible = $derived.by(() => {
+    const level = minLevel;
+    const q = query;
+    if (level === 'ALL' && !q) return base;
+    const text = q ? entryText : undefined;
     return base.filter(entry => {
-      if (minLevel === 'ERROR' && entry.Level !== 'ERROR' && entry.Level !== 'ASSERT') return false;
-      if (minLevel === 'WARN' && entry.Level !== 'WARN' && entry.Level !== 'ERROR' && entry.Level !== 'ASSERT') return false;
-      if (q && !translateMessage(entry.Text, translate).toLowerCase().includes(q) && !entry.Source.toLowerCase().includes(q)) return false;
+      if (level === 'ERROR' && entry.Level !== 'ERROR' && entry.Level !== 'ASSERT') return false;
+      if (level === 'WARN' && entry.Level !== 'WARN' && entry.Level !== 'ERROR' && entry.Level !== 'ASSERT') return false;
+      if (text && !entry.Source.toLowerCase().includes(q) && !text(entry).toLowerCase().includes(q)) return false;
       return true;
     });
   });
+  const lastVisible = $derived(visible.at(-1)?.Sequence);
 
   function pauseOrResume() {
     if (frozen) {
@@ -59,20 +75,22 @@
   }
 
   $effect(() => {
-    const count = visible.at(-1)?.Sequence;
-    if (count !== undefined && !frozen && terminal) {
-      void tick().then(() => { terminal.scrollTop = terminal.scrollHeight; });
-    }
+    if (!open || frozen || lastVisible === undefined || !terminal) return;
+    const region = terminal;
+    const frame = requestAnimationFrame(() => { region.scrollTop = region.scrollHeight; });
+    return () => cancelAnimationFrame(frame);
   });
 </script>
 
-<aside id="log-panel" class="logs" aria-label={$t('logPanel')} hidden={!open}>
+<aside id="log-panel" class="logs" aria-label={$t('logPanel')} aria-hidden={!open} inert={!open}>
   <div class="rail-header">
     <div class="rail-header-title">
       <h2>{$t('logTitle')}</h2>
-      <span class="badge" class:boot-mode={!!frozen} class:app-mode={!frozen && supported}>
-        {$t(frozen ? 'logPaused' : supported ? 'logReceiving' : 'logTool')}
-      </span>
+      {#key logStatus}
+        <span class="badge status-indicator" class:boot-mode={!!frozen} class:app-mode={!frozen && supported}>
+          {$t(logStatus)}
+        </span>
+      {/key}
     </div>
     {#if oncollapse}
       <button
@@ -111,7 +129,7 @@
           <span class:error={entry.Level === 'ERROR' || entry.Level === 'ASSERT'} class:warn={entry.Level === 'WARN'}>{entry.Level}</span>
           <span>{entry.Source}</span>
         </div>
-        <div class="log-text">{translateMessage(entry.Text, $t)}</div>
+        <div class="log-text">{entryText(entry)}</div>
       </article>
     {/each}
   </div>

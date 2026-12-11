@@ -23,7 +23,9 @@
       <h3>{$t('probeTitle')}</h3>
       {#if probe.port}<span class="badge mono">{probe.port}</span>{/if}
     </div>
-    <span class="badge badge-info">{$t(phase?.[0] ?? 'shellMatchingBaud')}</span>
+    {#key phase}
+      <span class="badge badge-info status-indicator">{$t(phase?.[0] ?? 'shellMatchingBaud')}</span>
+    {/key}
   </div>
 
   <p class="subtle" style="margin-top: 6px;">{$t(phase?.[1] ?? 'probeDefaultDesc')}</p>
