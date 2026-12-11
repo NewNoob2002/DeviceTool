@@ -1,14 +1,16 @@
 # DeviceTool P3 Go core 交接
 
+> 本文记录 SLAM 与 USBHost 的 P3 实现。现行分层、产品扩展与 ExtSpeaker 接入见 [工程架构](architecture.md) 和 [产品插件指南](product-plugin-guide.md)。
+
 实现依据为 [USBHost 维护与上位机设计 §4–5](../../USBHost/docs/design/maintenance_and_host_tool.md)、[P2 固件线上约定](../../USBHost/docs/notes_p2.md)、[DBG1 实现](../../USBHost/Vendor/HC32/Main/debug_link.cpp)、[维护任务](../../USBHost/Vendor/HC32/Main/maintenance.cpp) 和 [配置定义](../../USBHost/App/Bridge/Settings.h)。DeviceTool 使用 Go 标准库和已有传输依赖，系统 USB 仍通过 gousb/libusb。
 
 ## 模块
 
 - [core/rtcm](../core/rtcm/rtcm.go) 按 0xD3、10 位长度和 CRC24Q 解析任意分片。将 `Monitor.Feed` 接到 `framing.Options.OnBypass` 或 `session.Options.OnBypass` 可跨维护帧还原 RTCM。快照按 12 位消息类型报告累计帧数、累计帧字节数和 Hz。速率按最近五个一秒桶计算，含当前秒，空闲五秒后归零。已知流结束或线路空闲时可用 `Flush` 从截断候选后恢复完整帧。
-- [products](../products) 注册 SLAM、USBHost 的传输、状态来源和身份规则。`Descriptor.VisibleFeatures` 将运行模式与 FWUP、DBG1 两套 capability 分别匹配，按 `Feature.Page` 分组即可渲染页面。SLAM 由 USB PID 判定状态，身份为 USB 序列号。USBHost 由 FWUP HELLO 判定状态，身份为 PRODUCT_CONFIG_GET 的产品序列号。USBHost 的槽信息需 Boot 与 FWUP bit 6，寄存器页只属于 SLAM。
+- [products](../products) 注册产品的传输、状态来源和身份规则。`Descriptor.VisibleFeatures` 将运行模式与 FWUP、DBG1 两套 capability 分别匹配。SLAM 由 USB PID 判定状态，身份为 USB 序列号。USBHost 由 FWUP HELLO 判定状态，身份为 PRODUCT_CONFIG_GET 的产品序列号。USBHost 的槽信息需 Boot 与 FWUP bit 6，现行寄存器子页由 SLAM 和 ExtSpeaker 声明。
 - [core/image](../core/image/mcuboot.go) 的 `image.Parse` 从 MCUboot 头取版本，从保护 TLV `0x00A0` 取硬件 ID、板卡 ID 和板卡版本。返回 `Bytes` 和 FWUP BEGIN 的 `Meta`。CLI `install` 与 GUI 门面复用解析器，签名校验由 Boot 执行。
 - [core/session](../core/session/session.go) 提供 `Options.PassiveReceive` 和 `SetPassiveReceive(ctx, enabled)`，默认关闭。空闲和在途请求共用同一个传输读者、分帧器与旁路回调。请求入队后中断空闲读，保留已读字节与分片状态。应答前后同一批数据中的 DBG1 事件均分发。空闲读取失败会通知 `OnReceiveError` 并停用被动模式，`OnPassiveReceiveChanged` 同时报告新状态和失败原因。Boot 窗口探测在处理读错误前解析该次读到的字节。回调在会话 goroutine 中执行，应快速返回，避免同步调用当前会话。
-- [core/protocol/dbg1](../core/protocol/dbg1/usbhost.go) 支持 CLEAR_STATS、DRIVER_LIST、REPROBE 及 capability bits 6–8。DRIVER_LIST 的索引用 `EncodeDriverList`，成功体用 `DecodeDriverInfo`。清零、重探测按有副作用的命令处理，超时后由用户确认是否再次操作。遥测 `DecodeTLVs` 与 `DecodeEvent` 支持 USB 端口、USB 波特率探测和转发计数；未知字段保留 `Raw` 和原始字节值。`USBHostConfigDefinitions`、`USBHostConfigChoices` 和 `EncodeUSBHostConfigSet` 提供静态定义、枚举或驱动位及校验，当前值来自 CONFIG_LIST/GET。 `DecodeConfigSetResult` 读取已存值及附加 TLV，`BaudWarningUSBExceedsUART` 表示持续 USB 输入可能使转发缓冲区溢出。显示 `0x65` 可看到累计 overflow 次数，`uart.baud` 复位后生效。
+- [USBHost DBG1 扩展](../products/usbhost/debug.go) 支持 CLEAR_STATS、DRIVER_LIST、REPROBE 及 capability bits 6–8。DRIVER_LIST 的索引用 `EncodeDriverList`，成功体用 `DecodeDriverInfo`。清零、重探测按有副作用的命令处理，超时后由用户确认是否再次操作。产品标签表解码 USB 端口、USB 波特率探测和转发计数，未知字段保留原始字节。`DebugConfigDefinitions`、`DebugConfigChoices` 和 `EncodeDebugConfigSet` 提供静态定义、枚举或驱动位及写入校验，桌面端的当前值来自 CONFIG_LIST。`DecodeConfigSetResult` 读取已存值及附加 TLV，`BaudWarningUSBExceedsUART` 表示持续 USB 输入可能使转发缓冲区溢出。显示 `0x65` 可看到累计 overflow 次数，`uart.baud` 复位后生效。
 - [core/baud](../core/baud/match.go) 先在最近验证的 App 波特率上发送一次 FWUP HELLO，无记录时使用 115200。快速探测未命中时，按候选顺序逐档被动监听 1.2 s，接受 CRC 正确的 RTCM3 或维护帧。全轮被动阶段无数据后按同一顺序逐档发送 FWUP HELLO。每次主动探测的发送和接收共用 150 ms 截止时间。候选为最近验证的 App 波特率、115200、230400、57600、38400、19200、9600，自动去重。打开真实串口和切换波特率时清理输入缓冲，fake 支持相同清理行为。单档切换或 I/O 失败会通过可选的 `OnAttemptError` 报告，随后继续探测。传输关闭或上下文取消会中止。全部候选失败时，可用 `errors.Is(err, baud.ErrNoMatch)` 判断并展示固定 115200 Boot Recovery 入口。探测期间的字节用于识别速率，RTCM 监视从连接会话开始。
 
 ## FWUP 失步恢复

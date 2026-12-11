@@ -1,8 +1,10 @@
 # DeviceTool P3 桌面外壳交接
 
+> 本文记录 SLAM 与 USBHost 的 P3 桌面功能和验收。现行绑定、事件与 ExtSpeaker 支持见 [工程架构](architecture.md)。
+
 ## 构建与使用
 
-在 DeviceTool 根目录运行 `wails3 build` 或 `task build`，两者都执行 `Taskfile.yml` 的 `build` 任务。构建先生成 TypeScript bindings，再按 `frontend/package-lock.json` 安装前端依赖、构建 Vite 资源，最后将资源嵌入 `bin/devicetool-desktop`。Go CLI 入口仍为 `./cmd/devtool`。
+当前构建方式见 [README](../README.md#本地开发)。`task build` 先生成 TypeScript bindings，再按 `frontend/package-lock.json` 安装前端依赖、构建 Vite 资源，最后将资源嵌入 `bin/devicetool-desktop`。Go CLI 入口为 `./cmd/devtool`。
 
 左栏扫描 SLAM USB 与本机串口，支持按 `全部 / USB / 串口` 筛选。打开串口需要用户选择连接，或者明确选择以固定 115200 捕获 Boot 窗口。桌面端每次管理一条活动连接。重新扫描可保留已有连接，也会显示能够枚举到的部分结果及错误。仅当前产品声明的页面可见，模式不匹配的页签带 `↔` 标记并提供一键切换引导。切换要求设备能够执行 `REBOOT`，且具备用于重连核对的设备序列号。
 
@@ -13,7 +15,9 @@
 - **RTCM 监视控制与原始流录制**：`core/rtcm` 补充 `Enabled`/`SetEnabled`/`Reset`、`Summary`/`SummaryAt`（支持 1 s / 5 s / 10 s 滑动窗口、CRC24Q 错误计数、非 RTCM 旁路字节、最近一帧预览与每类型 B/s）；`core/session.Stats` 增加已剥离的 `MaintenanceFrames` 计数；`core.Connection` 暴露 `RTCMEnabled`/`SetRTCMEnabled`、`ResetRTCMStats`、`RTCMSummary`、`StartRTCMRecording`/`StopRTCMRecording`/`RTCMRecordingStats` 与 `SessionStats`。
 - **遥测 TLV `0x40` 丢弃计数与设备 Uptime**：`core/protocol/dbg1/telemetry.go` 提供 `ExtractTelemetryMeta`、`EncodeConfigGet`、`EncodeRegRead`、`EncodeReboot`、`DecodeUnlockResponse`、`USBHostDriverName`；`core.Connection` 暴露 `Telemetry`、`Stats` 与 `TelemetryState`，在 `TELEMETRY_GET`/`STATS` 与异步 `EVT_TELEMETRY`/`EVT_LOG` 时持续更新设备 `uptime_ms`（TLV `0x01` 及日志事件）与固件事件/日志丢弃计数（TLV `0x40`）。
 
-### 桌面端页面与主题（对齐 `docs/ui_design.md`）
+### 桌面端页面与主题
+
+P3 页面设计见 [界面与交互设计稿](ui_design.md)。
 - **设备信息页（DeviceInfo）**：读取 `DEVICE_INFO`、`PRODUCT_CONFIG_GET`、通道参数、波特率匹配依据与 FWUP/DBG1 能力位。
 - **固件升级页（UpgradePanel）**：通过 core 解析 MCUboot 兼容性信息、检查容量和产品配置并调用 `Connection.Install`，支持跨复位重连与 `ExpectedDeviceSerial` 核对（详见下文「升级核对」）。
 - **槽信息页（SlotInfoPanel）**：仅 USBHost 声明（SLAM 隐藏）；App 态提供「重启进入 Boot Recovery 并读取槽信息」一键引导；Boot 态校验并排展示 Primary/Secondary 的槽状态、三联校验标志（含 `bit2` 兼容性 TLV 告警）、Trailer 三元组（`swap_magic` / `image_ok` / `copy_done`）、版本号、槽占用率、头部+保护 TLV 大小、SHA-256 前缀与双槽哈希一致徽章。
@@ -58,7 +62,7 @@ Wails 生产构建启动成功。GUI 从 `/dev/ttyACM0` 自动识别 115200 8N1�
 - **Debug 首次加载**：遥测、驱动列表与配置同时请求，争用设备操作锁。改为顺序读取，修复后的 GUI 首次加载显示三项数据。
 - **COMMIT 应答超时**：原串口等待约 204 ms，设备在 Flash 标记写完后才应答。为 COMMIT 单独留出 2 s 处理时间，保留单次发送和不确定结果核对。延迟应答回归测试和真机升级均通过。
 
-证据在 [USBHost 台架记录](../../USBHost/hil_runs/2026-12-06/p3-smoke/)，包含 GUI 截图、回归日志、[COMMIT 串口记录](../../USBHost/hil_runs/2026-12-06/p3-smoke/upgrade-fixed-wire.log)、槽信息、RTCM 原始录制和[最终转发比对](../../USBHost/hil_runs/2026-12-06/p3-smoke/forward-final/comparison.json)。本轮验证通过生产构建、Svelte 类型检查，以及 app、core、session 和 CLI 的相关 Go 竞态测试。
+原台架证据位于 USBHost 工作区的 `hil_runs/2026-12-06/p3-smoke/`，包含 GUI 截图、回归日志、COMMIT 串口记录 `upgrade-fixed-wire.log`、槽信息、RTCM 原始录制和最终转发比对 `forward-final/comparison.json`。本轮验证通过生产构建、Svelte 类型检查，以及 app、core、session 和 CLI 的相关 Go 竞态测试。
 
 ### FWUP 会话与连接心跳（2026-12-06）
 
@@ -68,7 +72,7 @@ Wails 生产构建启动成功。GUI 从 `/dev/ttyACM0` 自动识别 115200 8N1�
 - 台架在两次 App→Boot 和两次 Boot→App 前分别空闲至少 7.200 s，四次均成功。另一次实际 `REBOOT` 后在主机屏蔽旧连接读回，心跳连续 3 次失败后服务状态变为断开，随后自动重连至 App。
 - App 1.0.1 运行时从 `/dev/ttyUSB0` 注入，在 `/dev/ttyACM0` 录制转发。121.115 s 内完成 49 轮心跳，605 帧 RTCM3、112,530 B 逐字节一致，CRC、丢弃、溢出和 USB 错误均为 0。测试结束后设备保持 App 1.0.1。
 
-`go test -race ./...`、`npm --prefix frontend test`、`npm --prefix frontend run check` 和 `wails3 build` 均通过。会话过期后的 `BEGIN` 由假设备验证。本次台架未执行固件写入、物理拔线或 SLAM 测试。串口时序、原始转发数据和比对结果见 [心跳台架证据](../../USBHost/hil_runs/2026-12-06/heartbeat/README.md)。
+`go test -race ./...`、`npm --prefix frontend test`、`npm --prefix frontend run check` 和 `wails3 build` 均通过。会话过期后的 `BEGIN` 由假设备验证。本次台架未执行固件写入、物理拔线或 SLAM 测试。原串口时序、转发数据和比对结果见 USBHost 台架工作区的 `hil_runs/2026-12-06/heartbeat/README.md`。
 
 ## 已知边界与后续项
 

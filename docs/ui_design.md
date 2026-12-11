@@ -1,5 +1,7 @@
 # DeviceTool（P3 Wails v3 GUI）界面与交互设计规范
 
+> 本文保留 SLAM 与 USBHost 的 P3 界面设计和接口草案。当前产品、页面注册和 Wails 绑定见 [工程架构](architecture.md) 与 [产品插件指南](product-plugin-guide.md)。
+
 状态：评审修订版，2026-12-05（已对齐 `core.Client` / `core.Connection` 门面接口）  
 适用仓库：`HC32_PROJ/DeviceTool`  
 设计依据：
@@ -537,8 +539,7 @@ Debug 仅存在于 **App 运行态**（Boot Recovery 无 DBG1 接口；若当前
 
 ## 8. 前端与 Go 后端的事件/绑定接口映射（基于 `core.Client` / `core.Connection`）
 
-> **状态说明**：本节已与 `DeviceTool/docs/notes_p3_core.md`、`core/core.go`、`core/connection.go` 的实际 Go 门面接口对齐。Wails v3 `app/` 服务层持有 `*core.Client`（通过 `core.NewLocal()` 创建，波特率本地缓存位于 `os.UserConfigDir()/DeviceTool/rs232-baud.json`）及按设备管理的活动 `*core.Connection`，由 Go 消费 `Connection.Subscribe` 并做节流聚合后向前端发事件。  
-> **前端框架选型**：`frontend/` 采用 Svelte 5 + TypeScript，由 Vite 构建，并使用 Wails v3 生成的 TypeScript bindings。
+> 本节的服务名、TypeScript 签名、事件表和待办是 P3 设计记录。现行服务位于 `devicetool/app`，前端使用 Svelte 5 和 Wails v3.1.0 bindings。当前操作与事件以 [生成的 Service 绑定](../frontend/bindings/devicetool/app/service.ts)、[事件定义](../frontend/bindings/events/index.ts) 和 [工程架构](architecture.md#遥测配置与界面更新) 为准。
 
 ### 8.1 `core` 门面与 Wails `app/` 服务层映射
 
@@ -652,7 +653,7 @@ interface RtcmService {
 
 ## 9. 可点击原型对应清单
 
-配套交付位于 `prototype/` 目录，采用无外部依赖的静态 HTML + CSS + TypeScript（附可直接运行的等价 `app.js`，双击 `prototype/index.html` 即可交互审查）：
+> 注：早期静态 HTML/CSS/TS 原型目录 `prototype/` 已被正式 Svelte 5 前端 [`frontend/`](../frontend/) 完全取代并于后续清理中移除，下文保留当时交互审查的设计记录。
 
 - 覆盖两类产品共 5 台模拟设备（USBHost App / USBHost Boot / USBHost 波特率匹配中 / SLAM App / SLAM Boot）；
 - 覆盖全部 6 个功能页与 Debug 全部子页，完整演练：

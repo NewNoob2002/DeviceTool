@@ -1,5 +1,7 @@
 # DeviceTool P4 打包与验收
 
+> 本文保留 0.1.0 便携包的 P4 验收记录。当前依赖和打包命令见 [README](../README.md#跨平台打包)，安装与运行说明见 [便携包说明](../packaging/README.md)。
+
 验收来源为 [USBHost 维护与上位机设计 §6](../../USBHost/docs/design/maintenance_and_host_tool.md#6-阶段与验收)。本轮完成打包和离线验证，真机回归记为 `NOT_RUN`。
 
 ## 产物
@@ -41,7 +43,7 @@ tar -tzf devicetool-0.1.0-linux-amd64.tar.gz
 
 ## 2026-12-06 Linux USBHost HIL 回归
 
-在 USBHost V1.1 台架（`TEST0001`）运行已发布的 `devicetool-0.1.0-linux-amd64.tar.gz`。归档 SHA-256 和包内 `SHA256SUMS` 均通过。维护口为 `/dev/ttyACM0`（115200 8N1），从 `/dev/ttyUSB0` 以 230400 注入 USBHost 下游 CH9102 的 RX。使用包内的 `devtool` 和 `devicetool-desktop` 操作设备，现有 HIL 脚本用于注入、DBG1 读回和独立比对。证据见 [summary.json](../../USBHost/hil_runs/2026-12-06/p4-linux/summary.json)。
+在 USBHost V1.1 台架（`TEST0001`）运行已发布的 `devicetool-0.1.0-linux-amd64.tar.gz`。归档 SHA-256 和包内 `SHA256SUMS` 均通过。维护口为 `/dev/ttyACM0`（115200 8N1），从 `/dev/ttyUSB0` 以 230400 注入 USBHost 下游 CH9102 的 RX。使用包内的 `devtool` 和 `devicetool-desktop` 操作设备，现有 HIL 脚本用于注入、DBG1 读回和独立比对。原证据位于 USBHost 台架工作区的 `hil_runs/2026-12-06/p4-linux/summary.json`。
 
 | 用例 | 结果 | 实测 |
 | --- | --- | --- |
@@ -53,6 +55,6 @@ tar -tzf devicetool-0.1.0-linux-amd64.tar.gz
 | udev 规则与 ACL | **PASS** | `/etc/udev/rules.d/70-devicetool.rules` 存在，`getfacl /dev/ttyACM0` 返回 `user:gtc:rw-`。 |
 | 收尾状态 | **PASS** | 设备运行 App 1.0.1，读回的 12 项配置与台架默认值一致。 |
 
-长跑在自动波特率锁定后开始计时，预热数据单独保存。用 `strace` 采集桌面进程在维护口的读写记录，剥离 FWUP/DBG1 后重新计算 CRC24Q，并按序列号匹配每条心跳请求与成功应答。固件事件/日志丢弃计数在长跑前后均为 1，本轮增量为 0。详细记录见 [转发比对](../../USBHost/hil_runs/2026-12-06/p4-linux/forwarding/comparison.json)和 [心跳与转发判定](../../USBHost/hil_runs/2026-12-06/p4-linux/forwarding/verdict.json)。
+长跑在自动波特率锁定后开始计时，预热数据单独保存。用 `strace` 采集桌面进程在维护口的读写记录，剥离 FWUP/DBG1 后重新计算 CRC24Q，并按序列号匹配每条心跳请求与成功应答。固件事件/日志丢弃计数在长跑前后均为 1，本轮增量为 0。转发比对和心跳判定分别记录在台架目录 `p4-linux/forwarding/` 下的 `comparison.json` 和 `verdict.json`。
 
-CLI 已补齐 `scan` 与 `dbg`，台架复测证据见 [cli-scan-dbg](../../USBHost/hil_runs/2026-12-06/cli-scan-dbg/)。
+CLI 已补齐 `scan` 与 `dbg`，原台架复测目录是 USBHost 工作区的 `hil_runs/2026-12-06/cli-scan-dbg/`。

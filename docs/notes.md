@@ -1,5 +1,15 @@
 # DeviceTool P0 实现说明与备忘录
 
+## 文档索引
+
+- [项目说明与构建命令](../README.md)
+- [当前工程架构](architecture.md)与[产品插件指南](product-plugin-guide.md)，覆盖 SLAM、USBHost 和 ExtSpeaker。
+- [P3 Go core 交接](notes_p3_core.md)与[P3 桌面外壳交接](notes_p3_app.md)。
+- [P4 打包与验收](notes_p4.md)与[便携包使用说明](../packaging/README.md)。
+- [P3 界面与交互设计稿](ui_design.md)。
+
+下文保留 P0、P1 与后续产测记录中的阶段性实现和验证结论。当前接口和构建方式请查阅上方的项目说明与工程架构。
+
 设计依据：`/home/gtc/Desktop/workspace/HC32_PROJ/USBHost/docs/design/maintenance_and_host_tool.md`（第 5、6 节）  
 协议权威来源：`/home/gtc/Desktop/workspace/HC32_PROJ/HC32F460xE_MCUBoot_SLAM`（`PROTOCOL_V1.md`、`DEBUG_LINK_V1.md`、`components/fw_update`、`Tests/Protocol/golden_vectors.csv`、`Tools/updater`）
 
@@ -29,7 +39,7 @@
    - 每台设备对应一个专属工作 goroutine，串行执行全部请求，统一管理 FWUP/DBG1 sequence、重试（最多 3 次，幂等重发完全一致帧字节）与异步 DBG1 事件/旁路字节分流。
    - 实现串口超时公式 `SerialTimeout(frameBytes, baudRate, processing) = 帧字节 × 10 / 波特率 + 处理时间`，单次交互按 `txBytes + expectedRxBytes` 计算线传输时间并叠加命令处理时间（`BEGIN` 4s、`END` 3s、`SLOT_INFO` 3s，普通命令默认 200ms）。
    - 提供 `Hello`、`DeviceInfo`、`ProductConfigGet`/`Set`、`SlotInfo`、`Reboot`、`Abort`、`Install` 及 `RequestDBG1`。
-6. **`cmd/devtool`**（`cmd/devtool/main.go`、`image.go`、`fake_device.go`、`main_test.go`）
+6. **`cmd/devtool`**（`cmd/devtool/main.go`、`fake_device.go`、`main_test.go`，当前镜像解析见 [`core/image/mcuboot.go`](../core/image/mcuboot.go)）
    - CLI 支持 `hello`、`info`、`install`，支持 `--transport usb|serial|fake`。
    - `install` 支持解析带保护兼容性 TLV（`0x00A0`）的 MCUboot 镜像，并在 `--transport fake` 下通过内建模拟 Boot Recovery 设备完整测通。
 
