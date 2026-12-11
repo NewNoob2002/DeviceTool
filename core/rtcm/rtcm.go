@@ -17,17 +17,26 @@ const (
 	bucketCountMax = 10
 )
 
-// CRC24Q 计算 RTCM3 使用的 CRC，初值为 0，多项式为 0x1864CFB。
-func CRC24Q(data []byte) uint32 {
-	var crc uint32
-	for _, b := range data {
-		crc ^= uint32(b) << 16
+var crc24qTable = func() [256]uint32 {
+	var t [256]uint32
+	for i := range 256 {
+		crc := uint32(i) << 16
 		for range 8 {
 			crc <<= 1
 			if crc&0x1000000 != 0 {
 				crc ^= 0x1864cfb
 			}
 		}
+		t[i] = crc & 0xffffff
+	}
+	return t
+}()
+
+// CRC24Q 计算 RTCM3 使用的 CRC，初值为 0，多项式为 0x1864CFB。
+func CRC24Q(data []byte) uint32 {
+	var crc uint32
+	for _, b := range data {
+		crc = ((crc << 8) ^ crc24qTable[byte(crc>>16)^b]) & 0xffffff
 	}
 	return crc
 }
@@ -45,6 +54,10 @@ type Parser struct {
 
 // Feed 输入任意分片，跳过噪声和 CRC 错误，保留待续帧。
 func (p *Parser) Feed(data []byte) []Message {
+	if len(p.pending) == 0 {
+		frames, _, _ := p.parseSlice(data, false, false)
+		return framesToMessages(frames)
+	}
 	p.pending = append(p.pending, data...)
 	return p.parse(false)
 }
@@ -59,8 +72,7 @@ type parsedFrame struct {
 	raw []byte
 }
 
-func (p *Parser) parse(flush bool) []Message {
-	frames, _, _ := p.parseDetailed(flush)
+func framesToMessages(frames []parsedFrame) []Message {
 	if len(frames) == 0 {
 		return nil
 	}
@@ -71,10 +83,18 @@ func (p *Parser) parse(flush bool) []Message {
 	return messages
 }
 
-func (p *Parser) parseDetailed(flush bool) ([]parsedFrame, uint64, uint64) {
+func (p *Parser) parse(flush bool) []Message {
+	frames, _, _ := p.parseDetailed(flush, false)
+	return framesToMessages(frames)
+}
+
+func (p *Parser) parseDetailed(flush bool, needRaw bool) ([]parsedFrame, uint64, uint64) {
+	return p.parseSlice(p.pending, flush, needRaw)
+}
+
+func (p *Parser) parseSlice(b []byte, flush bool, needRaw bool) ([]parsedFrame, uint64, uint64) {
 	var frames []parsedFrame
 	var crcErrors, nonRTCMBytes uint64
-	b := p.pending
 	for len(b) > 0 {
 		i := bytes.IndexByte(b, 0xd3)
 		if i < 0 {
@@ -116,8 +136,11 @@ func (p *Parser) parseDetailed(flush bool) ([]parsedFrame, uint64, uint64) {
 			continue
 		}
 		if payload >= 2 {
-			raw := make([]byte, end+crcSize)
-			copy(raw, b[:end+crcSize])
+			var raw []byte
+			if needRaw {
+				raw = make([]byte, end+crcSize)
+				copy(raw, b[:end+crcSize])
+			}
 			frames = append(frames, parsedFrame{
 				msg: Message{Type: uint16(b[3])<<4 | uint16(b[4])>>4, Bytes: end + crcSize},
 				raw: raw,
@@ -125,7 +148,11 @@ func (p *Parser) parseDetailed(flush bool) ([]parsedFrame, uint64, uint64) {
 		}
 		b = b[end+crcSize:]
 	}
-	p.pending = p.pending[:copy(p.pending, b)]
+	if len(b) == 0 {
+		p.pending = p.pending[:0]
+	} else {
+		p.pending = append(p.pending[:0], b...)
+	}
 	return frames, crcErrors, nonRTCMBytes
 }
 
@@ -231,7 +258,7 @@ func (m *Monitor) FeedAt(data []byte, at time.Time) {
 		return
 	}
 	m.parser.pending = append(m.parser.pending, data...)
-	frames, crcErrs, nonRTCM := m.parser.parseDetailed(false)
+	frames, crcErrs, nonRTCM := m.parser.parseDetailed(false, true)
 	m.crcErrors += crcErrs
 	m.nonRTCMBytes += nonRTCM
 	m.record(frames, at)
@@ -244,7 +271,7 @@ func (m *Monitor) Flush() {
 	if m.disabled {
 		return
 	}
-	frames, crcErrs, nonRTCM := m.parser.parseDetailed(true)
+	frames, crcErrs, nonRTCM := m.parser.parseDetailed(true, true)
 	m.crcErrors += crcErrs
 	m.nonRTCMBytes += nonRTCM
 	m.record(frames, time.Now())
