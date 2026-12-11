@@ -133,6 +133,47 @@ func TestActions(t *testing.T) {
 	}
 }
 
+func TestDebugConfigEncoding(t *testing.T) {
+	p := profile{}
+	for _, value := range []int32{-1, 0, 100, 101} {
+		payload, err := p.EncodeDebugConfigSet(volumeKey, value)
+		if value < 0 || value > maxVolume {
+			if err == nil || payload != nil {
+				t.Fatalf("invalid volume %d: %x, %v", value, payload, err)
+			}
+		} else if err != nil || !bytes.Equal(payload, dbg1.EncodeConfigSet(volumeKey, value)) {
+			t.Fatalf("volume %d: %x, %v", value, payload, err)
+		}
+	}
+	if payload, err := p.EncodeDebugConfigSet(2, -1); err != nil || !bytes.Equal(payload, dbg1.EncodeConfigSet(2, -1)) {
+		t.Fatalf("other config key: %x, %v", payload, err)
+	}
+}
+
+func TestDebugRegisterReadEncoding(t *testing.T) {
+	p := profile{}
+	for _, tc := range []struct {
+		device, start, length uint8
+		valid                 bool
+	}{
+		{0, 0, 12, true},
+		{0, 0x0b, 1, true},
+		{0, 0x0b, 2, false},
+		{0, 0, 0, false},
+		{0, 255, 2, false},
+		{1, 0, 1, false},
+	} {
+		payload, err := p.EncodeDebugRegisterRead(tc.device, tc.start, tc.length)
+		if tc.valid {
+			if err != nil || !bytes.Equal(payload, []byte{tc.device, tc.start, tc.length}) {
+				t.Fatalf("valid charger range %+v: %x, %v", tc, payload, err)
+			}
+		} else if err == nil || payload != nil {
+			t.Fatalf("invalid charger range %+v: %x, %v", tc, payload, err)
+		}
+	}
+}
+
 func TestScanResultsPagination(t *testing.T) {
 	var offsets []byte
 	result, err := (profile{}).HandleAction(t.Context(), "bt_scan_results", nil, func(_ context.Context, cmd dbg1.Command, data []byte) ([]byte, error) {

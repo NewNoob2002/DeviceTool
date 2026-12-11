@@ -5,24 +5,27 @@
   import type { PageProps } from '../../shell/pageRegistry';
   import SpeakerLink from './SpeakerLink.svelte';
   import SpeakerStatus from './SpeakerStatus.svelte';
-  import { tones, validMAC, type ExtSpeakerTelemetryView, type ScanResults } from './types';
+  import { speakerAudioNotice, speakerModeNotice, tones, validMAC, type ExtSpeakerTelemetryView, type ScanResults } from './types';
 
   let { state: snapshot, busy, onerror }: PageProps = $props();
   const telemetry = $derived(snapshot.Telemetry?.Product as ExtSpeakerTelemetryView | null | undefined);
+  const speaker = $derived(telemetry?.Speaker);
+  const audioNotice = $derived(speakerAudioNotice(speaker));
+  const normalModeBlocked = $derived(!!speakerModeNotice(speaker?.Mode));
   const canControl = $derived(hasFeature(snapshot.Device, 'speaker_control'));
   const canVolume = $derived(hasFeature(snapshot.Device, 'config'));
   const canReboot = $derived(hasFeature(snapshot.Device, 'debug_reboot'));
   let working = $state(false);
   const disabled = $derived(busy || working);
   let draft = $state<number | null>(null);
-  const volume = $derived(draft ?? telemetry?.Speaker?.Volume);
+  const volume = $derived(draft ?? speaker?.Volume);
   let scan = $state<ScanResults | null>(null);
   const scanning = $derived(scan?.Scanning ?? telemetry?.Scan?.Scanning ?? false);
   let mac = $state('');
   let confirmingPowerOff = $state(false);
 
   $effect(() => {
-    if (!canControl || !scanning) return;
+    if (!canControl || normalModeBlocked || !scanning) return;
     const timer = setInterval(() => {
       if (!disabled) void pollScan();
     }, 1000);
@@ -124,19 +127,23 @@
 
   <section class="panel">
     <h3>{$t('speakerAudioControls')}</h3>
+    {#if audioNotice}
+      <p class="muted" role="status">{$t(audioNotice)}</p>
+    {/if}
     <div class="actions">
       <label class="field volume-input">
         <span>{$t('speakerVolume')} <strong>{volume === undefined ? '—' : `${volume}%`}</strong></span>
         <input type="range" min="0" max="100" value={volume ?? 0}
-          oninput={event => { draft = event.currentTarget.valueAsNumber; }} disabled={disabled || !canVolume} />
+          oninput={event => { draft = event.currentTarget.valueAsNumber; }} disabled={disabled || !canVolume || normalModeBlocked} />
       </label>
-      <button class="primary" onclick={saveVolume} disabled={disabled || !canVolume || draft === null}>{$t('speakerSaveVolume')}</button>
+      <button class="primary" onclick={saveVolume} disabled={disabled || !canVolume || normalModeBlocked || draft === null}>{$t('speakerSaveVolume')}</button>
     </div>
     <p>{$t('speakerTestTone')}</p>
     <div class="segmented" role="group" aria-label={$t('speakerTestTone')}>
       {#each tones as tone, id (tone)}
-        <button class:active={telemetry?.Speaker?.TestTone === id} aria-pressed={telemetry?.Speaker?.TestTone === id}
-          onclick={() => action('test_tone', { tone: id })} disabled={disabled || !canControl}>{$t(tone)}</button>
+        <button class:active={speaker?.TestTone === id} aria-pressed={speaker?.TestTone === id}
+          onclick={() => action('test_tone', { tone: id })}
+          disabled={disabled || !canControl || normalModeBlocked || (id !== 0 && !!audioNotice)}>{$t(tone)}</button>
       {/each}
     </div>
   </section>
@@ -146,12 +153,12 @@
     <SpeakerLink link={telemetry?.Link} />
     <div class="actions">
       {#if scanning}
-        <button onclick={stopScan} disabled={disabled || !canControl}>{$t('speakerStopScan')}</button>
+        <button onclick={stopScan} disabled={disabled || !canControl || normalModeBlocked}>{$t('speakerStopScan')}</button>
         <span role="status" class="badge badge-info">{$t('speakerScanning')}</span>
       {:else}
-        <button class="primary" onclick={startScan} disabled={disabled || !canControl}>{$t('speakerStartScan')}</button>
+        <button class="primary" onclick={startScan} disabled={disabled || !canControl || normalModeBlocked}>{$t('speakerStartScan')}</button>
       {/if}
-      <button onclick={() => action('bt_unpair')} disabled={disabled || !canControl || !telemetry?.Link?.HasTarget}>{$t('speakerUnpair')}</button>
+      <button onclick={() => action('bt_unpair')} disabled={disabled || !canControl || normalModeBlocked || !telemetry?.Link?.HasTarget}>{$t('speakerUnpair')}</button>
     </div>
     {#if scan?.Devices.length}
       <div class="table-wrap">
@@ -163,7 +170,7 @@
             {#each scan.Devices as device, index (index)}
               <tr>
                 <td>{device.Name || '—'}</td><td class="mono">{device.MAC}</td><td>{device.RSSI} dBm</td>
-                <td><button class="small-btn" onclick={() => pair(device.MAC)} disabled={disabled || !canControl}>{$t('speakerPair')}</button></td>
+                <td><button class="small-btn" onclick={() => pair(device.MAC)} disabled={disabled || !canControl || normalModeBlocked}>{$t('speakerPair')}</button></td>
               </tr>
             {/each}
           </tbody>
@@ -176,10 +183,10 @@
       <label class="field">
         <span>{$t('speakerManualMAC')}</span>
         <input type="text" placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" autocomplete="off" spellcheck={false}
-          class="mono" bind:value={mac} disabled={disabled || !canControl}
+          class="mono" bind:value={mac} disabled={disabled || !canControl || normalModeBlocked}
           aria-invalid={mac.length > 0 && !validMAC(mac)} />
       </label>
-      <button type="submit" disabled={disabled || !canControl || !validMAC(mac)}>{$t('speakerPair')}</button>
+      <button type="submit" disabled={disabled || !canControl || normalModeBlocked || !validMAC(mac)}>{$t('speakerPair')}</button>
     </form>
   </section>
 

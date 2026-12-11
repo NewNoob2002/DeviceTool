@@ -6,6 +6,7 @@
   import { runDebugFirstLoad } from '../debugInit';
   import { failure, hasFeature } from '../display';
   import { t, translateMessage } from '../i18n';
+  import { speakerModeNotice, type ExtSpeakerTelemetryView } from '../products/extspeaker/types';
   import { resolveDebugSubtabs } from '../shell/pageRegistry';
   import DebugToolbar from './DebugToolbar.svelte';
 
@@ -39,6 +40,9 @@
 
   const device = $derived(snapshot.Device);
   const tel = $derived(snapshot.Telemetry);
+  const speakerConfigMode = $derived(device?.Candidate.Product === 'extspeaker'
+    ? speakerModeNotice((tel?.Product as ExtSpeakerTelemetryView | null)?.Speaker?.Mode)
+    : undefined);
   const dbg = $derived(snapshot.Debug);
   const telemetryCapability = 1 << 0;
   const canTelemetry = $derived(((device?.DBG1.Capabilities ?? 0) & telemetryCapability) !== 0);
@@ -189,6 +193,9 @@
   {#each subtabs as tab (tab.id)}
     {#if activeSubtab === tab.id || tab.keepMounted}
       <div style:display={activeSubtab === tab.id ? 'contents' : 'none'}>
+        {#if tab.id === 'config' && speakerConfigMode}
+          <div class="notice warn-panel" role="status">{$t(speakerConfigMode)}</div>
+        {/if}
         <tab.component
           state={snapshot}
           {busy}

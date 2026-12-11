@@ -1,4 +1,4 @@
-import type { Translate } from '../../i18n';
+import type { MessageKey, Translate } from '../../i18n';
 
 export interface SpeakerState {
   Mode: number;
@@ -67,6 +67,20 @@ export const tones = ['speakerToneStop', 'speakerToneSlow', 'speakerToneFast', '
 
 export function speakerMode(value: number, t: Translate): string {
   return modes[value] ? t(modes[value]) : t('displayUnknown', { value });
+}
+
+export function speakerModeNotice(mode: number | undefined): MessageKey | undefined {
+  switch (mode) {
+    case 1: return 'speakerChargeOnlyControls';
+    case 2: return 'speakerOffControls';
+  }
+}
+
+export function speakerAudioNotice(speaker: SpeakerState | null | undefined): MessageKey | undefined {
+  const modeNotice = speakerModeNotice(speaker?.Mode);
+  if (modeNotice) return modeNotice;
+  if (speaker?.AudioReady === false) return 'speakerAudioUnavailable';
+  if (speaker?.Volume === 0) return 'speakerAudioMuted';
 }
 
 export function speakerTone(value: number, t: Translate): string {

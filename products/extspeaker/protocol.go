@@ -22,7 +22,9 @@ const (
 	CmdTestTone      dbg1.Command = 0x55
 	CmdPowerOff      dbg1.Command = 0x56
 
-	volumeKey = 1
+	volumeKey            = 1
+	maxVolume            = 100
+	chargerRegisterCount = 0x0c
 )
 
 type ScannedDevice struct {
@@ -44,6 +46,36 @@ func (profile) DebugActionInfo(action string) (product.ActionInfo, bool) {
 		return product.ActionInfo{RequiredDBG1: dbg1.CapConfig}, true
 	default:
 		return product.ActionInfo{}, false
+	}
+}
+
+func (profile) EncodeDebugConfigSet(key uint16, value int32) ([]byte, error) {
+	if key == volumeKey && (value < 0 || value > maxVolume) {
+		return nil, actionError("backend.debug.actionRange", map[string]any{"arg": "audio.volume", "min": 0, "max": maxVolume})
+	}
+	return dbg1.EncodeConfigSet(key, value), nil
+}
+
+func (profile) EncodeDebugRegisterRead(device, start, length uint8) ([]byte, error) {
+	if device != 0 || length == 0 || int(start)+int(length) > chargerRegisterCount {
+		return nil, actionError("backend.speaker.chargerRegisterRange", nil)
+	}
+	return dbg1.EncodeRegRead(device, start, length)
+}
+
+// DebugDeviceErrorMessage 补充 ExtSpeaker 的 DEVICE_ERROR (7) 命令语义。
+func (profile) DebugDeviceErrorMessage(cmd dbg1.Command) string {
+	switch cmd {
+	case dbg1.CmdConfigSet, dbg1.CmdConfigReset, CmdBTScanStop, CmdBTPair, CmdBTUnpair:
+		return "backend.speaker.normalModeRequired"
+	case CmdTestTone:
+		return "backend.speaker.testToneRejected"
+	case CmdBTScanStart:
+		return "backend.speaker.scanStartRejected"
+	case dbg1.CmdRegRead:
+		return "backend.speaker.chargerReadFailed"
+	default:
+		return ""
 	}
 }
 
@@ -81,7 +113,7 @@ func (profile) HandleAction(ctx context.Context, action string, args map[string]
 	case "power_off":
 		return call(ctx, CmdPowerOff, nil)
 	case "set_volume":
-		volume, err := actionNumber(args["volume"], "volume", 0, 100)
+		volume, err := actionNumber(args["volume"], "volume", 0, maxVolume)
 		if err != nil {
 			return nil, err
 		}

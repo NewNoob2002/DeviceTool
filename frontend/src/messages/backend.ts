@@ -1,6 +1,11 @@
 export const zh = {
   "backend.debug.actionMAC": "请输入有效的蓝牙 MAC 地址，格式为 AA:BB:CC:DD:EE:FF。",
   "backend.debug.actionRange": "参数 {arg} 必须为 {min} 到 {max} 之间的整数。",
+  "backend.speaker.normalModeRequired": "此操作需要扬声器处于正常运行模式。若当前仅充电，请开启扬声器并刷新状态后重试。（{error}）",
+  "backend.speaker.testToneRejected": "设备拒绝试响。请开启扬声器，确认处于正常运行模式且音频子系统已就绪后重试。（{error}）",
+  "backend.speaker.scanStartRejected": "设备无法启动蓝牙扫描。请刷新状态并确认扬声器处于正常运行模式；若已开启，蓝牙可能尚未就绪。（{error}）",
+  "backend.speaker.chargerReadFailed": "设备无法读取充电芯片寄存器。（{error}）",
+  "backend.speaker.chargerRegisterRange": "仅可读取充电芯片（设备 0）的 0x00–0x0B 寄存器。请检查起始地址和读取长度。",
   "backend.upgrade.inspectFailed": "无法识别固件镜像：{error}",
   "backend.upgrade.flashFailed": "直接烧录失败：{error}",
   "backend.upgrade.flashReset": "正在复位并进入 ROM 下载模式",
@@ -172,6 +177,11 @@ export const zh = {
 export const en: Record<keyof typeof zh, string> = {
   "backend.debug.actionMAC": "Enter a valid Bluetooth MAC address in AA:BB:CC:DD:EE:FF format.",
   "backend.debug.actionRange": "{arg} must be a whole number from {min} to {max}.",
+  "backend.speaker.normalModeRequired": "This operation requires normal speaker operation. If the speaker is in charge-only standby, turn it on, refresh the status, and try again. ({error})",
+  "backend.speaker.testToneRejected": "The speaker rejected the test tone. Turn it on and check that it is in normal operation and the audio subsystem is ready before trying again. ({error})",
+  "backend.speaker.scanStartRejected": "The speaker could not start Bluetooth scanning. Refresh the status and check that the speaker is in normal operation. If it is already on, Bluetooth may still be unavailable. ({error})",
+  "backend.speaker.chargerReadFailed": "The speaker could not read the charger registers. ({error})",
+  "backend.speaker.chargerRegisterRange": "Only charger registers 0x00–0x0B on device 0 can be read. Check the start address and the number of registers.",
   "backend.upgrade.inspectFailed": "Could not inspect the firmware image: {error}",
   "backend.upgrade.flashFailed": "Direct firmware installation failed: {error}",
   "backend.upgrade.flashReset": "Resetting into ROM download mode",

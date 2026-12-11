@@ -174,10 +174,21 @@ func (s *Service) callDBG1(ctx context.Context, cmd dbg1.Command, payload []byte
 		return body, nil
 	}
 	var devErr *dbg1.DeviceError
-	if errors.As(err, &devErr) && devErr.Status == dbg1.StatusLocked {
-		s.state.Debug.Unlocked = false
-		s.state.Debug.UnlockExpiresAtUnixMs = 0
-		s.dirty = true
+	if errors.As(err, &devErr) {
+		switch devErr.Status {
+		case dbg1.StatusLocked:
+			s.state.Debug.Unlocked = false
+			s.state.Debug.UnlockExpiresAtUnixMs = 0
+			s.dirty = true
+		case dbg1.StatusDeviceError:
+			if formatter, ok := s.conn.Product().(interface {
+				DebugDeviceErrorMessage(dbg1.Command) string
+			}); ok {
+				if key := formatter.DebugDeviceErrorMessage(cmd); key != "" {
+					return nil, wrapI18nError(key, err)
+				}
+			}
+		}
 	}
 	return nil, err
 }
@@ -498,7 +509,14 @@ func (s *Service) ReadDebugRegisters(device, startReg, length uint8) (RegisterRe
 	if err := s.requireDebugApp(dbg1.CapRegRead); err != nil {
 		return RegisterReadResult{}, err
 	}
-	payload, err := dbg1.EncodeRegRead(device, startReg, length)
+	var payload []byte
+	if encoder, ok := s.conn.Product().(interface {
+		EncodeDebugRegisterRead(device, start, length uint8) ([]byte, error)
+	}); ok {
+		payload, err = encoder.EncodeDebugRegisterRead(device, startReg, length)
+	} else {
+		payload, err = dbg1.EncodeRegRead(device, startReg, length)
+	}
 	if err != nil {
 		return RegisterReadResult{}, err
 	}
