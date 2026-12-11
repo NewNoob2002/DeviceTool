@@ -119,6 +119,10 @@ const i2cErrorNames: Record<number, string> = {
   [-15]: 'RX_STOP_TIMEOUT',
   [-18]: 'STOP_TIMEOUT',
   [-19]: 'ARBITRATION_LOST',
+  [-20]: 'ARB_LOST_ADDR',
+  [-21]: 'ARB_LOST_TX',
+  [-22]: 'ARB_LOST_RESTART',
+  [-23]: 'ARB_LOST_RX',
 };
 const i2cDeviceNames: Record<number, string> = { 0x08: 'HUSB238', 0x0b: 'BQ 0x0B', 0x0c: 'BQ 0x0C', 0x5c: 'MP2762A' };
 
