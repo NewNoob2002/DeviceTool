@@ -2,6 +2,7 @@
   import type { State } from '../../bindings/devicetool/app/models';
   import { baudEvidenceName, hex, modeName, version } from '../display';
   import { locale, t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
   let { state }: { state: State } = $props();
   const device = $derived(state.Device);
   const info = $derived(state.Info);
@@ -21,7 +22,13 @@
           <dt>{$t('infoHardwareVersion')}</dt><dd>{config?.HardwareVersion || '—'}</dd>
           <dt>{$t('infoConfig')}</dt><dd>{$t(config ? (config.Provisioned ? 'infoProvisioned' : 'infoUnprovisioned') : 'infoUnavailable')}</dd>
         {/if}
-        <dt>{$t('infoMode')}</dt><dd><span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>{modeName(device.Mode, $t)}</span></dd>
+        <dt>{$t('infoMode')}</dt>
+        <dd>
+          <span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
+            <Icon name={device.Mode === 'app' ? 'check' : device.Mode === 'boot' ? 'boot' : 'dot'} size={14} />
+            {modeName(device.Mode, $t)}
+          </span>
+        </dd>
       </dl>
       {#if state.ConfigError}<p class="inline-error">{translateMessage(state.ConfigError, $t)}</p>{/if}
     </section>

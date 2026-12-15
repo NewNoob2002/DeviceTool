@@ -1,6 +1,7 @@
 <script lang="ts">
   import { decodeResetCause, formatUptime, hex } from '../../display';
   import { t } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { DebugTabProps } from '../../shell/pageRegistry';
   import { adcScaled, chargeModeName, chargeStageName, formatI2cFault, junctionTempC, type SlamTelemetryView } from './types';
 
@@ -24,6 +25,7 @@
     ] as chip (chip.bit)}
       {@const online = !!tel?.HasPowerProbeMask && (tel.PowerProbeMask & chip.bit) !== 0}
       <span class="badge" class:badge-ok={online} class:badge-warn={tel?.HasPowerProbeMask && !online}>
+        <Icon name={online ? 'check' : tel?.HasPowerProbeMask ? 'warn' : 'dot'} size={14} />
         {online ? $t('debugChipOnline') : $t('debugChipOffline')} · {chip.label}
       </span>
     {/each}
@@ -38,7 +40,10 @@
     <section class="panel">
       <div class="panel-header">
         <h3>{$t(pack.titleKey)}</h3>
-        <span class="badge" class:badge-ok={!!pack.bat} class:badge-warn={!pack.bat}>{pack.bat ? `${pack.bat.RelativeSocPercent}% SoC` : $t('debugPackUnavailable')}</span>
+        <span class="badge" class:badge-ok={!!pack.bat} class:badge-warn={!pack.bat}>
+          <Icon name={pack.bat ? 'check' : 'warn'} size={14} />
+          {pack.bat ? `${pack.bat.RelativeSocPercent}% SoC` : $t('debugPackUnavailable')}
+        </span>
       </div>
       {#if pack.bat}
         {@const b = pack.bat}
@@ -62,7 +67,7 @@
     <div class="panel-header">
       <h3>{$t('debugChargerTelemetry')}</h3>
       {#if tel?.Charger}
-        <span class="badge badge-info">{chargeStageName(tel.Charger.Status, $t)}</span>
+        <span class="badge badge-info"><Icon name="dot" size={14} />{chargeStageName(tel.Charger.Status, $t)}</span>
       {/if}
     </div>
     {#if tel?.Charger}

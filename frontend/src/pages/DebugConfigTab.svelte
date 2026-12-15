@@ -3,6 +3,7 @@
   import type { ConfigWriteResult } from '../../bindings/devicetool/app/models';
   import { configUnitText, isNumericConfigInput, type ConfigEntryMeta } from '../configValidation';
   import { t, type Translate } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
   import { getConfigEditor, type ConfigEditorProps, type DebugTabProps } from '../shell/pageRegistry';
   import DebugConfigForm from './DebugConfigForm.svelte';
 
@@ -105,7 +106,12 @@
               {/if}
             </div>
             <div>
-              {#if badge}<span class="badge" class:badge-warn={badge.warn}>{badge.text}</span>{/if}
+              {#if badge}
+                <span class="badge" class:badge-warn={badge.warn}>
+                  <Icon name={badge.warn ? 'warn' : 'dot'} size={14} />
+                  {badge.text}
+                </span>
+              {/if}
             </div>
           </div>
         {/each}

@@ -3,6 +3,7 @@
   import type { LogEntry, State } from '../../bindings/devicetool/app/models';
   import { formatUptime } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let {
     state: snapshot,
@@ -86,6 +87,7 @@
         class:badge-warn={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0}
         title={$t('debugLogFirmwareDroppedTooltip')}
       >
+        <Icon name={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0 ? 'warn' : 'dot'} size={14} />
         {$t('debugFirmwareDrops', { count: snapshot.Debug.HasFirmwareDropped ? snapshot.Debug.FirmwareEventsDroppedSinceConnect : '—' })}
         {#if snapshot.Debug.HasFirmwareDropped}<small class="muted">{$t('debugFirmwareDropsTotal', { count: snapshot.Debug.FirmwareEventsDropped })}</small>{/if}
       </span>

@@ -2,6 +2,7 @@
   import type { ProvisionResult, State } from '../../bindings/devicetool/app/models';
   import { hex, modeName } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let {
     state: snapshot,
@@ -91,6 +92,7 @@
       <div class="actions" style="margin-top: 0;">
         {#if config}
           <span class="badge" class:badge-ok={config.Provisioned} class:badge-warn={!config.Provisioned}>
+            <Icon name={config.Provisioned ? 'check' : 'warn'} size={14} />
             {config.Provisioned ? $t('provisionConfigLocked') : $t('provisionConfigPending')}
           </span>
         {/if}
@@ -114,6 +116,7 @@
 
   {#if lastResult}
     <div class="notice ok-panel" style="margin-top: 10px;">
+      <Icon name="check" size={20} />
       <span>
         {lastResult.Status === 'already_provisioned_match'
           ? $t('provisionAlreadyMatched')
@@ -130,7 +133,10 @@
   <section class="panel">
     <div class="panel-header">
       <h3>{$t('provisionWriteTitle')}</h3>
-      <span class="badge" class:boot-mode={isBoot} class:app-mode={!isBoot}>{modeName(device.Mode, $t)}</span>
+      <span class="badge" class:boot-mode={isBoot} class:app-mode={!isBoot}>
+        <Icon name={isBoot ? 'boot' : 'check'} size={14} />
+        {modeName(device.Mode, $t)}
+      </span>
     </div>
 
     {#if !isBoot}
@@ -214,6 +220,7 @@
 
     {#if exactMatch}
       <div class="notice ok-panel" style="margin-top: 12px; margin-bottom: 0;">
+        <Icon name="check" size={20} />
         <span>{$t('provisionAlreadyMatched')}</span>
       </div>
     {/if}

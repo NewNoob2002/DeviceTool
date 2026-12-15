@@ -148,17 +148,17 @@
   <div class="sparkline-wrap">
     <svg class="sparkline-svg" viewBox="0 0 600 86" preserveAspectRatio="none" role="img" aria-label={$t('debugForwardingChart')}>
       {#if statsPathRx}
-        <line x1="0" y1="82" x2="600" y2="82" stroke="var(--border-subtle)" stroke-width="1" />
-        <line x1="0" y1="8" x2="600" y2="8" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="4 4" />
+        <line x1="0" y1="82" x2="600" y2="82" stroke="var(--md-sys-color-outline-variant)" stroke-width="1" />
+        <line x1="0" y1="8" x2="600" y2="8" stroke="var(--md-sys-color-outline-variant)" stroke-width="1" stroke-dasharray="4 4" />
         {#each rateSeries as p, i (i)}
           {#if p.overflowed}
-            <line x1={(i / Math.max(1, rateSeries.length - 1)) * 600} y1="0" x2={(i / Math.max(1, rateSeries.length - 1)) * 600} y2="86" stroke="var(--status-err)" stroke-width="1.5" stroke-dasharray="3 2" />
+            <line x1={(i / Math.max(1, rateSeries.length - 1)) * 600} y1="0" x2={(i / Math.max(1, rateSeries.length - 1)) * 600} y2="86" stroke="var(--md-sys-color-error)" stroke-width="1.5" stroke-dasharray="3 2" />
           {/if}
         {/each}
-        <path d={statsPathRx} fill="none" stroke="var(--accent-fg)" stroke-width="2" />
-        <path d={statsPathTx} fill="none" stroke="var(--status-ok)" stroke-width="1.5" />
+        <path d={statsPathRx} fill="none" stroke="var(--md-sys-color-primary)" stroke-width="2" />
+        <path d={statsPathTx} fill="none" stroke="var(--md-sys-color-success)" stroke-width="1.5" />
       {:else}
-        <text x="12" y="48" fill="var(--text-muted)" font-size="12">{$t('debugForwardingAwaitingSamples')}</text>
+        <text x="12" y="48" fill="var(--md-sys-color-on-surface-variant)" font-size="12">{$t('debugForwardingAwaitingSamples')}</text>
       {/if}
     </svg>
     {#if statsPathRx}

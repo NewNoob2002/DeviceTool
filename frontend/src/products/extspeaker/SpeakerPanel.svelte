@@ -2,6 +2,7 @@
   import * as Service from '../../../bindings/devicetool/app/service';
   import { failure, hasFeature } from '../../display';
   import { messageCode, t } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { PageProps } from '../../shell/pageRegistry';
   import SpeakerLink from './SpeakerLink.svelte';
   import SpeakerStatus from './SpeakerStatus.svelte';
@@ -154,7 +155,7 @@
     <div class="actions">
       {#if scanning}
         <button onclick={stopScan} disabled={disabled || !canControl || normalModeBlocked}>{$t('speakerStopScan')}</button>
-        <span role="status" class="badge badge-info">{$t('speakerScanning')}</span>
+        <span role="status" class="badge badge-info"><Icon name="dot" size={14} />{$t('speakerScanning')}</span>
       {:else}
         <button class="primary" onclick={startScan} disabled={disabled || !canControl || normalModeBlocked}>{$t('speakerStartScan')}</button>
       {/if}

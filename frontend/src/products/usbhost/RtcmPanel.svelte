@@ -4,6 +4,7 @@
   import type { RTCMSnapshot } from '../../../bindings/devicetool/app/models';
   import { failure, formatBytes } from '../../display';
   import { locale, t, translateMessage } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
 
   import type { PageProps } from '../../shell/pageRegistry';
   import { probeStateName, rtcmMessageName, type UsbHostTelemetryView } from './types';
@@ -148,7 +149,10 @@
       </div>
       <div class="toolbar-group">
         {#if rtcm.Recording}
-          <span class="badge badge-err">{$t('rtcmRecording', { seconds: rtcm.RecordingSec.toFixed(1), bytes: formatBytes(rtcm.RecordingBytes) })}</span>
+          <span class="badge badge-err">
+            <Icon name="dot" size={14} />
+            {$t('rtcmRecording', { seconds: rtcm.RecordingSec.toFixed(1), bytes: formatBytes(rtcm.RecordingBytes) })}
+          </span>
           <button class="danger" onclick={stopRecording}>{$t('rtcmStopRecording')}</button>
         {:else}
           <button onclick={startRecording} disabled={busy}>{$t('rtcmStartRecording')}</button>
@@ -161,16 +165,17 @@
     {/if}
     {#if recNotice}
       <div class="notice ok-panel" style="margin-top: 8px; margin-bottom: 0;">
+        <Icon name="check" size={20} />
         <span class="mono">{$t('rtcmRecorded', { path: recNotice.Path, bytes: recNotice.BytesWritten.toLocaleString($locale), seconds: recNotice.DurationSec.toFixed(1) })}</span>
         <button class="small-btn" onclick={() => { recNotice = null; }}>{$t('uiClose')}</button>
       </div>
     {/if}
 
     <div class="chip-row" style="margin-top: 10px;">
-      <span class="badge badge-ok">{$t('rtcmValid', { count: rtcm.TotalFrames.toLocaleString($locale) })}</span>
-      <span class="badge badge-info">{$t('rtcmMaintenance', { count: rtcm.MaintenanceFrames.toLocaleString($locale) })}</span>
-      <span class="badge" class:badge-err={rtcm.CRCErrorCount > 0}>{$t('rtcmCrcErrors', { count: rtcm.CRCErrorCount.toLocaleString($locale) })}</span>
-      <span class="badge">{$t('rtcmNonRtcm', { count: rtcm.NonRTCMBytes.toLocaleString($locale) })}</span>
+      <span class="badge badge-ok"><Icon name="check" size={14} />{$t('rtcmValid', { count: rtcm.TotalFrames.toLocaleString($locale) })}</span>
+      <span class="badge badge-info"><Icon name="dot" size={14} />{$t('rtcmMaintenance', { count: rtcm.MaintenanceFrames.toLocaleString($locale) })}</span>
+      <span class="badge" class:badge-err={rtcm.CRCErrorCount > 0}><Icon name={rtcm.CRCErrorCount > 0 ? 'error' : 'dot'} size={14} />{$t('rtcmCrcErrors', { count: rtcm.CRCErrorCount.toLocaleString($locale) })}</span>
+      <span class="badge"><Icon name="dot" size={14} />{$t('rtcmNonRtcm', { count: rtcm.NonRTCMBytes.toLocaleString($locale) })}</span>
     </div>
   </section>
 
@@ -208,6 +213,7 @@
       <div style="margin-top: 10px;">
         {#if baudProbe && baudProbe.State !== 1}
           <div class="notice warn-panel" style="margin-bottom: 0;">
+            <Icon name="warn" size={20} />
             <span>
               {$t('rtcmDownstreamStatus', { status: probeStateName(baudProbe.State, $t) })}
             </span>
@@ -285,11 +291,11 @@
     <div class="sparkline-wrap">
       <svg class="sparkline-svg" viewBox="0 0 600 86" preserveAspectRatio="none" role="img" aria-label={$t('rtcmChart')}>
         {#if sparklinePath}
-          <line x1="0" y1="82" x2="600" y2="82" stroke="var(--border-subtle)" stroke-width="1" />
-          <line x1="0" y1="4" x2="600" y2="4" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="4 4" />
-          <path d={sparklinePath} fill="none" stroke="var(--accent-fg)" stroke-width="2" />
+          <line x1="0" y1="82" x2="600" y2="82" stroke="var(--md-sys-color-outline-variant)" stroke-width="1" />
+          <line x1="0" y1="4" x2="600" y2="4" stroke="var(--md-sys-color-outline-variant)" stroke-width="1" stroke-dasharray="4 4" />
+          <path d={sparklinePath} fill="none" stroke="var(--md-sys-color-primary)" stroke-width="2" />
         {:else}
-          <text x="12" y="48" fill="var(--text-muted)" font-size="12">{$t('rtcmAwaitingSamples')}</text>
+          <text x="12" y="48" fill="var(--md-sys-color-on-surface-variant)" font-size="12">{$t('rtcmAwaitingSamples')}</text>
         {/if}
       </svg>
       {#if sparklinePath}

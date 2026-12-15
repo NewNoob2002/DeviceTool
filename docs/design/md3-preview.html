@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeviceTool · MD3 重构预览</title>
+<style>
+/* ===== MD3 系统令牌：与 DESIGN.md frontmatter 保持一致 ===== */
+.dt {
+  --md-sys-color-primary:#005bc0; --md-sys-color-on-primary:#ffffff;
+  --md-sys-color-primary-container:#d8e2ff; --md-sys-color-on-primary-container:#004493;
+  --md-sys-color-secondary:#565e71; --md-sys-color-on-secondary:#ffffff;
+  --md-sys-color-secondary-container:#dae2f9; --md-sys-color-on-secondary-container:#3f4759;
+  --md-sys-color-tertiary:#715574; --md-sys-color-tertiary-container:#fbd7fc; --md-sys-color-on-tertiary-container:#583e5b;
+  --md-sys-color-error:#ba1a1a; --md-sys-color-on-error:#ffffff;
+  --md-sys-color-error-container:#ffdad6; --md-sys-color-on-error-container:#93000a;
+  --md-sys-color-success:#006c49; --md-sys-color-on-success:#ffffff;
+  --md-sys-color-success-container:#8af8c2; --md-sys-color-on-success-container:#005236;
+  --md-sys-color-warning:#8d4f00; --md-sys-color-on-warning:#ffffff;
+  --md-sys-color-warning-container:#ffdcc0; --md-sys-color-on-warning-container:#6b3b00;
+  --md-sys-color-surface:#f9f9ff; --md-sys-color-on-surface:#1a1b20; --md-sys-color-on-surface-variant:#44474f;
+  --md-sys-color-surface-container-lowest:#ffffff; --md-sys-color-surface-container-low:#f3f3fa;
+  --md-sys-color-surface-container:#ededf4; --md-sys-color-surface-container-high:#e8e7ee;
+  --md-sys-color-surface-container-highest:#e2e2e9;
+  --md-sys-color-outline:#74777f; --md-sys-color-outline-variant:#c4c6d0;
+  --md-sys-color-inverse-surface:#2f3036; --md-sys-color-inverse-on-surface:#f0f0f7; --md-sys-color-inverse-primary:#adc7ff;
+  --md-sys-color-scrim:#000000; --md-sys-color-shadow:#000000;
+  color-scheme: light;
+}
+.dt[data-theme='dark'] {
+  --md-sys-color-primary:#adc7ff; --md-sys-color-on-primary:#002e68;
+  --md-sys-color-primary-container:#004493; --md-sys-color-on-primary-container:#d8e2ff;
+  --md-sys-color-secondary:#bec6dc; --md-sys-color-on-secondary:#283042;
+  --md-sys-color-secondary-container:#3f4759; --md-sys-color-on-secondary-container:#dae2f9;
+  --md-sys-color-tertiary:#debce0; --md-sys-color-tertiary-container:#583e5b; --md-sys-color-on-tertiary-container:#fbd7fc;
+  --md-sys-color-error:#ffb4ab; --md-sys-color-on-error:#690005;
+  --md-sys-color-error-container:#93000a; --md-sys-color-on-error-container:#ffdad6;
+  --md-sys-color-success:#6ddba7; --md-sys-color-on-success:#003824;
+  --md-sys-color-success-container:#005236; --md-sys-color-on-success-container:#8af8c2;
+  --md-sys-color-warning:#ffb875; --md-sys-color-on-warning:#4b2800;
+  --md-sys-color-warning-container:#6b3b00; --md-sys-color-on-warning-container:#ffdcc0;
+  --md-sys-color-surface:#111318; --md-sys-color-on-surface:#e2e2e9; --md-sys-color-on-surface-variant:#c4c6d0;
+  --md-sys-color-surface-container-lowest:#0c0e13; --md-sys-color-surface-container-low:#1a1b20;
+  --md-sys-color-surface-container:#1e1f25; --md-sys-color-surface-container-high:#282a2f;
+  --md-sys-color-surface-container-highest:#33353a;
+  --md-sys-color-outline:#8e9099; --md-sys-color-outline-variant:#44474f;
+  --md-sys-color-inverse-surface:#e2e2e9; --md-sys-color-inverse-on-surface:#2f3036; --md-sys-color-inverse-primary:#005bc0;
+  color-scheme: dark;
+}
+.dt {
+  --md-ref-typeface-plain: Roboto, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --md-ref-typeface-mono: 'Roboto Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --md-sys-shape-xs:4px; --md-sys-shape-sm:8px; --md-sys-shape-md:12px; --md-sys-shape-lg:16px; --md-sys-shape-xl:24px; --md-sys-shape-full:9999px;
+  --md-sys-motion-standard: cubic-bezier(.2,0,0,1);
+  --md-sys-elevation-2: 0 1px 2px rgba(0,0,0,.3), 0 2px 6px 2px rgba(0,0,0,.15);
+  --md-sys-elevation-3: 0 1px 3px rgba(0,0,0,.3), 0 4px 8px 3px rgba(0,0,0,.15);
+}
+
+/* ===== 预览外框：把 1280px 桌面窗口按容器宽度缩放 ===== */
+html,body{margin:0}
+.stage{width:100%}
+.preview-bar{display:flex;gap:8px;align-items:center;margin:0 0 8px;font:13px system-ui,sans-serif}
+.preview-bar button{font:inherit;padding:4px 12px;border-radius:999px;border:1px solid var(--border,#888);background:transparent;color:inherit;cursor:pointer}
+.preview-bar button.on{background:var(--primary,#005bc0);color:var(--primary-foreground,#fff);border-color:transparent}
+.frame{width:1280px;height:800px;transform-origin:0 0;overflow:hidden;border-radius:12px;outline:1px solid rgba(127,127,127,.35)}
+.scaler{overflow:hidden}
+
+/* ===== 应用外壳 ===== */
+.dt{width:1280px;height:800px;display:grid;grid-template-rows:48px minmax(0,1fr);background:var(--md-sys-color-surface);color:var(--md-sys-color-on-surface);font:400 14px/1.5 var(--md-ref-typeface-plain);-webkit-font-smoothing:antialiased;position:relative}
+.dt *{box-sizing:border-box}
+.dt h1,.dt h2,.dt h3,.dt p{margin:0}
+.dt .mono,.dt dd,.dt .num{font-family:var(--md-ref-typeface-mono);font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1,"zero" 1}
+.dt .icon{width:20px;height:20px;fill:currentColor;flex:none}
+.dt .icon.sm{width:18px;height:18px}
+
+/* 顶栏 Small top app bar */
+.topbar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:16px;padding:0 8px 0 16px;background:var(--md-sys-color-surface-container)}
+.brand{display:flex;align-items:center;gap:10px}
+.brand-mark{width:28px;height:28px;border-radius:var(--md-sys-shape-sm);display:grid;place-items:center;background:var(--md-sys-color-primary);color:var(--md-sys-color-on-primary)}
+.brand strong{font-size:16px;font-weight:500}
+.brand .sub{color:var(--md-sys-color-on-surface-variant);font-size:12px}
+.context{display:flex;align-items:center;gap:8px;justify-content:center;min-width:0}
+.context .mono{color:var(--md-sys-color-on-surface-variant);font-size:12px}
+.actions-top{display:flex;align-items:center;gap:4px}
+
+/* 按钮：filled / tonal / outlined / text / icon */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px;border-radius:var(--md-sys-shape-full);border:0;font:500 13px/1 var(--md-ref-typeface-plain);letter-spacing:.01em;cursor:pointer;color:var(--md-sys-color-primary);background:transparent;overflow:hidden;white-space:nowrap;transition:box-shadow 150ms var(--md-sys-motion-standard)}
+.btn::after{content:"";position:absolute;inset:0;background:currentColor;opacity:0;transition:opacity 120ms linear}
+.btn:hover::after{opacity:.08}.btn:active::after{opacity:.12}
+.btn:focus-visible{outline:3px solid var(--md-sys-color-primary);outline-offset:2px}
+.btn.filled{background:var(--md-sys-color-primary);color:var(--md-sys-color-on-primary)}
+.btn.filled:hover{box-shadow:0 1px 2px rgba(0,0,0,.3),0 1px 3px 1px rgba(0,0,0,.15)}
+.btn.tonal{background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container)}
+.btn.outlined{border:1px solid var(--md-sys-color-outline);color:var(--md-sys-color-primary)}
+.btn.danger{background:var(--md-sys-color-error);color:var(--md-sys-color-on-error)}
+.btn.dense{height:32px;padding:0 12px;font-size:12px}
+.btn.has-icon{padding-left:12px}
+.btn:disabled{cursor:not-allowed;background:color-mix(in srgb,var(--md-sys-color-on-surface) 12%,transparent);color:color-mix(in srgb,var(--md-sys-color-on-surface) 38%,transparent);border-color:color-mix(in srgb,var(--md-sys-color-on-surface) 12%,transparent);box-shadow:none}
+.btn.text:disabled,.btn.outlined:disabled{background:transparent}
+.btn:disabled::after{display:none}
+.icon-btn{position:relative;width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:var(--md-sys-color-on-surface-variant);display:grid;place-items:center;cursor:pointer;overflow:hidden}
+.icon-btn::after{content:"";position:absolute;inset:0;background:currentColor;opacity:0}
+.icon-btn:hover::after{opacity:.08}
+.icon-btn.selected{color:var(--md-sys-color-primary)}
+
+/* 状态 chip（assist chip 形态，图标 + 文字，不只靠颜色） */
+.chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px 0 6px;border-radius:var(--md-sys-shape-sm);font:500 11px/1 var(--md-ref-typeface-plain);background:var(--md-sys-color-surface-container-high);color:var(--md-sys-color-on-surface-variant);white-space:nowrap}
+.chip .icon{width:14px;height:14px}
+.chip.ok{background:var(--md-sys-color-success-container);color:var(--md-sys-color-on-success-container)}
+.chip.warn{background:var(--md-sys-color-warning-container);color:var(--md-sys-color-on-warning-container)}
+.chip.err{background:var(--md-sys-color-error-container);color:var(--md-sys-color-on-error-container)}
+.chip.info{background:var(--md-sys-color-primary-container);color:var(--md-sys-color-on-primary-container)}
+
+.workspace{display:grid;grid-template-columns:276px minmax(0,1fr) 340px;min-height:0}
+.workspace.logs-off{grid-template-columns:276px minmax(0,1fr) 0}
+
+/* 设备栏 list pane */
+.devices{background:var(--md-sys-color-surface-container-low);display:flex;flex-direction:column;min-height:0;padding:8px 12px}
+.pane-head{display:flex;align-items:center;justify-content:space-between;height:40px;padding:0 4px}
+.pane-head h2{font-size:14px;font-weight:500}
+.seg{display:flex;margin:4px 0 8px;border:1px solid var(--md-sys-color-outline);border-radius:var(--md-sys-shape-full);overflow:hidden;height:32px}
+.seg button{flex:1;border:0;background:transparent;color:var(--md-sys-color-on-surface);font:500 12px var(--md-ref-typeface-plain);display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--md-sys-color-outline)}
+.seg button.on{background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container)}
+.device-list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.device{display:grid;gap:4px;width:100%;text-align:left;padding:10px 12px;border:0;border-radius:var(--md-sys-shape-md);background:transparent;color:inherit;font:inherit;cursor:pointer;position:relative;overflow:hidden}
+.device::after{content:"";position:absolute;inset:0;background:var(--md-sys-color-on-surface);opacity:0}
+.device:hover::after{opacity:.08}
+.device.selected{background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container)}
+.device .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.device strong{font-weight:500;font-size:14px;display:flex;align-items:center;gap:8px}
+.device .meta{font-size:12px;color:var(--md-sys-color-on-surface-variant)}
+.device.selected .meta{color:inherit;opacity:.8}
+.connect{border-top:1px solid var(--md-sys-color-outline-variant);padding:12px 4px 4px;display:grid;gap:8px}
+.connect .help{font-size:12px;color:var(--md-sys-color-on-surface-variant)}
+
+/* 主区 detail pane */
+main{display:grid;grid-template-rows:auto minmax(0,1fr) 28px;min-width:0;min-height:0}
+.tabs{display:flex;padding:0 16px;border-bottom:1px solid var(--md-sys-color-surface-container-highest);overflow-x:auto}
+.tab{position:relative;height:44px;padding:0 16px;border:0;background:transparent;color:var(--md-sys-color-on-surface-variant);font:500 13px var(--md-ref-typeface-plain);cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.tab:hover{color:var(--md-sys-color-on-surface)}
+.tab.current{color:var(--md-sys-color-primary)}
+.tab.current::before{content:"";position:absolute;left:12px;right:12px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:var(--md-sys-color-primary)}
+.tab .gate{color:var(--md-sys-color-warning)}
+.body{overflow:auto;padding:16px 24px 24px}
+.page{max-width:1040px;display:grid;gap:16px}
+.page-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.page-head h1{font-size:18px;font-weight:400}
+
+/* 横幅 banner */
+.banner{display:flex;align-items:flex-start;gap:12px;padding:12px 12px 12px 16px;border-radius:var(--md-sys-shape-md);background:var(--md-sys-color-warning-container);color:var(--md-sys-color-on-warning-container)}
+.banner p{flex:1;font-size:13px}
+.banner strong{display:block;font-weight:500;font-size:14px;margin-bottom:2px}
+
+/* 分组卡片 settings-group */
+.group{background:var(--md-sys-color-surface-container-lowest);border-radius:var(--md-sys-shape-lg);padding:4px 0}
+.dt[data-theme='dark'] .group{background:var(--md-sys-color-surface-container-low)}
+.group-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px 8px}
+.group-head h3{font-size:14px;font-weight:500;color:var(--md-sys-color-primary)}
+.li{display:grid;grid-template-columns:24px 1fr auto;gap:16px;align-items:center;min-height:48px;padding:8px 16px}
+.li .icon{color:var(--md-sys-color-on-surface-variant)}
+.li .t{font-size:14px}.li .s{font-size:12px;color:var(--md-sys-color-on-surface-variant)}
+.li .v{font-family:var(--md-ref-typeface-mono);font-size:12px;font-variant-numeric:tabular-nums;text-align:right}
+.group .foot{display:flex;align-items:center;gap:8px;justify-content:flex-end;padding:8px 16px 12px}
+.check{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:13px;cursor:pointer}
+.check input{width:18px;height:18px;accent-color:var(--md-sys-color-primary);margin:0}
+
+/* 步骤 + 线性进度 */
+.steps{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;padding:4px 16px 12px;list-style:none;margin:0}
+.step{display:grid;gap:6px;font-size:12px;color:var(--md-sys-color-on-surface-variant)}
+.step .bar{height:4px;border-radius:2px;background:var(--md-sys-color-surface-container-highest)}
+.step.done .bar{background:var(--md-sys-color-primary)}
+.step.now{color:var(--md-sys-color-on-surface)}
+.step.now .bar{background:linear-gradient(90deg,var(--md-sys-color-primary) var(--p,40%),var(--md-sys-color-secondary-container) var(--p,40%))}
+.step b{font-weight:500}
+.progress-meta{display:flex;justify-content:space-between;padding:0 16px 12px;font-size:12px;color:var(--md-sys-color-on-surface-variant)}
+
+/* KPI + 数据表 */
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:4px 16px 12px}
+.kpi{padding:12px;border-radius:var(--md-sys-shape-md);background:var(--md-sys-color-surface-container)}
+.kpi .l{font-size:11px;font-weight:500;color:var(--md-sys-color-on-surface-variant)}
+.kpi .n{font:400 22px/1.3 var(--md-ref-typeface-plain);font-variant-numeric:tabular-nums}
+.kpi .n small{font-size:12px;color:var(--md-sys-color-on-surface-variant);margin-left:2px}
+.kpi.warn{background:var(--md-sys-color-warning-container);color:var(--md-sys-color-on-warning-container)}
+.kpi.warn .l,.kpi.warn .n small{color:inherit}
+table.data{width:calc(100% - 32px);margin:0 16px 12px;border-collapse:separate;border-spacing:0;font-size:13px;border:1px solid var(--md-sys-color-outline-variant);border-radius:var(--md-sys-shape-sm);overflow:hidden}
+.data th{height:36px;padding:0 12px;text-align:left;font:500 12px var(--md-ref-typeface-plain);color:var(--md-sys-color-on-surface-variant);background:var(--md-sys-color-surface-container)}
+.data td{height:32px;padding:0 12px;border-top:1px solid var(--md-sys-color-outline-variant);font-variant-numeric:tabular-nums}
+.data td.r,.data th.r{text-align:right}
+.data td.m{font-family:var(--md-ref-typeface-mono);font-size:12px}
+.data tr:hover td{background:color-mix(in srgb,var(--md-sys-color-on-surface) 4%,transparent)}
+.subtabs{display:inline-flex;border:1px solid var(--md-sys-color-outline);border-radius:var(--md-sys-shape-full);overflow:hidden;height:32px}
+.subtabs button{border:0;background:transparent;color:var(--md-sys-color-on-surface);padding:0 14px;font:500 12px var(--md-ref-typeface-plain);display:flex;align-items:center;gap:6px;cursor:pointer}
+.subtabs button+button{border-left:1px solid var(--md-sys-color-outline)}
+.subtabs button.on{background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container)}
+.field{display:grid;gap:4px;font-size:12px;color:var(--md-sys-color-on-surface-variant)}
+.field input,.field select{height:40px;padding:0 12px;border-radius:var(--md-sys-shape-xs);border:1px solid var(--md-sys-color-outline);background:transparent;color:var(--md-sys-color-on-surface);font:400 14px var(--md-ref-typeface-plain)}
+.field input.mono{font-family:var(--md-ref-typeface-mono);font-size:13px}
+.field input:focus,.field select:focus{outline:none;border:2px solid var(--md-sys-color-primary);padding:0 11px}
+
+/* 状态栏 */
+.statusbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 16px;background:var(--md-sys-color-surface-container);font:400 11px var(--md-ref-typeface-mono);color:var(--md-sys-color-on-surface-variant)}
+.statusbar span{display:inline-flex;align-items:center;gap:4px}
+.statusbar .g{display:flex;gap:16px}
+.statusbar .ok{color:var(--md-sys-color-success)}
+
+/* 日志栏 supporting pane */
+.logs{background:var(--md-sys-color-surface-container-low);display:flex;flex-direction:column;min-height:0;overflow:hidden;border-left:1px solid var(--md-sys-color-outline-variant)}
+.logs-off .logs{border:0}
+.logs .pane-head{padding:4px 8px 4px 16px}
+.log{flex:1;overflow:auto;margin:0 8px 8px;padding:8px;border-radius:var(--md-sys-shape-sm);background:var(--md-sys-color-surface-container-lowest);font:400 11.5px/1.6 var(--md-ref-typeface-mono);font-feature-settings:"tnum" 1,"zero" 1}
+.log div{display:grid;grid-template-columns:62px 38px 1fr;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log .ts{color:var(--md-sys-color-on-surface-variant)}
+.log .W{color:var(--md-sys-color-warning)}.log .E{color:var(--md-sys-color-error)}.log .I{color:var(--md-sys-color-primary)}
+
+/* 对话框 + snackbar */
+.scrim{position:absolute;inset:0;background:color-mix(in srgb,var(--md-sys-color-scrim) 32%,transparent);display:none;place-items:center;z-index:10}
+.scrim.open{display:grid}
+.dialog{width:400px;padding:24px;border-radius:var(--md-sys-shape-xl);background:var(--md-sys-color-surface-container-high);box-shadow:var(--md-sys-elevation-3);display:grid;gap:16px}
+.dialog .di{color:var(--md-sys-color-warning);justify-self:center}
+.dialog .di .icon{width:24px;height:24px}
+.dialog h2{font-size:20px;font-weight:400;text-align:center}
+.dialog p{font-size:14px;color:var(--md-sys-color-on-surface-variant)}
+.dialog .da{display:flex;justify-content:flex-end;gap:8px}
+.snackbar{position:absolute;left:300px;bottom:44px;min-width:320px;padding:0 8px 0 16px;height:44px;display:flex;align-items:center;justify-content:space-between;gap:16px;border-radius:var(--md-sys-shape-xs);background:var(--md-sys-color-inverse-surface);color:var(--md-sys-color-inverse-on-surface);box-shadow:var(--md-sys-elevation-3);font-size:14px;opacity:0;transform:translateY(8px);transition:opacity 150ms,transform 150ms var(--md-sys-motion-standard);pointer-events:none;z-index:11}
+.snackbar.show{opacity:1;transform:none;pointer-events:auto}
+.snackbar .btn{color:var(--md-sys-color-inverse-primary)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Material Symbols Rounded 子集（Apache-2.0），实现时以同样方式内联 -->
+  <symbol id="i-memory" viewBox="0 -960 960 960"><path d="M360-360v-240h240v240H360Zm80-80h80v-80h-80v80Zm-80 320v-40h-80q-33 0-56.5-23.5T200-240v-80h-40q-17 0-28.5-11.5T120-360q0-17 11.5-28.5T160-400h40v-160h-40q-17 0-28.5-11.5T120-600q0-17 11.5-28.5T160-640h40v-80q0-33 23.5-56.5T280-800h80v-40q0-17 11.5-28.5T400-880q17 0 28.5 11.5T440-840v40h80v-40q0-17 11.5-28.5T560-880q17 0 28.5 11.5T600-840v40h80q33 0 56.5 23.5T760-720v80h40q17 0 28.5 11.5T840-600q0 17-11.5 28.5T800-560h-40v160h40q17 0 28.5 11.5T840-360q0 17-11.5 28.5T800-320h-40v80q0 33-23.5 56.5T680-160h-80v40q0 17-11.5 28.5T560-80q-17 0-28.5-11.5T520-120v-40h-80v40q0 17-11.5 28.5T400-80q-17 0-28.5-11.5T360-120Zm320-120v-480H280v480h400Z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 -960 960 960"><path d="M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-70q0-17 11.5-28.5T760-800q17 0 28.5 11.5T800-760v200q0 17-11.5 28.5T760-520H560q-17 0-28.5-11.5T520-560q0-17 11.5-28.5T560-600h128q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q68 0 124.5-34.5T692-367q8-14 22.5-19.5t29.5-.5q16 5 23 21t-1 30q-41 80-117 128t-169 48Z"/></symbol>
+  <symbol id="i-usb" viewBox="0 -960 960 960"><path d="M480-80q-33 0-56.5-23.5T400-160q0-23 11.5-41t30.5-29v-90H320q-33 0-56.5-23.5T240-400v-90q-19-10-30.5-27.5T198-558q0-33 23.5-56.5T278-638q33 0 56.5 23.5T358-558q0 23-11.5 40.5T316-490v90h126v-320h-50q-12 0-17-11t2-21l83-112q6-8 16-8t16 8l83 112q7 10 2 21t-17 11h-50v320h126v-80h-20q-17 0-28.5-11.5T578-500v-80q0-17 11.5-28.5T618-620h80q17 0 28.5 11.5T738-580v80q0 17-11.5 28.5T698-460h-20v60q0 33-23.5 56.5T598-320H518v90q19 11 30.5 29t11.5 41q0 33-23.5 56.5T480-80Z"/></symbol>
+  <symbol id="i-cable" viewBox="0 -960 960 960"><path d="M200-120q-17 0-28.5-11.5T160-160v-40h-40v-160q0-17 11.5-28.5T160-400h40v-280q0-66 47-113t113-47q66 0 113 47t47 113v400q0 33 23.5 56.5T600-200q33 0 56.5-23.5T680-280v-280h-40q-17 0-28.5-11.5T600-600v-160h40v-40q0-17 11.5-28.5T680-840h80q17 0 28.5 11.5T800-800v40h40v160q0 17-11.5 28.5T800-560h-40v280q0 66-47 113t-113 47q-66 0-113-47t-47-113v-400q0-33-23.5-56.5T360-760q-33 0-56.5 23.5T280-680v280h40q17 0 28.5 11.5T360-360v160h-40v40q0 17-11.5 28.5T280-120h-80Z"/></symbol>
+  <symbol id="i-check" viewBox="0 -960 960 960"><path d="m382-354 339-339q12-12 28-12t28 12q12 12 12 28.5T777-636L410-268q-12 12-28 12t-28-12L182-440q-12-12-11.5-28.5T183-497q12-12 28.5-12t28.5 12l142 143Z"/></symbol>
+  <symbol id="i-warn" viewBox="0 -960 960 960"><path d="M109-120q-11 0-20-5.5T75-140q-5-9-5.5-19.5T75-180l370-640q6-10 15.5-15t19.5-5q10 0 19.5 5t15.5 15l370 640q6 10 5.5 20.5T885-140q-5 9-14 14.5t-20 5.5H109Zm371-120q17 0 28.5-11.5T520-280q0-17-11.5-28.5T480-320q-17 0-28.5 11.5T440-280q0 17 11.5 28.5T480-240Zm0-120q17 0 28.5-11.5T520-400v-120q0-17-11.5-28.5T480-560q-17 0-28.5 11.5T440-520v120q0 17 11.5 28.5T480-360Z"/></symbol>
+  <symbol id="i-error" viewBox="0 -960 960 960"><path d="M480-280q17 0 28.5-11.5T520-320q0-17-11.5-28.5T480-360q-17 0-28.5 11.5T440-320q0 17 11.5 28.5T480-280Zm0-160q17 0 28.5-11.5T520-480v-160q0-17-11.5-28.5T480-680q-17 0-28.5 11.5T440-640v160q0 17 11.5 28.5T480-440Zm0 360q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z"/></symbol>
+  <symbol id="i-dot" viewBox="0 -960 960 960"><path d="M480-280q-83 0-141.5-58.5T280-480q0-83 58.5-141.5T480-680q83 0 141.5 58.5T680-480q0 83-58.5 141.5T480-280Z"/></symbol>
+  <symbol id="i-boot" viewBox="0 -960 960 960"><path d="M480-80q-75 0-140.5-28.5t-114-77q-48.5-48.5-77-114T120-440q0-61 19.5-117.5T195-660q11-14 28-14t30 13q11 11 10.5 27.5T253-603q-26 36-39.5 77T200-440q0 117 81.5 198.5T480-160q117 0 198.5-81.5T760-440q0-45-13.5-86.5T707-603q-11-15-11.5-31t10.5-27q13-13 30-13t28 14q36 46 56 102.5T840-440q0 75-28.5 140.5t-77 114q-48.5 48.5-114 77T480-80Zm0-360q-17 0-28.5-11.5T440-480v-360q0-17 11.5-28.5T480-880q17 0 28.5 11.5T520-840v360q0 17-11.5 28.5T480-440Z"/></symbol>
+  <symbol id="i-dark" viewBox="0 -960 960 960"><path d="M480-120q-150 0-255-105T120-480q0-150 105-255t255-105q14 0 27.5 1t26.5 3q-41 29-65.5 75.5T444-660q0 90 63 153t153 63q55 0 101-24.5t75-65.5q2 13 3 26.5t1 27.5q0 150-105 255T480-120Z"/></symbol>
+  <symbol id="i-light" viewBox="0 -960 960 960"><path d="M480-280q-83 0-141.5-58.5T280-480q0-83 58.5-141.5T480-680q83 0 141.5 58.5T680-480q0 83-58.5 141.5T480-280ZM200-440H80q-17 0-28.5-11.5T40-480q0-17 11.5-28.5T80-520h120q17 0 28.5 11.5T240-480q0 17-11.5 28.5T200-440Zm680 0H760q-17 0-28.5-11.5T720-480q0-17 11.5-28.5T760-520h120q17 0 28.5 11.5T920-480q0 17-11.5 28.5T880-440ZM480-760q-17 0-28.5-11.5T440-800v-120q0-17 11.5-28.5T480-960q17 0 28.5 11.5T520-920v120q0 17-11.5 28.5T480-760Zm0 720q-17 0-28.5-11.5T440-80v-120q0-17 11.5-28.5T480-240q17 0 28.5 11.5T520-200v120q0 17-11.5 28.5T480-40Z"/></symbol>
+  <symbol id="i-logs" viewBox="0 -960 960 960"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm400-80h160v-560H600v560Z"/></symbol>
+  <symbol id="i-file" viewBox="0 -960 960 960"><path d="M240-80q-33 0-56.5-23.5T160-160v-640q0-33 23.5-56.5T240-880h287q16 0 30.5 6t25.5 17l194 194q11 11 17 25.5t6 30.5v447q0 33-23.5 56.5T720-80H240Zm280-560q0 17 11.5 28.5T560-600h160L520-800v160Z"/></symbol>
+  <symbol id="i-tag" viewBox="0 -960 960 960"><path d="M856-390 570-104q-12 12-27 18t-30 6q-15 0-30-6t-27-18L103-457q-11-11-17-25.5T80-513v-287q0-33 23.5-56.5T160-880h287q16 0 31 6.5t26 17.5l352 353q12 12 17.5 27t5.5 30q0 15-5.5 29.5T856-390ZM260-640q25 0 42.5-17.5T320-700q0-25-17.5-42.5T260-760q-25 0-42.5 17.5T200-700q0 25 17.5 42.5T260-640Z"/></symbol>
+  <symbol id="i-swap" viewBox="0 -960 960 960"><path d="M280-160 120-320l160-160 56 57-63 63h487v80H273l63 63-56 57Zm400-320-56-57 63-63H200v-80h487l-63-63 56-57 160 160-160 160Z"/></symbol>
+  <symbol id="i-download" viewBox="0 -960 960 960"><path d="M480-337q-8 0-15-2.5t-13-8.5L308-492q-12-12-11.5-28t11.5-28q12-12 28.5-12.5T365-549l75 75v-286q0-17 11.5-28.5T480-800q17 0 28.5 11.5T520-760v286l75-75q12-12 28.5-11.5T652-548q11 12 11.5 28T652-492L508-348q-6 6-13 8.5t-15 2.5ZM240-160q-33 0-56.5-23.5T160-240v-80q0-17 11.5-28.5T200-360q17 0 28.5 11.5T240-320v80h480v-80q0-17 11.5-28.5T760-360q17 0 28.5 11.5T800-320v80q0 33-23.5 56.5T720-160H240Z"/></symbol>
+  <symbol id="i-close" viewBox="0 -960 960 960"><path d="M480-424 284-228q-11 11-28 11t-28-11q-11-11-11-28t11-28l196-196-196-196q-11-11-11-28t11-28q11-11 28-11t28 11l196 196 196-196q11-11 28-11t28 11q11 11 11 28t-11 28L536-480l196 196q11 11 11 28t-11 28q-11 11-28 11t-28-11L480-424Z"/></symbol>
+</svg>
+
+<div class="stage">
+  <div class="preview-bar">
+    <span>主题</span>
+    <button data-theme-btn="light" class="on">浅色</button>
+    <button data-theme-btn="dark">深色</button>
+    <span style="margin-left:12px">页面</span>
+    <button data-page-btn="upgrade" class="on">升级</button>
+    <button data-page-btn="debug">Debug · 遥测</button>
+  </div>
+  <div class="scaler"><div class="frame" id="frame">
+  <div class="dt" id="app" data-theme="light">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark"><svg class="icon sm"><use href="#i-memory"/></svg></span>
+        <strong>DeviceTool</strong><span class="sub">设备维护工作台</span>
+      </div>
+      <div class="context" aria-live="polite">
+        <span class="chip">SLAM</span>
+        <span class="chip ok" id="modeChip"><svg class="icon"><use href="#i-check"/></svg>App 运行</span>
+        <span class="mono">SN 24F0-1187-0032</span>
+      </div>
+      <div class="actions-top">
+        <button class="btn outlined dense has-icon" id="switchMode"><svg class="icon sm"><use href="#i-boot"/></svg>进入 Boot</button>
+        <button class="icon-btn selected" id="logToggle" title="隐藏日志栏" aria-pressed="true"><svg class="icon"><use href="#i-logs"/></svg></button>
+        <button class="icon-btn" id="themeToggle" title="切换主题"><svg class="icon"><use href="#i-dark" id="themeIcon"/></svg></button>
+        <button class="btn text dense">简体中文</button>
+      </div>
+    </header>
+
+    <div class="workspace" id="ws">
+      <aside class="devices" aria-label="设备">
+        <div class="pane-head"><h2>设备</h2><button class="icon-btn" title="扫描设备 (F5)"><svg class="icon"><use href="#i-refresh"/></svg></button></div>
+        <div class="seg" role="group" aria-label="筛选">
+          <button class="on" aria-pressed="true"><svg class="icon sm"><use href="#i-check"/></svg>全部 3</button>
+          <button>USB</button><button>串口</button>
+        </div>
+        <div class="device-list">
+          <button class="device selected" aria-pressed="true">
+            <span class="row"><strong><svg class="icon sm"><use href="#i-usb"/></svg>SLAM</strong><span class="chip ok"><svg class="icon"><use href="#i-check"/></svg>App</span></span>
+            <span class="meta mono">usb 2-1.4 · VID 2E8A</span>
+            <span class="meta mono">24F0-1187-0032 · USB Bulk</span>
+          </button>
+          <button class="device">
+            <span class="row"><strong><svg class="icon sm"><use href="#i-cable"/></svg>USBHost</strong><span class="chip warn"><svg class="icon"><use href="#i-boot"/></svg>Boot</span></span>
+            <span class="meta mono">/dev/ttyUSB0</span>
+          </button>
+          <button class="device">
+            <span class="row"><strong><svg class="icon sm"><use href="#i-cable"/></svg>串口</strong><span class="chip">待探测</span></span>
+            <span class="meta mono">/dev/ttyACM1</span>
+          </button>
+        </div>
+        <div class="connect">
+          <button class="btn outlined">断开连接</button>
+          <p class="help">切换设备前请先断开当前连接。</p>
+        </div>
+      </aside>
+
+      <main>
+        <nav class="tabs" aria-label="功能">
+          <button class="tab">设备信息</button>
+          <button class="tab current" data-tab="upgrade" aria-current="page">升级</button>
+          <button class="tab">槽信息<svg class="icon sm gate" aria-label="需切换模式"><use href="#i-swap"/></svg></button>
+          <button class="tab">产测</button>
+          <button class="tab">管理员</button>
+          <button class="tab" data-tab="debug">Debug</button>
+        </nav>
+        <div class="body">
+          <!-- 升级页 -->
+          <div class="page" id="page-upgrade">
+            <div class="page-head"><h1>固件升级</h1></div>
+            <div class="banner" role="status">
+              <svg class="icon"><use href="#i-warn"/></svg>
+              <p><strong>升级将先重启进入 Boot Recovery</strong>升级过程中请勿断电或拔出 USB；提交阶段无法中止。</p>
+            </div>
+            <section class="group">
+              <div class="group-head"><h3>镜像与兼容性</h3><button class="btn tonal dense has-icon"><svg class="icon sm"><use href="#i-file"/></svg>选择镜像</button></div>
+              <div class="li"><svg class="icon"><use href="#i-file"/></svg><div><div class="t">slam_app_v1.4.2_signed.bin</div><div class="s">MCUboot 签名镜像</div></div><span class="v">186,432 B</span></div>
+              <div class="li"><svg class="icon"><use href="#i-tag"/></svg><div><div class="t">镜像版本</div><div class="s">当前设备 1.4.1+12</div></div><span class="v">1.4.2+0</span></div>
+              <div class="li"><svg class="icon"><use href="#i-memory"/></svg><div><div class="t">硬件 ID / 板卡版本</div><div class="s">与当前设备一致</div></div><span class="v">0x5A31 · 3 / B</span></div>
+              <div class="li"><svg class="icon"><use href="#i-check"/></svg><div><div class="t">槽容量</div><div class="s">镜像可放入副槽</div></div><span class="chip ok"><svg class="icon"><use href="#i-check"/></svg>兼容</span></div>
+              <div class="foot">
+                <label class="check"><input type="checkbox" id="accept">我已核对设备序列号与目标版本</label>
+                <button class="btn filled" id="install" disabled>进入 Boot 并升级</button>
+              </div>
+            </section>
+            <section class="group">
+              <div class="group-head"><h3>升级流程</h3><span class="chip info"><svg class="icon"><use href="#i-dot"/></svg>等待开始</span></div>
+              <ol class="steps" id="steps">
+                <li class="step"><span class="bar"></span><b>重启至 Boot</b></li>
+                <li class="step"><span class="bar"></span><b>擦除副槽</b></li>
+                <li class="step"><span class="bar"></span><b>写入镜像</b></li>
+                <li class="step"><span class="bar"></span><b>校验 / 提交</b></li>
+                <li class="step"><span class="bar"></span><b>回到 App 验证</b></li>
+              </ol>
+              <div class="progress-meta mono" id="pmeta"><span>0 / 186,432 B</span><span>— KiB/s</span></div>
+            </section>
+          </div>
+
+          <!-- Debug 遥测页 -->
+          <div class="page" id="page-debug" hidden>
+            <div class="page-head"><h1>Debug</h1>
+              <div class="subtabs" role="tablist"><button class="on"><svg class="icon sm"><use href="#i-check"/></svg>遥测</button><button>配置</button><button>寄存器</button><button>日志</button></div>
+            </div>
+            <section class="group">
+              <div class="group-head"><h3>电源探测</h3><span class="mono" style="font-size:12px;color:var(--md-sys-color-on-surface-variant)">mask 0x0B</span></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 12px">
+                <span class="chip ok"><svg class="icon"><use href="#i-check"/></svg>在线 · MP2762A (0x5C)</span>
+                <span class="chip ok"><svg class="icon"><use href="#i-check"/></svg>在线 · 充电电池包</span>
+                <span class="chip warn"><svg class="icon"><use href="#i-warn"/></svg>离线 · 输出电池包</span>
+                <span class="chip ok"><svg class="icon"><use href="#i-check"/></svg>在线 · HUSB238 PD (0x08)</span>
+              </div>
+              <div class="kpis">
+                <div class="kpi"><div class="l">电池电压</div><div class="n">7,912<small>mV</small></div></div>
+                <div class="kpi"><div class="l">充电电流</div><div class="n">+1,204<small>mA</small></div></div>
+                <div class="kpi"><div class="l">电芯温度</div><div class="n">31.4<small>°C</small></div></div>
+                <div class="kpi warn"><div class="l">输出电池包</div><div class="n">—<small>不可用</small></div></div>
+              </div>
+            </section>
+            <section class="group">
+              <div class="group-head"><h3>充电电池包 TLV</h3><span class="chip info">86% SoC</span></div>
+              <table class="data">
+                <thead><tr><th>字段</th><th class="r">值</th><th class="r">原始</th></tr></thead>
+                <tbody>
+                  <tr><td>电压 / 电流</td><td class="r num">7,912 mV / +1,204 mA</td><td class="r m">0x1EE8 / 0x04B4</td></tr>
+                  <tr><td>剩余 / 满充容量</td><td class="r num">2,846 / 3,310 mAh</td><td class="r m">0x0B1E / 0x0CEE</td></tr>
+                  <tr><td>循环次数</td><td class="r num">142</td><td class="r m">0x008E</td></tr>
+                  <tr><td>BatteryStatus / Mode</td><td class="r num">—</td><td class="r m">0x00C0 / 0x6001</td></tr>
+                </tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+        <footer class="statusbar">
+          <div class="g"><span>FWUP 能力: 0x1F</span><span>DBG1 能力: 0x03B</span><span>运行 02:14:07</span></div>
+          <div class="g"><span>丢帧 0</span><span class="ok"><svg class="icon sm"><use href="#i-check"/></svg>已解锁 41 s</span></div>
+        </footer>
+      </main>
+
+      <aside class="logs" id="logs" aria-label="日志">
+        <div class="pane-head"><h2>日志</h2><span><button class="icon-btn" title="导出"><svg class="icon"><use href="#i-download"/></svg></button><button class="icon-btn" title="收起" id="logClose"><svg class="icon"><use href="#i-close"/></svg></button></span></div>
+        <div class="log">
+          <div><span class="ts">10:41:02.118</span><span class="I">INFO</span><span>DBG1 HELLO ok, product=slam</span></div>
+          <div><span class="ts">10:41:02.131</span><span class="I">INFO</span><span>FWUP caps=0x1F, slot1 free 0x40000</span></div>
+          <div><span class="ts">10:41:03.502</span><span class="ts">DBG</span><span>TLV 0x60 len=24 CRC 0x9A3C</span></div>
+          <div><span class="ts">10:41:04.007</span><span class="W">WARN</span><span>pack 0x0C no response, retry 1/3</span></div>
+          <div><span class="ts">10:41:04.512</span><span class="W">WARN</span><span>pack 0x0C no response, retry 2/3</span></div>
+          <div><span class="ts">10:41:05.019</span><span class="E">ERR</span><span>pack 0x0C offline (timeout 500 ms)</span></div>
+          <div><span class="ts">10:41:06.300</span><span class="ts">DBG</span><span>TX 5A A5 01 60 00 00 7E 21</span></div>
+          <div><span class="ts">10:41:06.312</span><span class="ts">DBG</span><span>RX 5A A5 81 60 18 00 E8 1E B4 04 …</span></div>
+          <div><span class="ts">10:41:08.000</span><span class="I">INFO</span><span>telemetry 1 Hz, dropped 0</span></div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="scrim" id="scrim" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <div class="dialog">
+        <span class="di"><svg class="icon"><use href="#i-boot"/></svg></span>
+        <h2 id="dlgTitle">进入 Boot Recovery？</h2>
+        <p>设备将执行 FWUP REBOOT(1) 并断开 App 链路，正在进行的遥测和日志采集会停止。</p>
+        <div class="da"><button class="btn text" id="dlgCancel">取消</button><button class="btn filled" id="dlgOk">进入 Boot</button></div>
+      </div>
+    </div>
+    <div class="snackbar" id="snack"><span id="snackText">已进入 Boot Recovery</span><button class="btn text dense" id="snackClose">关闭</button></div>
+  </div>
+  </div></div>
+</div>
+
+<script>
+const app=document.getElementById('app'),frame=document.getElementById('frame'),scaler=frame.parentElement;
+function fit(){const s=Math.min(1,scaler.parentElement.clientWidth/1280);frame.style.transform=`scale(${s})`;scaler.style.height=(800*s)+'px'}
+addEventListener('resize',fit);fit();
+function setTheme(t){app.dataset.theme=t;document.getElementById('themeIcon').setAttribute('href',t==='dark'?'#i-light':'#i-dark');document.querySelectorAll('[data-theme-btn]').forEach(b=>b.classList.toggle('on',b.dataset.themeBtn===t))}
+document.querySelectorAll('[data-theme-btn]').forEach(b=>b.onclick=()=>setTheme(b.dataset.themeBtn));
+document.getElementById('themeToggle').onclick=()=>setTheme(app.dataset.theme==='dark'?'light':'dark');
+function setPage(p){document.getElementById('page-upgrade').hidden=p!=='upgrade';document.getElementById('page-debug').hidden=p!=='debug';
+  document.querySelectorAll('.tab').forEach(t=>{const on=t.dataset.tab===p;t.classList.toggle('current',on);on?t.setAttribute('aria-current','page'):t.removeAttribute('aria-current')});
+  document.querySelectorAll('[data-page-btn]').forEach(b=>b.classList.toggle('on',b.dataset.pageBtn===p))}
+document.querySelectorAll('[data-page-btn]').forEach(b=>b.onclick=()=>setPage(b.dataset.pageBtn));
+document.querySelectorAll('.tab[data-tab]').forEach(t=>t.onclick=()=>setPage(t.dataset.tab));
+const ws=document.getElementById('ws'),lt=document.getElementById('logToggle');
+function logs(on){ws.classList.toggle('logs-off',!on);lt.classList.toggle('selected',on);lt.setAttribute('aria-pressed',on)}
+lt.onclick=()=>logs(ws.classList.contains('logs-off'));document.getElementById('logClose').onclick=()=>logs(false);
+const scrim=document.getElementById('scrim'),snack=document.getElementById('snack');let boot=false;
+function toast(t){document.getElementById('snackText').textContent=t;snack.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>snack.classList.remove('show'),3000)}
+document.getElementById('snackClose').onclick=()=>snack.classList.remove('show');
+document.getElementById('switchMode').onclick=()=>{if(boot){setMode(false);toast('已重启至 App')}else scrim.classList.add('open')};
+document.getElementById('dlgCancel').onclick=()=>scrim.classList.remove('open');
+document.getElementById('dlgOk').onclick=()=>{scrim.classList.remove('open');setMode(true);toast('已进入 Boot Recovery')};
+function setMode(b){boot=b;const c=document.getElementById('modeChip'),s=document.getElementById('switchMode');
+  c.className='chip '+(b?'warn':'ok');c.innerHTML=b?'<svg class="icon"><use href="#i-boot"/></svg>Boot Recovery':'<svg class="icon"><use href="#i-check"/></svg>App 运行';
+  s.innerHTML=b?'<svg class="icon sm"><use href="#i-boot"/></svg>重启至 App':'<svg class="icon sm"><use href="#i-boot"/></svg>进入 Boot'}
+const acc=document.getElementById('accept'),ins=document.getElementById('install');acc.onchange=()=>ins.disabled=!acc.checked;
+ins.onclick=()=>{ins.disabled=true;acc.checked=false;const steps=[...document.querySelectorAll('.step')],chip=document.querySelector('#page-upgrade .group:last-child .chip'),meta=document.getElementById('pmeta');
+  chip.className='chip info';chip.innerHTML='<svg class="icon"><use href="#i-dot"/></svg>正在升级';let i=0,p=0;
+  const tick=setInterval(()=>{p+=20;steps.forEach((s,k)=>{s.classList.toggle('done',k<i);s.classList.toggle('now',k===i);s.style.setProperty('--p',p+'%')});
+    if(i===2)meta.innerHTML=`<span>${Math.round(186432*p/100).toLocaleString()} / 186,432 B</span><span>412 KiB/s</span>`;
+    if(p>=100){p=0;i++;if(i>=5){clearInterval(tick);steps.forEach(s=>{s.classList.add('done');s.classList.remove('now')});chip.className='chip ok';chip.innerHTML='<svg class="icon"><use href="#i-check"/></svg>已验证 1.4.2+0';toast('升级完成，版本已验证')}}},180)};
+</script>
+</body>
+</html>

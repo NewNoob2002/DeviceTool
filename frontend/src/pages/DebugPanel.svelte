@@ -8,6 +8,7 @@
   import { t, translateMessage } from '../i18n';
   import { speakerModeNotice, type ExtSpeakerTelemetryView } from '../products/extspeaker/types';
   import { resolveDebugSubtabs } from '../shell/pageRegistry';
+  import Icon from '../shell/Icon.svelte';
   import DebugToolbar from './DebugToolbar.svelte';
 
   let {
@@ -194,7 +195,10 @@
     {#if activeSubtab === tab.id || tab.keepMounted}
       <div style:display={activeSubtab === tab.id ? 'contents' : 'none'}>
         {#if tab.id === 'config' && speakerConfigMode}
-          <div class="notice warn-panel" role="status">{$t(speakerConfigMode)}</div>
+          <div class="notice warn-panel" role="status">
+            <Icon name="warn" size={20} />
+            <span>{$t(speakerConfigMode)}</span>
+          </div>
         {/if}
         <tab.component
           state={snapshot}

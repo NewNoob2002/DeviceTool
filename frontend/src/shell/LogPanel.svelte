@@ -2,6 +2,7 @@
   import type { LogEntry } from '../../bindings/devicetool/app/models';
   import { formatUptime } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from './Icon.svelte';
 
   let {
     entries,
@@ -88,6 +89,7 @@
       <h2>{$t('logTitle')}</h2>
       {#key logStatus}
         <span class="badge status-indicator" class:boot-mode={!!frozen} class:app-mode={!frozen && supported}>
+          <Icon name={frozen ? 'boot' : supported ? 'check' : 'dot'} size={14} />
           {$t(logStatus)}
         </span>
       {/key}
@@ -95,18 +97,22 @@
     {#if oncollapse}
       <button
         type="button"
-        class="small-btn"
+        class="icon-btn"
         onclick={oncollapse}
         aria-expanded={open}
         aria-controls="log-panel"
+        aria-label={$t('shellHideLogRail')}
         title={$t('shellHideLogRail')}
-      >{$t('uiCollapse')}</button>
+      ><Icon name="close" /></button>
     {/if}
   </div>
   <div class="log-actions">
     <button onclick={pauseOrResume} aria-pressed={!!frozen}>{$t(frozen ? 'logResume' : 'logPause')}</button>
     <button onclick={onclear} disabled={entries.length === 0} title={entries.length === 0 ? $t('logNoClear') : undefined}>{$t('logClear')}</button>
-    <button onclick={onexport} disabled={exporting || entries.length === 0} title={entries.length === 0 ? $t('logNoExport') : undefined}>{$t(exporting ? 'logExporting' : 'logExport')}</button>
+    <button onclick={onexport} disabled={exporting || entries.length === 0} title={entries.length === 0 ? $t('logNoExport') : undefined}>
+      <Icon name="download" size={16} />
+      {$t(exporting ? 'logExporting' : 'logExport')}
+    </button>
   </div>
   <div class="log-filter-bar">
     <input type="search" placeholder={$t('logSearch')} bind:value={keyword} aria-label={$t('logKeyword')} />
@@ -123,13 +129,14 @@
     {/if}
     {#each visible as entry (entry.Sequence)}
       <article class="log-entry">
-        <div class="log-meta">
-          {#if entry.HasUptime}<span class="info" title={$t('logUptime', { ms: entry.UptimeMs })}>+{formatUptime(entry.UptimeMs)}</span>{/if}
-          <time>{entry.Time}</time>
-          <span class:error={entry.Level === 'ERROR' || entry.Level === 'ASSERT'} class:warn={entry.Level === 'WARN'}>{entry.Level}</span>
-          <span>{entry.Source}</span>
-        </div>
-        <div class="log-text">{entryText(entry)}</div>
+        <time class="log-ts">{entry.Time}</time>
+        <span
+          class="log-level"
+          class:error={entry.Level === 'ERROR' || entry.Level === 'ASSERT'}
+          class:warn={entry.Level === 'WARN'}
+          class:info={entry.Level === 'INFO'}
+        >{entry.Level}</span>
+        <span class="log-text">{#if entry.Source}<span class="log-source" title={entry.Source}>{entry.Source}</span>{/if}{#if entry.HasUptime}<span class="log-uptime" title={$t('logUptime', { ms: entry.UptimeMs })}>+{formatUptime(entry.UptimeMs)}</span>{/if}{entryText(entry)}</span>
       </article>
     {/each}
   </div>

@@ -4,6 +4,7 @@
   import { InstallStage } from '../../bindings/devicetool/core/session/models';
   import { hex, modeName, version } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let { state: snapshot, transport, busy, choose, install, cancel, verify, clearGuard, toApp }: {
     state: State;
@@ -292,6 +293,13 @@
     <div class="panel-header">
       <h3>{$t('upgradePipelineTitle')}</h3>
       <span class="badge" class:badge-info={upgrade.Status === 'installing' || upgrade.Status === 'submitted'} class:badge-ok={upgrade.Status === 'verified'} class:badge-warn={upgrade.Status === 'unknown' || upgrade.Status === 'pending'} class:badge-err={upgrade.Status === 'failed'}>
+        <Icon
+          name={upgrade.Status === 'verified' ? 'check'
+            : upgrade.Status === 'failed' ? 'error'
+            : upgrade.Status === 'unknown' || upgrade.Status === 'pending' ? 'warn'
+            : 'dot'}
+          size={14}
+        />
         {
           !upgrade.Status ? $t(direct ? 'upgradeDirectEntry' : startedInApp ? 'upgradePipelineAppEntry' : 'upgradePipelineBootEntry') :
           upgrade.Status === 'installing' ? $t('upgradePipelineInstalling') :
@@ -315,7 +323,17 @@
           aria-current={st === 'current' ? 'step' : undefined}
         >
           <div class="pipeline-step-head">
-            <span class="pipeline-step-num mono">{st === 'complete' ? '✓' : st === 'failed' ? '×' : st === 'skipped' ? '—' : step.num}</span>
+            <span class="pipeline-step-num mono">
+              {#if st === 'complete'}
+                <Icon name="check" size={14} />
+              {:else if st === 'failed'}
+                <Icon name="error" size={14} />
+              {:else if st === 'skipped'}
+                <Icon name="dot" size={14} />
+              {:else}
+                {step.num}
+              {/if}
+            </span>
             <strong class="pipeline-step-title">{step.label}</strong>
             <span class="pipeline-step-state">{stepStatusText(st)}</span>
           </div>

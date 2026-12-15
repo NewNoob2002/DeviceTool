@@ -2,6 +2,7 @@
   import type { State } from '../../bindings/devicetool/app/models';
   import { hasFeature } from '../display';
   import { t } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let {
     state: snapshot,
@@ -69,6 +70,7 @@
   </section>
 {:else}
   <div class="notice" class:ok-panel={admin.Authenticated} class:warn-panel={!admin.Authenticated}>
+    <Icon name={admin.Authenticated ? 'check' : 'warn'} size={20} />
     <span>
       {#if admin.Authenticated}
         <strong>{$t('adminAuthenticatedTitle')}</strong> {$t('adminSessionExpiration')}
@@ -77,6 +79,7 @@
       {/if}
     </span>
     <span class="badge" class:badge-ok={admin.Authenticated} class:badge-warn={!admin.Authenticated}>
+      <Icon name={admin.Authenticated ? 'check' : 'warn'} size={14} />
       {admin.Authenticated ? $t('adminAuthorized') : $t('adminUnauthorized')}
     </span>
   </div>
@@ -110,7 +113,7 @@
     </div>
 
     {#if authMode === 'key'}
-      <div class="panel" style="margin-top: 10px; background: var(--bg-elevated);">
+      <div class="panel" style="margin-top: 10px; background: var(--md-sys-color-surface-container);">
         <p class="subtle">
           {$t('adminSigningInMemory')} <code>SHA-256("HC32-FWUP-ADMIN-V1" || challenge)</code>{$t('adminKeyHandling')}
         </p>
@@ -158,7 +161,7 @@
   <section class="panel" class:error-panel={admin.Authenticated}>
     <div class="panel-header">
       <h3>{$t('adminEraseStep')}</h3>
-      <span class="badge badge-err">{$t('adminIrreversible')}</span>
+      <span class="badge badge-err"><Icon name="error" size={14} />{$t('adminIrreversible')}</span>
     </div>
     <p style="margin-top: 8px;">
       {$t('adminEraseOrder')} <strong>Secondary → Scratch → Primary → product_kv</strong>{$t('adminEraseReboot')} <strong>{$t('adminErasePreservedConfig')}</strong>{$t('adminEraseResult')}

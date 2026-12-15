@@ -2,6 +2,7 @@
   import * as Service from '../../../bindings/devicetool/app/service';
   import { hasFeature, hex } from '../../display';
   import { t } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { DebugTabProps } from '../../shell/pageRegistry';
   import { probeResultName, probeStateName, type DriverInfo, type UsbHostTelemetryView } from './types';
   import { usbSerialChip } from './usbSerialChip';
@@ -49,6 +50,7 @@
     <div class="panel-header">
       <h3>{$t('debugUsbSerialDevice')}</h3>
       <span class="badge" class:badge-ok={!!tel?.USBPort} class:badge-warn={!tel?.USBPort}>
+        <Icon name={tel?.USBPort ? 'check' : 'warn'} size={14} />
         {tel?.USBPort ? $t('debugDownstreamConnected') : $t('debugNoDownstreamDevice')}
       </span>
     </div>
@@ -82,7 +84,10 @@
           class:badge-ok={tel.BaudProbe.State === 1}
           class:badge-info={tel.BaudProbe.State === 0}
           class:badge-warn={tel.BaudProbe.State === 2}
-        >{probeStateName(tel.BaudProbe.State, $t)}</span>
+        >
+          <Icon name={tel.BaudProbe.State === 1 ? 'check' : tel.BaudProbe.State === 2 ? 'warn' : 'dot'} size={14} />
+          {probeStateName(tel.BaudProbe.State, $t)}
+        </span>
       {/if}
     </div>
     {#if tel?.BaudProbe}
@@ -128,6 +133,13 @@
               class:no-data={cand.Result === 2 || cand.Result === 5}
               class:bad={cand.Result === 3 || cand.Result === 4}
             >
+              <Icon
+                name={cand.Result === 1 ? 'check'
+                  : cand.Result === 3 || cand.Result === 4 ? 'error'
+                  : cand.Result === 2 || cand.Result === 5 ? 'warn'
+                  : 'dot'}
+                size={14}
+              />
               <strong>{cand.Baud}</strong>
               <span>{probeResultName(cand.Result, $t)}</span>
             </span>
@@ -158,7 +170,12 @@
               <tr>
                 <td class="mono">{drv.Index}</td>
                 <td class="mono"><strong>{drv.Name}</strong></td>
-                <td><span class="badge" class:badge-ok={drv.Enabled} class:badge-warn={!drv.Enabled}>{drv.Enabled ? $t('debugDriverEnabled') : $t('debugDriverDisabled')}</span></td>
+                <td>
+                  <span class="badge" class:badge-ok={drv.Enabled} class:badge-warn={!drv.Enabled}>
+                    <Icon name={drv.Enabled ? 'check' : 'warn'} size={14} />
+                    {drv.Enabled ? $t('debugDriverEnabled') : $t('debugDriverDisabled')}
+                  </span>
+                </td>
                 <td class="mono">
                   {#if drv.IDs?.length}
                     {drv.IDs.map(id => `${hex(id.VID, 4).slice(2)}:${hex(id.PID, 4).slice(2)}`).join(', ')}

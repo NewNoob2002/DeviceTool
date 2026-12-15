@@ -16,6 +16,7 @@
   import type { ConfigWriteResult } from '../../bindings/devicetool/app/models';
   import { t, type MessageKey } from '../i18n';
   import { configUnitText, isNumericConfigInput, validateConfigDraft, validateNumericConfigInput, type ConfigValidatorOptions } from '../configValidation';
+  import Icon from '../shell/Icon.svelte';
   import type { ConfigEditorProps } from '../shell/pageRegistry';
 
   let {
@@ -146,6 +147,7 @@
 
   {#if !unlocked}
     <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
+      <Icon name="warn" size={20} />
       <span>{$t('debugConfigLocked')}</span>
     </div>
   {/if}
@@ -154,6 +156,7 @@
 
   {#if saveNotice !== null && !hideSaveNotice}
     <div class="notice ok-panel" style="margin-top: 10px; margin-bottom: 0;">
+      <Icon name="check" size={20} />
       <span>{saveNotice === 'reset' ? $t('debugConfigRestored') : $t('debugConfigSaved', { count: saveNotice })}</span>
       <button class="small-btn" onclick={() => { saveNotice = null; }}>{$t('debugDismiss')}</button>
     </div>

@@ -2,6 +2,7 @@
   import * as Service from '../../bindings/devicetool/app/service';
   import { formatUptime, hasFeature, hex } from '../display';
   import { t } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
   import type { DebugTabProps } from '../shell/pageRegistry';
 
   let {
@@ -99,11 +100,20 @@
 
     <div class="toolbar-group">
       {#if effectivelyUnlocked}
-        <span class="badge badge-ok">{$t('debugMaintenanceUnlocked', { seconds: remainingUnlockSec })}</span>
+        <span class="badge badge-ok">
+          <Icon name="check" size={14} />
+          {$t('debugMaintenanceUnlocked', { seconds: remainingUnlockSec })}
+        </span>
       {:else if !device?.SerialNumber && !snapshot.Config?.DeviceSerial}
-        <span class="badge badge-warn" title={$t('debugSerialRequired')}>{$t('debugUnprovisioned')}</span>
+        <span class="badge badge-warn" title={$t('debugSerialRequired')}>
+          <Icon name="warn" size={14} />
+          {$t('debugUnprovisioned')}
+        </span>
       {:else}
-        <span class="badge badge-warn">{$t('debugMaintenanceLocked')}</span>
+        <span class="badge badge-warn">
+          <Icon name="warn" size={14} />
+          {$t('debugMaintenanceLocked')}
+        </span>
         <button class="primary small-btn" onclick={unlock} disabled={busy}>{$t('debugUnlockMaintenance')}</button>
       {/if}
 
@@ -128,9 +138,11 @@
 
   <div class="chip-row" style="margin-top: 0;">
     <span class="badge badge-info">
+      <Icon name="dot" size={14} />
       {$t('debugUptimeBadge', { uptime: dbg.HasDeviceUptime ? `${formatUptime(dbg.DeviceUptimeMs)} (${dbg.DeviceUptimeMs} ms)` : '—' })}
     </span>
     <span class="badge" class:badge-warn={dbg.FirmwareEventsDroppedSinceConnect > 0}>
+      <Icon name={dbg.FirmwareEventsDroppedSinceConnect > 0 ? 'warn' : 'dot'} size={14} />
       {$t('debugFirmwareDrops', { count: dbg.HasFirmwareDropped ? dbg.FirmwareEventsDroppedSinceConnect : '—' })}
       {#if dbg.HasFirmwareDropped}<small class="muted">{$t('debugFirmwareDropsTotal', { count: dbg.FirmwareEventsDropped })}</small>{/if}
     </span>
