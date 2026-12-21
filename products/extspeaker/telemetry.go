@@ -17,6 +17,7 @@ const (
 	TagBTLink          = 0x73
 	TagFirmwareVersion = 0x74
 	TagScanState       = 0x75
+	TagProductIdentity = 0x76
 )
 
 type SpeakerState struct {
@@ -57,6 +58,7 @@ type TelemetryView struct {
 	Link            *BTLinkStatus
 	FirmwareVersion string
 	Scan            *ScanState
+	ProductConfig   *ProductConfig
 }
 
 var telemetryTags = newTelemetryTags()
@@ -113,6 +115,13 @@ func newTelemetryTags() *dbg1.TagTable {
 		}
 		return &ScanState{Scanning: v[0] != 0, ResultCount: v[1]}, nil
 	})
+	tags.Register(TagProductIdentity, "product_identity", func(v []byte) (any, error) {
+		cfg, err := DecodeProductConfig(v)
+		if err != nil {
+			return nil, err
+		}
+		return &cfg, nil
+	})
 	return tags
 }
 
@@ -137,6 +146,8 @@ func (profile) BuildTelemetrySnapshot(fields []dbg1.TLV) (any, []dbg1.TLV) {
 			view.Link = v
 		case *ScanState:
 			view.Scan = v
+		case *ProductConfig:
+			view.ProductConfig = v
 		case string:
 			if f.Tag == TagFirmwareVersion {
 				view.FirmwareVersion = v

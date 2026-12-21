@@ -20,6 +20,8 @@
   "features": [
     {"page": "speaker", "id": "speaker_control", "mode": "app", "dbg1": 1},
     {"page": "upgrade", "id": "esp_flash", "mode": "app"},
+    {"page": "production", "id": "identity", "mode": "app", "dbg1": 65536},
+    {"page": "production", "id": "provision", "mode": "app", "dbg1": 65536},
     {"page": "debug", "id": "telemetry", "mode": "app", "dbg1": 1},
     {"page": "debug", "id": "config", "mode": "app", "dbg1": 4},
     {"page": "debug", "id": "registers", "mode": "app", "dbg1": 8},

@@ -52,6 +52,23 @@ type ActionInfo struct {
 	RequiredDBG1   uint32
 }
 
+// ProductIdentity 描述通过非 FWUP 通道（如 DBG1）读写的产品产测身份。
+type ProductIdentity struct {
+	Provisioned     bool
+	Unavailable     bool
+	DeviceSerial    string
+	HardwareVersion string
+	PartNumber      string
+}
+
+// IdentityProvisioner 由使用 DBG1 等非 FWUP 通道进行产测的产品实现。
+type IdentityProvisioner interface {
+	IdentityCapability() uint32
+	GetIdentity(ctx context.Context, callDBG1 DebugRequester) (ProductIdentity, error)
+	SetIdentity(ctx context.Context, id ProductIdentity, callDBG1 DebugRequester) (ProductIdentity, error)
+	ValidateIdentity(id ProductIdentity) error
+}
+
 // ActionHandler 声明并执行产品专用的维护或调试操作。
 type ActionHandler interface {
 	DebugActionInfo(action string) (ActionInfo, bool)
