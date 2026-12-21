@@ -10,7 +10,7 @@
 | --- | --- |
 | [SLAM](../products/slam/descriptor.json) | `kind: "usb"`，声明 VID 和 Boot/App PID 范围。`mode_source: "usb_pid"`、`identity_source: "usb_serial"`。 |
 | [USBHost](../products/usbhost/descriptor.json) | `kind: "serial"`，启用 `auto_baud` 并声明 `boot_baud`。`mode_source: "fwup_hello"`、`identity_source: "product_config"`。按复位和镜像交换耗时设置重连延时。 |
-| [ExtSpeaker](../products/extspeaker/descriptor.json) | 串口，`protocols: ["dbg1"]`，通过 `usb_bridges` 声明候选转接器的 VID/PID。成功建立仅 DBG1 连接后由 `core` 标记为 App。`speaker` 页面声明 `speaker_control`，升级声明 `esp_flash`。 |
+| [ExtSpeaker](../products/extspeaker/descriptor.json) | 串口，`protocols: ["dbg1"]`，通过 `usb_bridges` 声明候选转接器的 VID/PID。成功建立仅 DBG1 连接后由 `core` 标记为 App。`speaker` 页面声明 `speaker_control`，`production` 页面声明 `identity`/`provision`（DBG1 bit 16，经 `IdentityProvisioner` 读写 `fctry` 分区 SN/PN/硬件版本），升级声明 `esp_flash`（8 MB，纯 app 镜像同时清空 `otadata`）。 |
 
 `protocols` 省略或为空时同时启用 FWUP 与 DBG1。串口转接器 VID/PID 只用于筛选连接候选，实际产品由协议探测识别。只启用 DBG1 的新产品可在 `HELLO` 中上报 `ProductID`，使共用转接器的产品有明确的识别依据。`auto_baud` 按候选范围决定。一个候选同时匹配 USBHost 等启用自动波特率的产品时，即使另一份描述关闭了自动波特率，用户选择自动连接仍会进入探测。
 

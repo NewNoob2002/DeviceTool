@@ -105,7 +105,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  devtool slot-info [flags]")
 	fmt.Fprintln(w, "  devtool install [--post-install-wait <duration>] [flags] [<image.bin>]")
 	fmt.Fprintln(w, "  devtool reboot [--target boot|app] [flags]")
-	fmt.Fprintln(w, "  devtool provision --device-serial <sn> --hw-version <ver> [--app-pid <hex>] [flags]")
+	fmt.Fprintln(w, "  devtool provision --device-serial <sn> --hw-version <ver> [--app-pid <hex> | --part-number <pn>] [flags]")
 	fmt.Fprintln(w, "通用连接参数:")
 	fmt.Fprintln(w, "  --transport usb|serial|fake  传输方式（默认 usb）")
 	fmt.Fprintln(w, "  --product <id>               产品标识（dbg / install）")
@@ -119,7 +119,7 @@ func printUsage(w io.Writer) {
 }
 
 func registerConnFlags(fs *flag.FlagSet, cf *connFlags) {
-	if fs.Name() == "dbg" || fs.Name() == "install" {
+	if fs.Name() == "dbg" || fs.Name() == "install" || fs.Name() == "provision" {
 		fs.StringVar(&cf.productID, "product", "", "product ID")
 	}
 	fs.StringVar(&cf.transportKind, "transport", "usb", "transport type: usb|serial|fake")
@@ -572,22 +572,31 @@ func runReboot(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// runProvision 写入一次性产品配置（工厂工序：烧 Boot 后、装 App 前）。
-// 设备已配置时 Boot 拒绝再次写入；若已有配置与请求完全一致则视为成功，便于产线重跑。
+// runProvision 写入一次性产品配置（FWUP：烧 Boot 后、装 App 前；ExtSpeaker DBG1：App 正常模式写 fctry）。
+// 设备已配置时拒绝再次写入；若已有配置与请求完全一致则视为成功，便于产线重跑。
 func runProvision(args []string, stdout, stderr io.Writer) error {
+	return runProvisionWithClient(context.Background(), core.New(nil, nil), args, stdout, stderr)
+}
+
+func runProvisionWithClient(ctx context.Context, client *core.Client, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cf connFlags
 	registerConnFlags(fs, &cf)
-	var deviceSerial, hwVersion, appPIDHex string
-	fs.StringVar(&deviceSerial, "device-serial", "", "device serial number (1..32 ASCII letters/digits)")
+	var deviceSerial, hwVersion, partNumber, appPIDHex string
+	fs.StringVar(&deviceSerial, "device-serial", "", "device serial number")
 	fs.StringVar(&hwVersion, "hw-version", "", "hardware version (1..16 ASCII letters/digits/'.')")
+	fs.StringVar(&partNumber, "part-number", "", "part number for DBG1 identity products (1..16 ASCII letters/digits/'.'/'-')")
 	fs.StringVar(&appPIDHex, "app-pid", "0002", "application USB PID in hex")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	applyProductTransport(fs, &cf)
 	if fs.NArg() != 0 {
 		return errors.New("provision takes no positional arguments")
+	}
+	if partNumber != "" || cf.productID == "extspeaker" {
+		return runIdentityProvision(ctx, client, cf, deviceSerial, hwVersion, partNumber, stdout)
 	}
 	pid, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(appPIDHex), "0x"), 16, 16)
 	if err != nil {
@@ -607,7 +616,7 @@ func runProvision(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cf.timeoutSec)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(cf.timeoutSec)*time.Second)
 	defer cancel()
 	defer sess.CloseGracefully(ctx)
 
@@ -635,5 +644,73 @@ func runProvision(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "provisioned device_serial=%s hardware_version=%s app_pid=0x%04x\n",
 		got.DeviceSerial, got.HardwareVersion, got.ApplicationPID)
+	return nil
+}
+
+func runIdentityProvision(ctx context.Context, client *core.Client, cf connFlags, deviceSerial, hwVersion, partNumber string, stdout io.Writer) error {
+	if cf.productID == "" {
+		cf.productID = "extspeaker"
+	}
+	p, ok := product.Lookup(product.ID(cf.productID))
+	if !ok {
+		return fmt.Errorf("unknown product %q", cf.productID)
+	}
+	prov, ok := p.(product.IdentityProvisioner)
+	if !ok {
+		return fmt.Errorf("product %q does not support DBG1 identity provisioning", cf.productID)
+	}
+	want := product.ProductIdentity{
+		DeviceSerial:    strings.TrimSpace(deviceSerial),
+		HardwareVersion: strings.TrimSpace(hwVersion),
+		PartNumber:      strings.TrimSpace(partNumber),
+	}
+	if err := prov.ValidateIdentity(want); err != nil {
+		return fmt.Errorf("invalid product identity (--device-serial/--hw-version/--part-number): %w", err)
+	}
+	connectCtx, cancel := context.WithTimeout(ctx, time.Duration(cf.timeoutSec)*time.Second)
+	defer cancel()
+	candidate, err := selectDBGCandidate(connectCtx, client, cf)
+	if err != nil {
+		return err
+	}
+	var opts core.ConnectOptions
+	if candidate.Port != "" {
+		opts.BaudRate = cf.baud
+	}
+	conn, err := client.Connect(connectCtx, candidate, opts)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if conn.Device().DBG1.Capabilities&prov.IdentityCapability() == 0 {
+		return errors.New("device does not advertise DBG1 product config capability")
+	}
+	cur, err := prov.GetIdentity(connectCtx, conn.RequestDBG1)
+	if err != nil {
+		return err
+	}
+	if cur.Unavailable {
+		return errors.New("device fctry partition is unavailable; cannot provision")
+	}
+	if cur.Provisioned {
+		if cur.DeviceSerial == want.DeviceSerial && cur.HardwareVersion == want.HardwareVersion &&
+			cur.PartNumber == want.PartNumber {
+			fmt.Fprintf(stdout, "already provisioned device_serial=%s hw_version=%s part_number=%s\n",
+				cur.DeviceSerial, cur.HardwareVersion, cur.PartNumber)
+			return nil
+		}
+		return fmt.Errorf("device already provisioned with device_serial=%s hw_version=%s part_number=%s",
+			cur.DeviceSerial, cur.HardwareVersion, cur.PartNumber)
+	}
+	got, err := prov.SetIdentity(connectCtx, want, conn.RequestDBG1)
+	if err != nil {
+		return err
+	}
+	if !got.Provisioned || got.DeviceSerial != want.DeviceSerial || got.HardwareVersion != want.HardwareVersion ||
+		got.PartNumber != want.PartNumber {
+		return fmt.Errorf("device returned unexpected product identity: %+v", got)
+	}
+	fmt.Fprintf(stdout, "provisioned device_serial=%s hw_version=%s part_number=%s\n",
+		got.DeviceSerial, got.HardwareVersion, got.PartNumber)
 	return nil
 }

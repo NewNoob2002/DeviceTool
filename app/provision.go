@@ -102,3 +102,73 @@ func (s *Service) updateProductConfigState(cfg fwup.ProductConfig) {
 	}
 	s.dirty = true
 }
+
+// IdentityProvisionResult 描述基于 DBG1 的产品产测信息写入结果。
+type IdentityProvisionResult struct {
+	Status   string // "written" | "already_provisioned_match"
+	Identity product.ProductIdentity
+}
+
+// ProvisionIdentity 通过产品实现的 IdentityProvisioner（如 ExtSpeaker DBG1 0x57/0x58）写入一次性产品信息。
+func (s *Service) ProvisionIdentity(deviceSerial, hardwareVersion, partNumber string) (IdentityProvisionResult, error) {
+	end, err := s.begin(i18nMessage("backend.busy.provision"))
+	if err != nil {
+		return IdentityProvisionResult{}, err
+	}
+	defer end()
+	if s.conn == nil {
+		return IdentityProvisionResult{}, i18nError("backend.connection.required")
+	}
+	prov, ok := s.conn.Product().(product.IdentityProvisioner)
+	if !ok {
+		return IdentityProvisionResult{}, i18nError("backend.provision.capabilityRequired")
+	}
+	if s.conn.Device().DBG1.Capabilities&prov.IdentityCapability() == 0 {
+		return IdentityProvisionResult{}, i18nError("backend.provision.speakerCapabilityRequired")
+	}
+	want := product.ProductIdentity{
+		DeviceSerial:    strings.TrimSpace(deviceSerial),
+		HardwareVersion: strings.TrimSpace(hardwareVersion),
+		PartNumber:      strings.TrimSpace(partNumber),
+	}
+	if err := prov.ValidateIdentity(want); err != nil {
+		return IdentityProvisionResult{}, err
+	}
+
+	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
+	defer cancel()
+
+	current, err := prov.GetIdentity(ctx, s.conn.RequestDBG1)
+	if err != nil {
+		return IdentityProvisionResult{}, err
+	}
+	if current.Unavailable {
+		s.updateProductIdentityState(current)
+		return IdentityProvisionResult{}, i18nError("backend.provision.fctryUnavailable")
+	}
+	if current.Provisioned {
+		if current.DeviceSerial == want.DeviceSerial && current.HardwareVersion == want.HardwareVersion &&
+			current.PartNumber == want.PartNumber {
+			s.updateProductIdentityState(current)
+			s.note("INFO", i18nMessage("backend.provision.identityAlreadyConfigured", messageArgs{"serial": current.DeviceSerial, "hardware": current.HardwareVersion, "pn": current.PartNumber}))
+			return IdentityProvisionResult{Status: "already_provisioned_match", Identity: current}, nil
+		}
+		return IdentityProvisionResult{}, i18nError("backend.provision.identityConflict", messageArgs{"serial": current.DeviceSerial, "hardware": current.HardwareVersion, "pn": current.PartNumber})
+	}
+	written, err := prov.SetIdentity(ctx, want, s.conn.RequestDBG1)
+	if err != nil {
+		return IdentityProvisionResult{}, err
+	}
+	s.updateProductIdentityState(written)
+	s.note("INFO", i18nMessage("backend.provision.identityWritten", messageArgs{"serial": written.DeviceSerial, "hardware": written.HardwareVersion, "pn": written.PartNumber}))
+	return IdentityProvisionResult{Status: "written", Identity: written}, nil
+}
+
+func (s *Service) updateProductIdentityState(id product.ProductIdentity) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	copied := id
+	s.state.ProductIdentity = &copied
+	s.state.ProductIdentityError = ""
+	s.dirty = true
+}

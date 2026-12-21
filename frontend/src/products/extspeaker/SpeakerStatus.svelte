@@ -24,6 +24,18 @@
       {/if}
     </dd>
     <dt>{$t('speakerFirmware')}</dt><dd>{telemetry.FirmwareVersion || '—'}</dd>
+    <dt>{$t('speakerPartNumber')}</dt><dd class="mono">{telemetry.ProductConfig?.Provisioned ? telemetry.ProductConfig.PartNumber : '—'}</dd>
+    <dt>{$t('speakerHardwareVersion')}</dt><dd class="mono">{telemetry.ProductConfig?.Provisioned ? telemetry.ProductConfig.HardwareVersion : '—'}</dd>
+    <dt>{$t('speakerSerial')}</dt>
+    <dd class="mono">
+      {#if telemetry.ProductConfig?.Unavailable}
+        {$t('speakerIdentUnavailable')}
+      {:else if telemetry.ProductConfig?.Provisioned}
+        {telemetry.ProductConfig.DeviceSerial}
+      {:else}
+        {$t('speakerIdentUnprovisioned')}
+      {/if}
+    </dd>
     <dt>{$t('speakerBluetoothName')}</dt><dd>{telemetry.Identity?.Name || '—'}</dd>
     <dt>{$t('speakerLocalMAC')}</dt><dd class="mono">{telemetry.Identity?.LocalMAC || '—'}</dd>
     <dt>{$t('speakerBattery')}</dt>

@@ -42,6 +42,14 @@ export interface ScanState {
   ResultCount: number;
 }
 
+export interface ProductConfig {
+  Provisioned: boolean;
+  Unavailable: boolean;
+  DeviceSerial: string;
+  HardwareVersion: string;
+  PartNumber: string;
+}
+
 export interface ExtSpeakerTelemetryView {
   Speaker: SpeakerState | null;
   Power: PowerStatus | null;
@@ -49,6 +57,7 @@ export interface ExtSpeakerTelemetryView {
   Link: BTLinkStatus | null;
   FirmwareVersion: string;
   Scan: ScanState | null;
+  ProductConfig?: ProductConfig | null;
 }
 
 export interface ScannedDevice {
@@ -96,4 +105,16 @@ export function reconnectState(link: BTLinkStatus, t: Translate): string {
 export function validMAC(value: string): boolean {
   const mac = value.trim().toUpperCase();
   return /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac) && mac !== '00:00:00:00:00:00' && mac !== 'FF:FF:FF:FF:FF:FF';
+}
+
+export function validSpeakerSerial(value: string): boolean {
+  return /^[A-Za-z0-9]{1,16}$/.test(value.trim());
+}
+
+export function validSpeakerHW(value: string): boolean {
+  return /^[A-Za-z0-9.]{1,16}$/.test(value.trim());
+}
+
+export function validSpeakerPN(value: string): boolean {
+  return /^[A-Za-z0-9.-]{1,16}$/.test(value.trim());
 }
