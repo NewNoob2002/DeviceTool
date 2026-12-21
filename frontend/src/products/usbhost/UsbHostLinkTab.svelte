@@ -48,7 +48,7 @@
 <div class="two-col">
   <section class="panel">
     <div class="panel-header">
-      <h3>{$t('debugUsbSerialDevice')}</h3>
+      <h3><Icon name="usb" size={18} />{$t('debugUsbSerialDevice')}</h3>
       <span class="badge" class:badge-ok={!!tel?.USBPort} class:badge-warn={!tel?.USBPort}>
         <Icon name={tel?.USBPort ? 'check' : 'warn'} size={14} />
         {tel?.USBPort ? $t('debugDownstreamConnected') : $t('debugNoDownstreamDevice')}
@@ -77,7 +77,7 @@
 
   <section class="panel">
     <div class="panel-header">
-      <h3>{$t('debugBaudProbe')}</h3>
+      <h3><Icon name="speed" size={18} />{$t('debugBaudProbe')}</h3>
       {#if tel?.BaudProbe}
         <span
           class="badge"
@@ -104,7 +104,7 @@
             disabled={busy || !canReprobeNow}
             title={canReprobeNow ? $t('debugReprobeTooltip') : $t('debugReprobeUnavailable')}
             onclick={reprobe}
-          >{$t('debugReprobe')}</button>
+          ><Icon name="refresh" size={15} />{$t('debugReprobe')}</button>
         {/if}
         {#if canConfig}
           {#if !confirmingSetFixed}
@@ -156,8 +156,11 @@
 {#if canDrivers}
   <section class="panel" style="margin-top: 10px;">
     <div class="panel-header">
-      <h3>{$t('debugDriverList')}</h3>
-      <button class="small-btn" onclick={loadDrivers} disabled={busy || loadingDrivers}>{loadingDrivers ? $t('debugReading') : $t('debugRefreshDrivers')}</button>
+      <h3><Icon name="grid" size={18} />{$t('debugDriverList')}</h3>
+      <button class="small-btn" onclick={loadDrivers} disabled={busy || loadingDrivers}>
+        <Icon name="refresh" size={15} />
+        {loadingDrivers ? $t('debugReading') : $t('debugRefreshDrivers')}
+      </button>
     </div>
     {#if drivers.length === 0}
       <p class="muted" style="margin-top: 8px;">{$t('debugNoDriverList')}</p>

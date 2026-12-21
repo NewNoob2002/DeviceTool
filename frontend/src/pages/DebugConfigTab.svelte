@@ -53,7 +53,7 @@
     {#snippet fields(form)}
       {@const { draft, validation, rawText, setDraft, setNumericInput } = form}
       <section class="panel cfg-group">
-        {#if editor?.groupTitle}<h4>{$t(editor.groupTitle)}</h4>{/if}
+        {#if editor?.groupTitle}<h4><Icon name="tune" size={16} />{$t(editor.groupTitle)}</h4>{/if}
         {#each entries as entry (entry.Key)}
           {@const val = draft[entry.Key] ?? entry.Current}
           {@const dirty = val !== entry.Current}

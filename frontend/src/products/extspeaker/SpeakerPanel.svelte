@@ -8,7 +8,7 @@
   import SpeakerStatus from './SpeakerStatus.svelte';
   import { speakerAudioNotice, speakerModeNotice, tones, validMAC, type ExtSpeakerTelemetryView, type ScanResults } from './types';
 
-  let { state: snapshot, busy, onerror }: PageProps = $props();
+  let { state: snapshot, busy, active = true, onerror }: PageProps = $props();
   const telemetry = $derived(snapshot.Telemetry?.Product as ExtSpeakerTelemetryView | null | undefined);
   const speaker = $derived(telemetry?.Speaker);
   const audioNotice = $derived(speakerAudioNotice(speaker));
@@ -26,7 +26,7 @@
   let confirmingPowerOff = $state(false);
 
   $effect(() => {
-    if (!canControl || normalModeBlocked || !scanning) return;
+    if (!active || !canControl || normalModeBlocked || !scanning) return;
     const timer = setInterval(() => {
       if (!disabled) void pollScan();
     }, 1000);
@@ -114,10 +114,13 @@
 
 <div class="two-col speaker-panels">
   <section class="panel">
-    <h3>{$t('speakerOverview')}</h3>
+    <h3><Icon name="speaker" size={18} />{$t('speakerOverview')}</h3>
     <SpeakerStatus {telemetry} />
     <div class="actions">
-      <button onclick={refresh} disabled={disabled || !canControl}>{$t('debugFetchTelemetry')}</button>
+      <button onclick={refresh} disabled={disabled || !canControl}>
+        <Icon name="refresh" size={16} />
+        {$t('debugFetchTelemetry')}
+      </button>
       <label class="toolbar-group">
         <input type="checkbox" checked={snapshot.Debug.TelemetryStreaming} disabled={disabled || !canControl}
           onchange={event => toggleStream(event.currentTarget)} />
@@ -127,7 +130,7 @@
   </section>
 
   <section class="panel">
-    <h3>{$t('speakerAudioControls')}</h3>
+    <h3><Icon name="tune" size={18} />{$t('speakerAudioControls')}</h3>
     {#if audioNotice}
       <p class="muted" role="status">{$t(audioNotice)}</p>
     {/if}
@@ -137,7 +140,10 @@
         <input type="range" min="0" max="100" value={volume ?? 0}
           oninput={event => { draft = event.currentTarget.valueAsNumber; }} disabled={disabled || !canVolume || normalModeBlocked} />
       </label>
-      <button class="primary" onclick={saveVolume} disabled={disabled || !canVolume || normalModeBlocked || draft === null}>{$t('speakerSaveVolume')}</button>
+      <button class="primary" onclick={saveVolume} disabled={disabled || !canVolume || normalModeBlocked || draft === null}>
+        <Icon name="save" size={16} />
+        {$t('speakerSaveVolume')}
+      </button>
     </div>
     <p>{$t('speakerTestTone')}</p>
     <div class="segmented" role="group" aria-label={$t('speakerTestTone')}>
@@ -150,14 +156,20 @@
   </section>
 
   <section class="panel full-width">
-    <h3>{$t('speakerBluetooth')}</h3>
+    <h3><Icon name="bluetooth" size={18} />{$t('speakerBluetooth')}</h3>
     <SpeakerLink link={telemetry?.Link} />
     <div class="actions">
       {#if scanning}
-        <button onclick={stopScan} disabled={disabled || !canControl || normalModeBlocked}>{$t('speakerStopScan')}</button>
-        <span role="status" class="badge badge-info"><Icon name="dot" size={14} />{$t('speakerScanning')}</span>
+        <button onclick={stopScan} disabled={disabled || !canControl || normalModeBlocked}>
+          <Icon name="close" size={16} />
+          {$t('speakerStopScan')}
+        </button>
+        <span role="status" class="badge badge-info"><Icon name="search" size={14} />{$t('speakerScanning')}</span>
       {:else}
-        <button class="primary" onclick={startScan} disabled={disabled || !canControl || normalModeBlocked}>{$t('speakerStartScan')}</button>
+        <button class="primary" onclick={startScan} disabled={disabled || !canControl || normalModeBlocked}>
+          <Icon name="search" size={16} />
+          {$t('speakerStartScan')}
+        </button>
       {/if}
       <button onclick={() => action('bt_unpair')} disabled={disabled || !canControl || normalModeBlocked || !telemetry?.Link?.HasTarget}>{$t('speakerUnpair')}</button>
     </div>
@@ -192,22 +204,34 @@
   </section>
 
   <section class="panel full-width">
-    <h3>{$t('speakerMaintenance')}</h3>
+    <h3><Icon name="shield" size={18} />{$t('speakerMaintenance')}</h3>
     <div class="actions">
       {#if snapshot.Device?.SerialNumber && !snapshot.Debug.Unlocked}
         <button onclick={() => run(async () => { await Service.UnlockDebug(snapshot.Device?.SerialNumber ?? ''); })}
-          disabled={disabled || !canControl}>{$t('debugUnlockMaintenance')}</button>
+          disabled={disabled || !canControl}>
+          <Icon name="lock_open" size={16} />
+          {$t('debugUnlockMaintenance')}
+        </button>
       {/if}
-      <button onclick={() => run(Service.DebugReboot)} disabled={disabled || !canReboot}>{$t('debugReboot')}</button>
+      <button onclick={() => run(Service.DebugReboot)} disabled={disabled || !canReboot}>
+        <Icon name="boot" size={16} />
+        {$t('debugReboot')}
+      </button>
       {#if confirmingPowerOff}
         <span class="inline-confirm">
           <span>{$t('speakerPowerConfirm')}</span>
           <button class="small-btn" onclick={() => { confirmingPowerOff = false; }}>{$t('uiCancel')}</button>
           <button class="danger small-btn" disabled={disabled || !canControl}
-            onclick={() => { confirmingPowerOff = false; void action('power_off', {}, false); }}>{$t('speakerPowerOff')}</button>
+            onclick={() => { confirmingPowerOff = false; void action('power_off', {}, false); }}>
+            <Icon name="boot" size={15} />
+            {$t('speakerPowerOff')}
+          </button>
         </span>
       {:else}
-        <button class="danger" onclick={() => { confirmingPowerOff = true; }} disabled={disabled || !canControl}>{$t('speakerPowerOff')}</button>
+        <button class="danger" onclick={() => { confirmingPowerOff = true; }} disabled={disabled || !canControl}>
+          <Icon name="boot" size={16} />
+          {$t('speakerPowerOff')}
+        </button>
       {/if}
     </div>
   </section>

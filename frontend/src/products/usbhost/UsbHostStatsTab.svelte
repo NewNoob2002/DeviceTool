@@ -3,6 +3,7 @@
   import * as Service from '../../../bindings/devicetool/app/service';
   import { decodeResetCause, formatUptime, hasFeature, hex } from '../../display';
   import { t } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { DebugTabProps } from '../../shell/pageRegistry';
   import type { UsbHostTelemetryView } from './types';
 
@@ -68,32 +69,50 @@
 
 <div class="kpi-grid-3">
   <div class="kpi-card">
-    <div class="kpi-label">{$t('debugBytesQueued')}</div>
+    <div class="kpi-head">
+      <div class="kpi-label">{$t('debugBytesQueued')}</div>
+      <Icon name="download" size={16} />
+    </div>
     <div class="kpi-value mono">{(tel?.RxToRingBytes ?? 0).toLocaleString()} <span class="subtle">B</span></div>
     <div class="kpi-sub mono">{rxRateBps.toFixed(0)} B/s</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">{$t('debugBytesForwarded')}</div>
+    <div class="kpi-head">
+      <div class="kpi-label">{$t('debugBytesForwarded')}</div>
+      <Icon name="swap" size={16} />
+    </div>
     <div class="kpi-value mono">{(tel?.TxSentBytes ?? 0).toLocaleString()} <span class="subtle">B</span></div>
     <div class="kpi-sub mono">{txRateBps.toFixed(0)} B/s</div>
   </div>
   <div class="kpi-card" class:warning={(tel?.DropBytes ?? 0) > 0}>
-    <div class="kpi-label">{$t('debugBytesDropped')}</div>
+    <div class="kpi-head">
+      <div class="kpi-label">{$t('debugBytesDropped')}</div>
+      <Icon name={(tel?.DropBytes ?? 0) > 0 ? 'warn' : 'check'} size={16} />
+    </div>
     <div class="kpi-value mono">{(tel?.DropBytes ?? 0).toLocaleString()} <span class="subtle">B</span></div>
     <div class="kpi-sub">{(tel?.DropBytes ?? 0) > 0 ? $t('debugDropsPresent') : $t('debugStatsNormal')}</div>
   </div>
   <div class="kpi-card" class:alert={(tel?.OverflowCount ?? 0) > 0}>
-    <div class="kpi-label">{$t('debugBufferOverflow')}</div>
+    <div class="kpi-head">
+      <div class="kpi-label">{$t('debugBufferOverflow')}</div>
+      <Icon name={(tel?.OverflowCount ?? 0) > 0 ? 'error' : 'check'} size={16} />
+    </div>
     <div class="kpi-value mono">{(tel?.OverflowCount ?? 0).toLocaleString()}</div>
     <div class="kpi-sub">{(tel?.OverflowCount ?? 0) > 0 ? $t('debugOverflowWarning') : $t('debugNoOverflow')}</div>
   </div>
   <div class="kpi-card" class:warning={(tel?.USBErrors ?? 0) > 0}>
-    <div class="kpi-label">{$t('debugUsbErrors')}</div>
+    <div class="kpi-head">
+      <div class="kpi-label">{$t('debugUsbErrors')}</div>
+      <Icon name={(tel?.USBErrors ?? 0) > 0 ? 'warn' : 'usb'} size={16} />
+    </div>
     <div class="kpi-value mono">{(tel?.USBErrors ?? 0).toLocaleString()}</div>
     <div class="kpi-sub">{$t('debugUsbErrorKinds')}</div>
   </div>
   <div class="kpi-card" class:warning={dbg.FirmwareEventsDroppedSinceConnect > 0}>
-    <div class="kpi-label">{$t('debugFirmwareDropsTlv')}</div>
+    <div class="kpi-head">
+      <div class="kpi-label">{$t('debugFirmwareDropsTlv')}</div>
+      <Icon name={dbg.FirmwareEventsDroppedSinceConnect > 0 ? 'warn' : 'logs'} size={16} />
+    </div>
     <div class="kpi-value mono">{dbg.HasFirmwareDropped ? dbg.FirmwareEventsDroppedSinceConnect.toLocaleString() : '—'}</div>
     <div class="kpi-sub">{$t('debugFirmwareDropsTotal', { count: dbg.HasFirmwareDropped ? dbg.FirmwareEventsDropped.toLocaleString() : '—' })}</div>
   </div>
@@ -101,7 +120,7 @@
 
 <section class="panel">
   <div class="panel-header">
-    <h3>{$t('debugSystemRuntime')}</h3>
+    <h3><Icon name="heart" size={18} />{$t('debugSystemRuntime')}</h3>
     {#if canClearStats}
       {#if !confirmingClearStats}
         <button
@@ -110,6 +129,7 @@
           title={!effectivelyUnlocked ? $t('debugClearStatsRequiresUnlock') : $t('debugClearStatsTooltip')}
           onclick={() => { confirmingClearStats = true; }}
         >
+          <Icon name="trash" size={15} />
           {$t('debugClearStats')}
         </button>
       {:else}
@@ -142,7 +162,7 @@
 
 <section class="panel">
   <div class="panel-header">
-    <h3>{$t('debugForwardingTrend')}</h3>
+    <h3><Icon name="chart" size={18} />{$t('debugForwardingTrend')}</h3>
     <span class="subtle mono">{$t('debugForwardingLegend')}</span>
   </div>
   <div class="sparkline-wrap">

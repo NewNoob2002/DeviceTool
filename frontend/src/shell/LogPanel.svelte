@@ -35,6 +35,23 @@
   let keyword = $state('');
   let minLevel = $state<'ALL' | 'WARN' | 'ERROR'>('ALL');
   let terminal = $state<HTMLDivElement>();
+  let closing = $state(false);
+  let wasOpen = false;
+
+  $effect(() => {
+    if (open) {
+      wasOpen = true;
+      closing = false;
+      return;
+    }
+    if (!wasOpen) return;
+    wasOpen = false;
+    closing = true;
+    const timer = window.setTimeout(() => { closing = false; }, 240);
+    return () => window.clearTimeout(timer);
+  });
+
+  const renderEntries = $derived(open || closing);
 
   const base = $derived(frozen ?? entries);
   const logStatus = $derived(frozen ? 'logPaused' : supported ? 'logReceiving' : 'logTool');
@@ -53,6 +70,7 @@
   });
   const query = $derived(keyword.trim().toLowerCase());
   const visible = $derived.by(() => {
+    if (!renderEntries) return [];
     const level = minLevel;
     const q = query;
     if (level === 'ALL' && !q) return base;
@@ -107,10 +125,16 @@
     {/if}
   </div>
   <div class="log-actions">
-    <button onclick={pauseOrResume} aria-pressed={!!frozen}>{$t(frozen ? 'logResume' : 'logPause')}</button>
-    <button onclick={onclear} disabled={entries.length === 0} title={entries.length === 0 ? $t('logNoClear') : undefined}>{$t('logClear')}</button>
+    <button onclick={pauseOrResume} aria-pressed={!!frozen}>
+      <Icon name={frozen ? 'play' : 'pause'} size={15} />
+      {$t(frozen ? 'logResume' : 'logPause')}
+    </button>
+    <button onclick={onclear} disabled={entries.length === 0} title={entries.length === 0 ? $t('logNoClear') : undefined}>
+      <Icon name="trash" size={15} />
+      {$t('logClear')}
+    </button>
     <button onclick={onexport} disabled={exporting || entries.length === 0} title={entries.length === 0 ? $t('logNoExport') : undefined}>
-      <Icon name="download" size={16} />
+      <Icon name="download" size={15} />
       {$t(exporting ? 'logExporting' : 'logExport')}
     </button>
   </div>

@@ -65,7 +65,7 @@
   <section class="panel"><p class="muted">{$t('slotsConnectDevice')}</p></section>
 {:else if device.Mode !== 'boot'}
   <section class="panel placeholder">
-    <h3>{$t('slotsRequiresBoot')}</h3>
+    <h3><Icon name="boot" size={18} />{$t('slotsRequiresBoot')}</h3>
     <p class="muted">{$t('slotsBootValidation')}</p>
     <div class="actions">
       <button
@@ -73,7 +73,7 @@
         disabled={busy || !device.CanReboot || !device.SerialNumber}
         title={!device.CanReboot ? $t('slotsRebootUnsupported') : !device.SerialNumber ? $t('slotsSerialRequired') : undefined}
         onclick={ontoBootAndRead}
-      >{$t('slotsEnterBootAndRead')}</button>
+      ><Icon name="boot" size={16} />{$t('slotsEnterBootAndRead')}</button>
     </div>
     {#if !device.CanReboot || !device.SerialNumber}
       <p class="inline-warning warn">{device.CanReboot ? $t('slotsManualBootWithoutSerial') : $t('slotsManualBootWithoutReboot')}</p>
@@ -81,14 +81,14 @@
   </section>
 {:else if !supported}
   <section class="panel error-panel">
-    <h3>{$t('slotsUnsupported')}</h3>
+    <h3><Icon name="error" size={18} />{$t('slotsUnsupported')}</h3>
     <p>{$t('slotsCapabilityMissing')} <code>0x40</code></p>
   </section>
 {:else}
   <div class="panel">
     <div class="panel-header">
       <div>
-        <h3>{$t('slotsValidationTitle')}</h3>
+        <h3><Icon name="layers" size={18} />{$t('slotsValidationTitle')}</h3>
         <p class="subtle">
           {#if loading}
             {$t('slotsValidationInProgress')}
@@ -103,7 +103,10 @@
         {#if slots?.HashMatch}
           <span class="badge badge-ok"><Icon name="check" size={14} />{$t('slotsHashesMatch')}</span>
         {/if}
-        <button class="primary" onclick={onrefresh} disabled={busy || loading}>{loading ? $t('slotsChecking') : $t('slotsRefresh')}</button>
+        <button class="primary" onclick={onrefresh} disabled={busy || loading}>
+          <Icon name="refresh" size={16} />
+          {loading ? $t('slotsChecking') : $t('slotsRefresh')}
+        </button>
       </div>
     </div>
 
@@ -146,7 +149,7 @@
         <section class="panel">
           <div class="panel-header">
             <div>
-              <h3>{item.title}</h3>
+              <h3><Icon name="layers" size={18} />{item.title}</h3>
               <span class="subtle mono">{item.addr}</span>
             </div>
             <span class="badge" class:badge-ok={s.State === 1} class:badge-warn={s.State === 0}>

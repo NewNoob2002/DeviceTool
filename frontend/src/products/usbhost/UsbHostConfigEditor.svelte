@@ -84,10 +84,10 @@
   }
 
   const usbHostGroups = [
-    { titleKey: 'debugUsbSerialSettings', keys: [1, 2, 3, 4, 5, 6, 7] },
-    { titleKey: 'debugDriverPortSettings', keys: [8, 9] },
-    { titleKey: 'debugUartSettings', keys: [10] },
-    { titleKey: 'debugMonitorLogSettings', keys: [11, 12] },
+    { titleKey: 'debugUsbSerialSettings', icon: 'usb', keys: [1, 2, 3, 4, 5, 6, 7] },
+    { titleKey: 'debugDriverPortSettings', icon: 'grid', keys: [8, 9] },
+    { titleKey: 'debugUartSettings', icon: 'cable', keys: [10] },
+    { titleKey: 'debugMonitorLogSettings', icon: 'logs', keys: [11, 12] },
   ] as const;
 </script>
 
@@ -135,7 +135,7 @@
     {@const { draft, rawText, validation, setDraft, setNumericInput } = form}
     {#each usbHostGroups as grp (grp.titleKey)}
       <section class="panel cfg-group">
-        <h4>{$t(grp.titleKey)}</h4>
+        <h4><Icon name={grp.icon} size={16} />{$t(grp.titleKey)}</h4>
         {#each grp.keys as k (k)}
           {@const entry = byKey[k]}
           {#if entry}
