@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import type { LogEntry, State } from '../../bindings/devicetool/app/models';
   import { formatUptime } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let {
     state: snapshot,
     logs: entries,
     dropped,
     exporting,
+    active = true,
     onclearLogs: onclear,
     onexportLogs: onexport,
   }: {
@@ -16,6 +17,7 @@
     logs: LogEntry[];
     dropped: number;
     exporting: boolean;
+    active?: boolean;
     onclearLogs: () => void;
     onexportLogs: () => void;
   } = $props();
@@ -28,22 +30,38 @@
   let sourceFilter = $state<'all' | 'device' | 'tool'>('all');
   let frozen = $state<LogEntry[] | null>(null);
   let frozenAt = $state(0);
-  let terminal: HTMLDivElement;
+  let terminal = $state<HTMLDivElement>();
 
   const baseEntries = $derived(frozen ?? entries);
   const pending = $derived(frozen ? Math.max(0, (entries.at(-1)?.Sequence ?? 0) - frozenAt) : 0);
+  const entryText = $derived.by(() => {
+    const translate = $t;
+    const cache = new WeakMap<LogEntry, string>();
+    return (entry: LogEntry) => {
+      let text = cache.get(entry);
+      if (text === undefined) {
+        text = translateMessage(entry.Text, translate);
+        cache.set(entry, text);
+      }
+      return text;
+    };
+  });
+  const allLevelsEnabled = $derived(allLevels.every(lvl => activeLevels[lvl]));
   const filtered = $derived.by(() => {
     const q = keyword.trim().toLowerCase();
+    if (allLevelsEnabled && sourceFilter === 'all' && !q) return baseEntries;
+    const text = q ? entryText : undefined;
     return baseEntries.filter(entry => {
       if (activeLevels[entry.Level] === false) return false;
       if (sourceFilter === 'device' && entry.Source === 'DeviceTool') return false;
       if (sourceFilter === 'tool' && entry.Source !== 'DeviceTool') return false;
-      if (q && !entry.Text.toLowerCase().includes(q) && !entry.Source.toLowerCase().includes(q)) {
-        return translateMessage(entry.Text, $t).toLowerCase().includes(q);
+      if (text && !entry.Source.toLowerCase().includes(q) && !text(entry).toLowerCase().includes(q)) {
+        return false;
       }
       return true;
     });
   });
+  const lastVisible = $derived(filtered.at(-1)?.Sequence);
 
   function toggleLevel(lvl: string) {
     activeLevels = { ...activeLevels, [lvl]: !activeLevels[lvl] };
@@ -59,10 +77,10 @@
   }
 
   $effect(() => {
-    const seq = filtered.at(-1)?.Sequence;
-    if (seq !== undefined && !frozen && terminal) {
-      void tick().then(() => { terminal.scrollTop = terminal.scrollHeight; });
-    }
+    if (!active || frozen || lastVisible === undefined || !terminal) return;
+    const region = terminal;
+    const frame = requestAnimationFrame(() => { region.scrollTop = region.scrollHeight; });
+    return () => cancelAnimationFrame(frame);
   });
 </script>
 
@@ -86,6 +104,7 @@
         class:badge-warn={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0}
         title={$t('debugLogFirmwareDroppedTooltip')}
       >
+        <Icon name={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0 ? 'warn' : 'dot'} size={14} />
         {$t('debugFirmwareDrops', { count: snapshot.Debug.HasFirmwareDropped ? snapshot.Debug.FirmwareEventsDroppedSinceConnect : '—' })}
         {#if snapshot.Debug.HasFirmwareDropped}<small class="muted">{$t('debugFirmwareDropsTotal', { count: snapshot.Debug.FirmwareEventsDropped })}</small>{/if}
       </span>
@@ -109,10 +128,15 @@
     </div>
     <div class="toolbar-group">
       <button onclick={pauseOrResume} aria-pressed={!!frozen}>
+        <Icon name={frozen ? 'play' : 'pause'} size={15} />
         {frozen ? $t('debugLogResume', { count: pending }) : $t('debugLogPause')}
       </button>
-      <button onclick={onclear} disabled={entries.length === 0} title={entries.length === 0 ? $t('debugLogNothingToClear') : undefined}>{$t('debugLogClearView')}</button>
+      <button onclick={onclear} disabled={entries.length === 0} title={entries.length === 0 ? $t('debugLogNothingToClear') : undefined}>
+        <Icon name="trash" size={15} />
+        {$t('debugLogClearView')}
+      </button>
       <button onclick={onexport} disabled={exporting || entries.length === 0} title={entries.length === 0 ? $t('debugLogNothingToExport') : undefined}>
+        <Icon name="download" size={15} />
         {exporting ? $t('debugLogExporting') : $t('debugLogExport')}
       </button>
     </div>
@@ -133,7 +157,7 @@
           <span class:error={entry.Level === 'ERROR' || entry.Level === 'ASSERT'} class:warn={entry.Level === 'WARN'}>[{entry.Level}]</span>
           <span>{entry.Source}</span>
         </div>
-        <div class="log-text">{translateMessage(entry.Text, $t)}</div>
+        <div class="log-text">{entryText(entry)}</div>
       </article>
     {/each}
   </div>

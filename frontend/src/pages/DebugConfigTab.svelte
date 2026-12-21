@@ -3,6 +3,7 @@
   import type { ConfigWriteResult } from '../../bindings/devicetool/app/models';
   import { configUnitText, isNumericConfigInput, type ConfigEntryMeta } from '../configValidation';
   import { t, type Translate } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
   import { getConfigEditor, type ConfigEditorProps, type DebugTabProps } from '../shell/pageRegistry';
   import DebugConfigForm from './DebugConfigForm.svelte';
 
@@ -52,7 +53,7 @@
     {#snippet fields(form)}
       {@const { draft, validation, rawText, setDraft, setNumericInput } = form}
       <section class="panel cfg-group">
-        {#if editor?.groupTitle}<h4>{$t(editor.groupTitle)}</h4>{/if}
+        {#if editor?.groupTitle}<h4><Icon name="tune" size={16} />{$t(editor.groupTitle)}</h4>{/if}
         {#each entries as entry (entry.Key)}
           {@const val = draft[entry.Key] ?? entry.Current}
           {@const dirty = val !== entry.Current}
@@ -105,7 +106,12 @@
               {/if}
             </div>
             <div>
-              {#if badge}<span class="badge" class:badge-warn={badge.warn}>{badge.text}</span>{/if}
+              {#if badge}
+                <span class="badge" class:badge-warn={badge.warn}>
+                  <Icon name={badge.warn ? 'warn' : 'dot'} size={14} />
+                  {badge.text}
+                </span>
+              {/if}
             </div>
           </div>
         {/each}

@@ -3,6 +3,7 @@
   import type { RegisterReadResult } from '../../../bindings/devicetool/app/models';
   import { hasFeature, hex } from '../../display';
   import { t } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { DebugTabProps } from '../../shell/pageRegistry';
 
   let { state: snapshot, busy, onaction }: Pick<DebugTabProps, 'state' | 'busy' | 'onaction'> = $props();
@@ -15,8 +16,9 @@
 
 <section class="panel">
   <div class="panel-header">
-    <h3>{$t('speakerChargerRegisters')}</h3>
+    <h3><Icon name="grid" size={18} />{$t('speakerChargerRegisters')}</h3>
     <button class="primary" onclick={read} disabled={busy || !hasFeature(snapshot.Device, 'registers')}>
+      <Icon name="refresh" size={16} />
       {$t('debugRegisterRead')}
     </button>
   </div>

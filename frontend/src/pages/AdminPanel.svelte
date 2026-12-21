@@ -2,6 +2,7 @@
   import type { State } from '../../bindings/devicetool/app/models';
   import { hasFeature } from '../display';
   import { t } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let {
     state: snapshot,
@@ -51,7 +52,7 @@
   <section class="panel"><p class="muted">{$t('adminConnectDevice')}</p></section>
 {:else if device.Mode !== 'boot'}
   <section class="panel placeholder">
-    <h3>{$t('adminBootOnly')}</h3>
+    <h3><Icon name="boot" size={18} />{$t('adminBootOnly')}</h3>
     <p class="muted">{$t('adminBootFunction')}</p>
     <div class="actions">
       <button
@@ -59,16 +60,17 @@
         disabled={busy || !device.CanReboot || !device.SerialNumber}
         title={!device.CanReboot ? $t('adminRebootUnsupported') : !device.SerialNumber ? $t('adminManualBoot') : undefined}
         onclick={ontoBoot}
-      >{$t('adminEnterBoot')}</button>
+      ><Icon name="boot" size={16} />{$t('adminEnterBoot')}</button>
     </div>
   </section>
 {:else if !supported}
   <section class="panel warn-panel">
-    <h3>{$t('adminFirmwareUnsupported')}</h3>
+    <h3><Icon name="warn" size={18} />{$t('adminFirmwareUnsupported')}</h3>
     <p>{$t('adminRequiresPublicKey')} <code>HC32_ADMIN_PUBLIC_KEY</code> {$t('adminRequiresTRNG')}</p>
   </section>
 {:else}
   <div class="notice" class:ok-panel={admin.Authenticated} class:warn-panel={!admin.Authenticated}>
+    <Icon name={admin.Authenticated ? 'lock_open' : 'lock'} size={20} />
     <span>
       {#if admin.Authenticated}
         <strong>{$t('adminAuthenticatedTitle')}</strong> {$t('adminSessionExpiration')}
@@ -77,14 +79,18 @@
       {/if}
     </span>
     <span class="badge" class:badge-ok={admin.Authenticated} class:badge-warn={!admin.Authenticated}>
+      <Icon name={admin.Authenticated ? 'lock_open' : 'lock'} size={14} />
       {admin.Authenticated ? $t('adminAuthorized') : $t('adminUnauthorized')}
     </span>
   </div>
 
   <section class="panel">
     <div class="panel-header">
-      <h3>{$t('adminChallengeStep')}</h3>
-      <button class="primary" onclick={onchallenge} disabled={busy}>{$t('adminRequestChallenge')}</button>
+      <h3><Icon name="key" size={18} />{$t('adminChallengeStep')}</h3>
+      <button class="primary" onclick={onchallenge} disabled={busy}>
+        <Icon name="key" size={16} />
+        {$t('adminRequestChallenge')}
+      </button>
     </div>
     <p class="subtle" style="margin-top: 6px;">
       {$t('adminChallengeSingleUse')}
@@ -94,7 +100,10 @@
       <div style="margin-top: 10px;">
         <div class="panel-header">
           <span class="field-label">{$t('adminChallengeHex')}</span>
-          <button class="small-btn" onclick={copyChallenge}>{copied ? $t('adminChallengeCopied') : $t('adminCopyChallenge')}</button>
+          <button class="small-btn" onclick={copyChallenge}>
+            <Icon name={copied ? 'check' : 'copy'} size={15} />
+            {copied ? $t('adminChallengeCopied') : $t('adminCopyChallenge')}
+          </button>
         </div>
         <div class="code-box">{admin.ChallengeHex}</div>
       </div>
@@ -104,18 +113,27 @@
 
     <div class="actions" style="margin-top: 12px;">
       <div class="segmented" role="tablist" aria-label={$t('adminSignatureMethod')}>
-        <button role="tab" aria-selected={authMode === 'key'} class:active={authMode === 'key'} onclick={() => { authMode = 'key'; }}>{$t('adminLocalKeyTab')}</button>
-        <button role="tab" aria-selected={authMode === 'signature'} class:active={authMode === 'signature'} onclick={() => { authMode = 'signature'; }}>{$t('adminExternalSignatureTab')}</button>
+        <button role="tab" aria-selected={authMode === 'key'} class:active={authMode === 'key'} onclick={() => { authMode = 'key'; }}>
+          <Icon name="key" size={15} />
+          {$t('adminLocalKeyTab')}
+        </button>
+        <button role="tab" aria-selected={authMode === 'signature'} class:active={authMode === 'signature'} onclick={() => { authMode = 'signature'; }}>
+          <Icon name="file" size={15} />
+          {$t('adminExternalSignatureTab')}
+        </button>
       </div>
     </div>
 
     {#if authMode === 'key'}
-      <div class="panel" style="margin-top: 10px; background: var(--bg-elevated);">
+      <div class="panel" style="margin-top: 10px; background: var(--md-sys-color-surface-container);">
         <p class="subtle">
           {$t('adminSigningInMemory')} <code>SHA-256("HC32-FWUP-ADMIN-V1" || challenge)</code>{$t('adminKeyHandling')}
         </p>
         <div class="actions">
-          <button class="small-btn" onclick={onchooseKey} disabled={busy}>{$t('adminChooseKey')}</button>
+          <button class="small-btn" onclick={onchooseKey} disabled={busy}>
+            <Icon name="folder" size={15} />
+            {$t('adminChooseKey')}
+          </button>
           {#if admin.KeyFileName}
             <span class="badge badge-info">{$t('adminKeyFingerprint', { name: admin.KeyFileName, fingerprint: admin.KeyFingerprint })}</span>
             <button class="small-btn" onclick={onclearKey} disabled={busy}>{$t('adminUnloadKey')}</button>
@@ -157,8 +175,8 @@
 
   <section class="panel" class:error-panel={admin.Authenticated}>
     <div class="panel-header">
-      <h3>{$t('adminEraseStep')}</h3>
-      <span class="badge badge-err">{$t('adminIrreversible')}</span>
+      <h3><Icon name="trash" size={18} />{$t('adminEraseStep')}</h3>
+      <span class="badge badge-err"><Icon name="error" size={14} />{$t('adminIrreversible')}</span>
     </div>
     <p style="margin-top: 8px;">
       {$t('adminEraseOrder')} <strong>Secondary → Scratch → Primary → product_kv</strong>{$t('adminEraseReboot')} <strong>{$t('adminErasePreservedConfig')}</strong>{$t('adminEraseResult')}
@@ -181,7 +199,7 @@
         disabled={busy || !admin.Authenticated || confirmSerial.trim() !== expectedSerial}
         title={!admin.Authenticated ? $t('adminEraseAuthRequired') : confirmSerial.trim() !== expectedSerial ? $t('adminEraseSerialRequired', { serial: expectedSerial }) : undefined}
         onclick={() => { onerase(confirmSerial.trim()); confirmSerial = ''; }}
-      >{$t('adminConfirmErase')}</button>
+      ><Icon name="trash" size={16} />{$t('adminConfirmErase')}</button>
     </div>
   </section>
 {/if}

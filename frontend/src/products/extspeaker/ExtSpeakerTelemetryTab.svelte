@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatUptime, hex } from '../../display';
   import { t } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { DebugTabProps } from '../../shell/pageRegistry';
   import SpeakerLink from './SpeakerLink.svelte';
   import SpeakerStatus from './SpeakerStatus.svelte';
@@ -13,7 +14,7 @@
 
 <div class="two-col">
   <section class="panel">
-    <h3>{$t('speakerOverview')}</h3>
+    <h3><Icon name="speaker" size={18} />{$t('speakerOverview')}</h3>
     <SpeakerStatus {telemetry} />
     {#if telemetry?.Speaker}
       <dl>
@@ -23,7 +24,7 @@
     {/if}
   </section>
   <section class="panel">
-    <h3>{$t('speakerBluetooth')}</h3>
+    <h3><Icon name="bluetooth" size={18} />{$t('speakerBluetooth')}</h3>
     <SpeakerLink link={telemetry?.Link} />
     {#if telemetry?.Scan}
       <dl>
@@ -32,7 +33,7 @@
     {/if}
   </section>
   <section class="panel full-width">
-    <h3>{$t('debugSystemHealth')}</h3>
+    <h3><Icon name="heart" size={18} />{$t('debugSystemHealth')}</h3>
     <dl>
       <dt>{$t('debugUptimeTlv')}</dt><dd>{state.Debug.HasDeviceUptime ? formatUptime(state.Debug.DeviceUptimeMs) : '—'}</dd>
       <dt>{$t('debugLoopCount')}</dt><dd>{common?.HasLoopCount ? common.LoopCount.toLocaleString() : '—'}</dd>

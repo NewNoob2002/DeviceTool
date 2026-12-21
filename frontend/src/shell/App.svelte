@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { Events } from '@wailsio/runtime';
   import { DevicetoolChanged, SerialBaudProbe } from '../../bindings/events';
   import * as Service from '../../bindings/devicetool/app/service';
@@ -10,6 +10,7 @@
   import BaudProbePanel from './BaudProbePanel.svelte';
   import DebugPanel from '../pages/DebugPanel.svelte';
   import DeviceInfo from '../pages/DeviceInfo.svelte';
+  import Icon from './Icon.svelte';
   import LogPanel from './LogPanel.svelte';
   import ProvisionPanel from '../pages/ProvisionPanel.svelte';
   import SlotInfoPanel from '../pages/SlotInfoPanel.svelte';
@@ -78,6 +79,9 @@
   let mounted = false;
   let bodyScroll = $state<HTMLDivElement>();
   let logToggle: HTMLButtonElement;
+  let confirmDialog = $state<HTMLDialogElement>();
+  let visitedForKey = $state('');
+  let visitedPages = $state<Record<string, boolean>>({});
 
   const device = $derived(snapshot.Device);
   const filteredDevices = $derived(
@@ -87,10 +91,23 @@
   const busy = $derived(acting || !!snapshot.Busy);
   const blocked = $derived(['unknown', 'pending', 'submitted'].includes(snapshot.Upgrade.Status));
   const appLogs = $derived(snapshot.LogStreaming && !snapshot.ReceiveError);
-  const showPages = $derived(resolvePages(device?.Candidate.Product, device?.Features));
+  const pageSignature = $derived.by(() => {
+    const product = device?.Candidate.Product ?? '';
+    const features = device?.Features;
+    if (!features?.length) return product;
+    return `${product}|${features.map(f => f.page).join(',')}`;
+  });
+  const showPages = $derived.by(() => {
+    void pageSignature;
+    return resolvePages(
+      untrack(() => device?.Candidate.Product),
+      untrack(() => device?.Features),
+    );
+  });
   const upgradeTransport = $derived(products.get(snapshot.Upgrade.Product)?.transport ?? device?.Descriptor.transport);
   const tab = $derived(showPages.find(item => item.id === page) ?? showPages[0]);
   const tabID = $derived(tab.id);
+  const deviceKey = $derived(device?.Key ?? '');
   const sessionStatus = $derived(snapshot.Busy ? 'busy' : device?.Mode ?? 'offline');
   const probingKey = $derived(baudProbe?.key);
   const effectiveTheme = $derived<'dark' | 'light'>(
@@ -104,16 +121,39 @@
   });
 
   $effect(() => {
+    if (!confirmDialog) return;
+    if (confirmingTopSwitch && !confirmDialog.open) {
+      confirmDialog.showModal();
+      confirmDialog.querySelector<HTMLButtonElement>('.dialog-cancel')?.focus();
+    } else if (!confirmingTopSwitch && confirmDialog.open) {
+      confirmDialog.close();
+    }
+  });
+
+  $effect(() => {
     document.documentElement.lang = $locale;
     document.title = $t('shellTitle');
     void Service.SetLocale($locale).catch(reason => { error = failure(reason); });
   });
 
-  // 切换主功能页签时将内容区滚动条复位到顶部，避免沿用上一页的滚动位置。
+  // 切换主功能页签时将内容区滚动条复位到顶部，并记录已访问页以便保活切换。
   $effect(() => {
-    void tabID;
-    if (bodyScroll) bodyScroll.scrollTop = 0;
+    const currentTab = tabID;
+    const key = deviceKey;
+    if (bodyScroll && bodyScroll.scrollTop > 0) bodyScroll.scrollTop = 0;
+    untrack(() => {
+      if (key !== visitedForKey) {
+        visitedForKey = key;
+        visitedPages = { [currentTab]: true };
+      } else if (!visitedPages[currentTab]) {
+        visitedPages = { ...visitedPages, [currentTab]: true };
+      }
+    });
   });
+
+  function isPageMounted(id: string): boolean {
+    return tabID === id || (visitedForKey === deviceKey && !!visitedPages[id]);
+  }
 
   function reportRefreshError(reason: unknown) {
     if (mounted) error = failure(reason);
@@ -350,7 +390,7 @@
 
 <header class="topbar">
   <div class="identity">
-    <span class="brand-mark" aria-hidden="true">DT</span>
+    <span class="brand-mark" aria-hidden="true"><Icon name="memory" size={18} /></span>
     <strong>DeviceTool</strong>
     <span class="top-divider"></span>
     <span class="muted">{$t('shellBrand')}</span>
@@ -363,6 +403,7 @@
       {:else if device}
         <span class="badge">{device.ProductName}</span>
         <span class="badge status-indicator" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
+          <Icon name={device.Mode === 'app' ? 'check' : device.Mode === 'boot' ? 'boot' : 'dot'} size={14} />
           {modeName(device.Mode, $t)}
         </span>
         <span class="mono">{device.SerialNumber || device.Candidate.Port || device.Candidate.Name}</span>
@@ -375,35 +416,31 @@
 
   <div class="top-controls">
     {#if device && device.CanReboot && device.SerialNumber}
-      {#if !confirmingTopSwitch}
-        <button class="small-btn" disabled={busy} onclick={() => { confirmingTopSwitch = true; }}>
-          {$t(device.Mode === 'app' ? 'shellEnterBoot' : 'shellToApp')}
-        </button>
-      {:else}
-        <span class="inline-confirm">
-          <span>{$t('shellConfirmMode', { mode: modeName(nextQuickMode, $t) })}</span>
-          <button class="small-btn" onclick={() => { confirmingTopSwitch = false; }}>{$t('uiCancel')}</button>
-          <button
-            class="primary small-btn"
-            disabled={busy}
-            onclick={() => { confirmingTopSwitch = false; void perform(() => Service.SwitchMode(nextQuickMode)); }}
-          >{$t('uiConfirm')}</button>
-        </span>
-      {/if}
+      <button class="small-btn" disabled={busy} onclick={() => { confirmingTopSwitch = true; }}>
+        <Icon name="boot" size={16} />
+        {$t(device.Mode === 'app' ? 'shellEnterBoot' : 'shellToApp')}
+      </button>
     {/if}
     <button
       type="button"
-      class="small-btn"
+      class="icon-btn"
+      class:selected={logsOpen}
       bind:this={logToggle}
       onclick={toggleLogs}
       aria-expanded={logsOpen}
       aria-controls="log-panel"
+      aria-label={$t(logsOpen ? 'shellHideLogRail' : 'shellShowLogRail')}
       title={$t(logsOpen ? 'shellHideLogRail' : 'shellShowLogRail')}
     >
-      {$t(logsOpen ? 'shellHideLogs' : 'shellShowLogs')}
+      <Icon name="logs" />
     </button>
-    <button class="small-btn" onclick={cycleTheme} title={$t('shellChangeTheme')}>
-      {themeLabel(themePref)}
+    <button
+      class="icon-btn"
+      onclick={cycleTheme}
+      aria-label={$t('shellChangeTheme')}
+      title={`${themeLabel(themePref)} · ${$t('shellChangeTheme')}`}
+    >
+      <Icon name={effectiveTheme === 'dark' ? 'light' : 'dark'} />
     </button>
     <select class="small-btn" aria-label={$t('shellLanguage')} value={$locale}
       onchange={event => setLocale(event.currentTarget.value === 'en' ? 'en' : 'zh-CN')}>
@@ -417,7 +454,16 @@
   <aside class="devices" aria-label={$t('shellDevices')}>
     <div class="rail-header">
       <h2>{$t('shellDevices')}</h2>
-      <button onclick={scan} disabled={scanning || busy} title={$t('shellScanHint')}>{$t(scanning ? 'shellScanning' : 'shellScan')}</button>
+      <button
+        class="icon-btn"
+        onclick={scan}
+        disabled={scanning || busy}
+        title={$t('shellScanHint')}
+        aria-label={$t(scanning ? 'shellScanning' : 'shellScan')}
+        aria-busy={scanning}
+      >
+        <Icon name="refresh" />
+      </button>
     </div>
     <div class="rail-filter" role="group" aria-label={$t('shellFilter')}>
       <button class:active={filterKind === 'all'} aria-pressed={filterKind === 'all'} onclick={() => { filterKind = 'all'; }}>{$t('shellAllCount', { count: devices.length })}</button>
@@ -441,11 +487,18 @@
           onclick={() => { selectedKey = item.Key; baud = 0; }}
         >
           <span class="device-label">
-            <strong>{productID ? (active ? device?.ProductName : products.get(productID)?.name) ?? productID : item.Port ? $t('shellSerial') : 'USB'}</strong>
+            <strong>
+              <Icon name={item.Port ? 'cable' : 'usb'} size={18} />
+              {productID ? (active ? device?.ProductName : products.get(productID)?.name) ?? productID : item.Port ? $t('shellSerial') : 'USB'}
+            </strong>
             {#if probingKey === item.Key}
-              <span class="badge badge-info status-indicator">{$t('shellMatchingBaud')}</span>
+              <span class="badge badge-info status-indicator">
+                <Icon name="dot" size={14} />
+                {$t('shellMatchingBaud')}
+              </span>
             {:else}
               <span class="badge" class:app-mode={mode === 'app'} class:boot-mode={mode === 'boot'}>
+                <Icon name={mode === 'app' ? 'check' : mode === 'boot' ? 'boot' : 'dot'} size={14} />
                 {!active && item.Port ? $t('shellAwaitingProbe') : modeName(mode, $t)}
               </span>
             {/if}
@@ -465,16 +518,25 @@
         <input id="baud" class="mono" type="number" min="0" max="2147483647" step="1" bind:value={baud} disabled={busy} />
       {/if}
       {#if device}
-        <button onclick={() => perform(Service.Disconnect)} disabled={busy}>{$t('shellDisconnect')}</button>
+        <button onclick={() => perform(Service.Disconnect)} disabled={busy}>
+          <Icon name="close" size={16} />
+          {$t('shellDisconnect')}
+        </button>
       {:else}
         <button
           class="primary"
           onclick={() => connect(false)}
           disabled={!selected || busy || scanning || (!!selected.Port && (!Number.isInteger(baud) || (baud ?? 0) < 0 || (baud ?? 0) > 2147483647))}
           title={!selected ? $t('shellChooseTarget') : (selected.Port && (!Number.isInteger(baud) || (baud ?? 0) < 0 || (baud ?? 0) > 2147483647)) ? $t('shellInvalidBaud') : undefined}
-        >{$t('shellConnect')}</button>
+        >
+          <Icon name="link" size={16} />
+          {$t('shellConnect')}
+        </button>
         {#if selected?.Port}
-          <button onclick={() => connect(true)} disabled={busy || scanning}>{$t('shellCaptureBoot')}</button>
+          <button onclick={() => connect(true)} disabled={busy || scanning}>
+            <Icon name="boot" size={16} />
+            {$t('shellCaptureBoot')}
+          </button>
         {/if}
         <p class="rail-hint">{$t(selected?.Port ? 'shellBootHelp' : 'shellSelectHelp')}</p>
       {/if}
@@ -496,7 +558,8 @@
             if (item.id !== 'debug') debugInitialSubtab = '';
           }}
         >
-          {$t(item.title)}{#if modeGated}<span class="tab-mark" title={$t('shellRequiresMode')}>↔</span>{/if}
+          {#if item.icon}<Icon name={item.icon} size={16} />{/if}
+          {$t(item.title)}{#if modeGated}<span class="tab-mark" title={$t('shellRequiresMode')}><Icon name="swap" size={16} /></span>{/if}
         </button>
       {/each}
     </nav>
@@ -504,21 +567,27 @@
     <div class="body-scroll" bind:this={bodyScroll}>
       {#if error}
         <div role="alert" class="notice error-panel">
+          <Icon name="error" size={20} />
           <span>{translateMessage(error, $t)}</span>
           <button class="small-btn" onclick={() => { error = ''; }}>{$t('uiClose')}</button>
         </div>
       {/if}
       {#if warning}
-        <div role="status" class="notice warn-panel">{$t('shellPartialScan', { detail: translateMessage(warning, $t) })}</div>
+        <div role="status" class="notice warn-panel">
+          <Icon name="warn" size={20} />
+          <span>{$t('shellPartialScan', { detail: translateMessage(warning, $t) })}</span>
+        </div>
       {/if}
       {#if logsExported}
         <div role="status" class="notice ok-panel">
+          <Icon name="check" size={20} />
           <span>{$t('shellExported')}</span>
           <button class="small-btn" onclick={() => { logsExported = false; }}>{$t('uiClose')}</button>
         </div>
       {/if}
       {#if snapshot.ReceiveError}
         <div role="alert" class="notice error-panel">
+          <Icon name="error" size={20} />
           <span>{$t('shellReceiveFailed', { detail: translateMessage(snapshot.ReceiveError, $t) })}</span>
           <button class="small-btn" disabled={busy} onclick={() => perform(Service.ResumeReceive)}>{$t('shellResumeReceive')}</button>
         </div>
@@ -528,21 +597,57 @@
       {/if}
       {#if blocked && tab.id !== 'upgrade'}
         <div class="notice warn-panel">
+          <Icon name="warn" size={20} />
           <span>{$t(snapshot.Upgrade.Status === 'unknown' ? 'shellCommitUnknown' : 'shellVerificationPending')}</span>
           <button class="small-btn" onclick={() => { page = 'upgrade'; }}>{$t('shellGoUpgrade')}</button>
         </div>
       {/if}
 
-      {#key tabID}
-        <div class="page-content">
-          <div class="page-heading">
-            <h1>{$t(tab.title)}</h1>
-            {#if tab.id === 'info' && device}
-              <button class="small-btn" onclick={() => perform(Service.RefreshInfo)} disabled={busy}>{$t('shellRefresh')}</button>
-            {/if}
-          </div>
+      <div class="page-content">
+        <div class="page-heading">
+          <h1>{#if tab.icon}<Icon name={tab.icon} size={20} />{/if}{$t(tab.title)}</h1>
+          {#if tabID === 'info' && device}
+            <button class="small-btn" onclick={() => perform(Service.RefreshInfo)} disabled={busy}>
+              <Icon name="refresh" size={16} />
+              {$t('shellRefresh')}
+            </button>
+          {/if}
+        </div>
 
-          {#if tab.id === 'upgrade' && (device || snapshot.Upgrade.Status)}
+        {#if !device && !(tabID === 'upgrade' && snapshot.Upgrade.Status)}
+          <section class="panel welcome">
+            <h3>{$t(devices.length > 0 ? 'shellChooseConnection' : 'shellNoConnectionDetected')}</h3>
+            <p class="muted">
+              {devices.length > 0
+                ? $t('shellCandidatesFound', { count: devices.length })
+                : $t('shellWelcomeHelp')}
+            </p>
+            <div class="connection-help">
+              {#each products.values() as product (product.id)}
+                {@const transport = product.transport}
+                {@const usb = transport.kind === 'usb'}
+                {@const vid = transport.vid === undefined ? '' : hex(transport.vid, 4)}
+                <div>
+                  <strong>
+                    <Icon name={usb ? 'usb' : 'cable'} size={18} />
+                    {product.name}
+                    <span class="mono muted">{usb ? (vid ? `USB ${vid}` : 'USB') : 'RS232 / UART'}</span>
+                  </strong>
+                  <p>{usb ? $t('shellUsbHelp', { vid }) : $t('shellSerialHelp')}</p>
+                </div>
+              {/each}
+            </div>
+            <div class="actions">
+              <button class="primary" onclick={scan} disabled={scanning || busy}>
+                <Icon name="refresh" size={16} />
+                {$t('shellRescan')}
+              </button>
+            </div>
+          </section>
+        {/if}
+
+        {#if (device || snapshot.Upgrade.Status) && isPageMounted('upgrade')}
+          <div class="page-pane" class:is-hidden={tabID !== 'upgrade'}>
             {#key `${device?.Key ?? ''}:${snapshot.Upgrade.Serial}:${device?.SerialNumber ?? ''}`}
               <UpgradePanel
                 state={snapshot}
@@ -556,87 +661,78 @@
                 toApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
               />
             {/key}
-          {:else if !device}
-            <section class="panel welcome">
-              <h3>{$t(devices.length > 0 ? 'shellChooseConnection' : 'shellNoConnectionDetected')}</h3>
-              <p class="muted">
-                {devices.length > 0
-                  ? $t('shellCandidatesFound', { count: devices.length })
-                  : $t('shellWelcomeHelp')}
-              </p>
-              <div class="connection-help">
-                {#each products.values() as product (product.id)}
-                  {@const transport = product.transport}
-                  {@const usb = transport.kind === 'usb'}
-                  {@const vid = transport.vid === undefined ? '' : hex(transport.vid, 4)}
-                  <div>
-                    <strong>{product.name} <span class="mono muted">{usb ? (vid ? `USB ${vid}` : 'USB') : 'RS232 / UART'}</span></strong>
-                    <p>{usb ? $t('shellUsbHelp', { vid }) : $t('shellSerialHelp')}</p>
-                  </div>
-                {/each}
-              </div>
-              <div class="actions">
-                <button class="primary" onclick={scan} disabled={scanning || busy}>{$t('shellRescan')}</button>
-              </div>
-            </section>
-          {:else if tab.id === 'info'}
-            <DeviceInfo state={snapshot} />
-          {:else if tab.id === 'slots'}
-            <SlotInfoPanel
-              state={snapshot}
-              {busy}
-              loading={loadingSlots}
-              onrefresh={readSlots}
-              ontoBootAndRead={switchToBootAndReadSlots}
-              ongoUpgrade={() => { page = 'upgrade'; }}
-            />
-          {:else if tab.id === 'production'}
-            <ProvisionPanel
-              state={snapshot}
-              {busy}
-              onprovision={provision}
-              onrefresh={() => perform(Service.RefreshInfo)}
-              ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
-            />
-          {:else if tab.id === 'admin'}
-            <AdminPanel
-              state={snapshot}
-              {busy}
-              onchallenge={() => perform(Service.RequestAdminChallenge)}
-              onchooseKey={() => perform(Service.ChooseAdminKey)}
-              onclearKey={() => perform(Service.ClearAdminKey)}
-              onauthKey={() => perform(Service.AuthenticateAdminWithKey)}
-              onauthSig={sigHex => perform(() => Service.AuthenticateAdminWithSignature(sigHex))}
-              onerase={confirmSerial => perform(() => Service.FactoryErase(confirmSerial))}
-              ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
-            />
-          {:else if tab.id === 'debug'}
-            {#key `${device.Key}:${device.Mode}`}
-              <DebugPanel
-                state={snapshot}
-                {logs}
-                {dropped}
-                {busy}
-                {exporting}
-                initialSubtab={debugInitialSubtab}
-                onrefreshState={refresh}
-                onclearLogs={clearLogs}
-                onexportLogs={exportLogs}
-                ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-                onerror={msg => { error = msg; }}
-              />
-            {/key}
-          {:else if tab.component}
-            <tab.component
-              state={snapshot}
-              {busy}
-              onopenDebug={subtab => { debugInitialSubtab = subtab; page = 'debug'; }}
-              ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-              onerror={msg => { error = msg; }}
-            />
-          {/if}
-        </div>
-      {/key}
+          </div>
+        {/if}
+
+        {#if device}
+          {#key device.Key}
+            {#each showPages as item (item.id)}
+              {#if item.id !== 'upgrade' && isPageMounted(item.id)}
+                <div class="page-pane" class:is-hidden={tabID !== item.id}>
+                  {#if item.id === 'info'}
+                    <DeviceInfo state={snapshot} />
+                  {:else if item.id === 'slots'}
+                    <SlotInfoPanel
+                      state={snapshot}
+                      {busy}
+                      loading={loadingSlots}
+                      onrefresh={readSlots}
+                      ontoBootAndRead={switchToBootAndReadSlots}
+                      ongoUpgrade={() => { page = 'upgrade'; }}
+                    />
+                  {:else if item.id === 'production'}
+                    <ProvisionPanel
+                      state={snapshot}
+                      {busy}
+                      onprovision={provision}
+                      onrefresh={() => perform(Service.RefreshInfo)}
+                      ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
+                    />
+                  {:else if item.id === 'admin'}
+                    <AdminPanel
+                      state={snapshot}
+                      {busy}
+                      onchallenge={() => perform(Service.RequestAdminChallenge)}
+                      onchooseKey={() => perform(Service.ChooseAdminKey)}
+                      onclearKey={() => perform(Service.ClearAdminKey)}
+                      onauthKey={() => perform(Service.AuthenticateAdminWithKey)}
+                      onauthSig={sigHex => perform(() => Service.AuthenticateAdminWithSignature(sigHex))}
+                      onerase={confirmSerial => perform(() => Service.FactoryErase(confirmSerial))}
+                      ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
+                    />
+                  {:else if item.id === 'debug'}
+                    {#key `${device.Key}:${device.Mode}`}
+                      <DebugPanel
+                        state={snapshot}
+                        {logs}
+                        {dropped}
+                        {busy}
+                        {exporting}
+                        active={tabID === 'debug'}
+                        initialSubtab={debugInitialSubtab}
+                        onrefreshState={refresh}
+                        onclearLogs={clearLogs}
+                        onexportLogs={exportLogs}
+                        ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+                        onerror={msg => { error = msg; }}
+                      />
+                    {/key}
+                  {:else if item.component}
+                    <item.component
+                      state={snapshot}
+                      {busy}
+                      active={tabID === item.id}
+                      onopenDebug={subtab => { debugInitialSubtab = subtab; page = 'debug'; }}
+                      ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+                      onerror={msg => { error = msg; }}
+                    />
+                  {/if}
+                </div>
+              {/if}
+            {/each}
+          {/key}
+        {/if}
+      </div>
     </div>
 
     <footer class="statusbar">
@@ -647,7 +743,7 @@
             <span class="mono">{$t('infoDbg1Caps')}: 0x{device.DBG1.Capabilities.toString(16).toUpperCase().padStart(3, '0')}</span>
           {/if}
           {#if snapshot.Debug.HasDeviceUptime}
-            <span class="mono">{$t('shellUptime', { uptime: formatUptime(snapshot.Debug.DeviceUptimeMs) })}</span>
+            <span class="mono"><Icon name="clock" size={13} />{$t('shellUptime', { uptime: formatUptime(snapshot.Debug.DeviceUptimeMs) })}</span>
           {/if}
         {:else}
           <span>{$t('shellShortcuts')}</span>
@@ -656,12 +752,13 @@
       <div class="statusbar-group">
         {#if snapshot.Debug.HasFirmwareDropped}
           <span class:warn={snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0} class="mono">
+            {#if snapshot.Debug.FirmwareEventsDroppedSinceConnect > 0}<Icon name="warn" size={13} />{/if}
             {$t('shellDropped', { count: snapshot.Debug.FirmwareEventsDroppedSinceConnect })}
             <small class="muted">{$t('shellDroppedTotal', { count: snapshot.Debug.FirmwareEventsDropped })}</small>
           </span>
         {/if}
         {#if snapshot.Debug.Unlocked}
-          <span class="ok">{$t('shellUnlocked')}</span>
+          <span class="ok"><Icon name="lock_open" size={13} />{$t('shellUnlocked')}</span>
         {/if}
       </div>
     </footer>
@@ -681,3 +778,25 @@
     onexport={exportLogs}
   />
 </div>
+
+<dialog
+  bind:this={confirmDialog}
+  class="md-dialog"
+  aria-labelledby="mode-dialog-title"
+  aria-describedby="mode-dialog-desc"
+  oncancel={event => { event.preventDefault(); confirmingTopSwitch = false; }}
+  onclose={() => { confirmingTopSwitch = false; }}
+>
+  <span class="dialog-icon" aria-hidden="true"><Icon name="boot" size={24} /></span>
+  <h2 id="mode-dialog-title">{$t('shellConfirmMode', { mode: modeName(nextQuickMode, $t) })}</h2>
+  <p id="mode-dialog-desc">{$t('shellConfirmModeDesc')}</p>
+  <div class="dialog-actions">
+    <button type="button" class="dialog-cancel" onclick={() => { confirmingTopSwitch = false; }}>{$t('uiCancel')}</button>
+    <button
+      type="button"
+      class="primary"
+      disabled={busy}
+      onclick={() => { confirmingTopSwitch = false; void perform(() => Service.SwitchMode(nextQuickMode)); }}
+    >{$t(nextQuickMode === Mode.ModeBoot ? 'shellEnterBoot' : 'shellToApp')}</button>
+  </div>
+</dialog>

@@ -3,10 +3,10 @@ import SlamRegistersTab from './SlamRegistersTab.svelte';
 import SlamTelemetryTab from './SlamTelemetryTab.svelte';
 
 registerDebugSubtab({
-  id: 'telemetry', product: 'slam', title: 'debugTelemetryTab', order: 10, component: SlamTelemetryTab,
+  id: 'telemetry', product: 'slam', title: 'debugTelemetryTab', icon: 'bolt', order: 10, component: SlamTelemetryTab,
 });
 registerDebugSubtab({
-  id: 'registers', product: 'slam', title: 'debugRegistersTab', order: 30,
+  id: 'registers', product: 'slam', title: 'debugRegistersTab', icon: 'grid', order: 30,
   requiresDeclaration: true, keepMounted: true, component: SlamRegistersTab,
 });
 registerConfigEditor('slam', {

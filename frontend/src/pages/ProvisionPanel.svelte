@@ -2,6 +2,7 @@
   import type { ProvisionResult, State } from '../../bindings/devicetool/app/models';
   import { hex, modeName } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let {
     state: snapshot,
@@ -87,14 +88,18 @@
 {:else}
   <section class="panel">
     <div class="panel-header">
-      <h3>{$t('provisionCurrentConfig')}</h3>
+      <h3><Icon name="tag" size={18} />{$t('provisionCurrentConfig')}</h3>
       <div class="actions" style="margin-top: 0;">
         {#if config}
           <span class="badge" class:badge-ok={config.Provisioned} class:badge-warn={!config.Provisioned}>
+            <Icon name={config.Provisioned ? 'lock' : 'warn'} size={14} />
             {config.Provisioned ? $t('provisionConfigLocked') : $t('provisionConfigPending')}
           </span>
         {/if}
-        <button class="small-btn" onclick={onrefresh} disabled={busy}>{$t('provisionRefresh')}</button>
+        <button class="small-btn" onclick={onrefresh} disabled={busy}>
+          <Icon name="refresh" size={15} />
+          {$t('provisionRefresh')}
+        </button>
       </div>
     </div>
     {#if config}
@@ -114,6 +119,7 @@
 
   {#if lastResult}
     <div class="notice ok-panel" style="margin-top: 10px;">
+      <Icon name="check" size={20} />
       <span>
         {lastResult.Status === 'already_provisioned_match'
           ? $t('provisionAlreadyMatched')
@@ -129,8 +135,11 @@
 
   <section class="panel">
     <div class="panel-header">
-      <h3>{$t('provisionWriteTitle')}</h3>
-      <span class="badge" class:boot-mode={isBoot} class:app-mode={!isBoot}>{modeName(device.Mode, $t)}</span>
+      <h3><Icon name="save" size={18} />{$t('provisionWriteTitle')}</h3>
+      <span class="badge" class:boot-mode={isBoot} class:app-mode={!isBoot}>
+        <Icon name={isBoot ? 'boot' : 'check'} size={14} />
+        {modeName(device.Mode, $t)}
+      </span>
     </div>
 
     {#if !isBoot}
@@ -141,7 +150,7 @@
           disabled={busy || !device.CanReboot || !device.SerialNumber}
           title={!device.CanReboot ? $t('provisionRebootUnsupported') : !device.SerialNumber ? $t('provisionManualBoot') : undefined}
           onclick={ontoBoot}
-        >{$t('provisionEnterBoot')}</button>
+        ><Icon name="boot" size={16} />{$t('provisionEnterBoot')}</button>
         {#if !device.SerialNumber}
           <span class="subtle">{$t('provisionManualBoot')}</span>
         {/if}
@@ -214,13 +223,14 @@
 
     {#if exactMatch}
       <div class="notice ok-panel" style="margin-top: 12px; margin-bottom: 0;">
+        <Icon name="check" size={20} />
         <span>{$t('provisionAlreadyMatched')}</span>
       </div>
     {/if}
 
     {#if hasConflict && config}
       <div class="panel error-panel" style="margin-top: 12px;">
-        <strong>{$t('provisionConflictTitle')}</strong>
+        <strong class="panel-inline-title"><Icon name="error" size={18} />{$t('provisionConflictTitle')}</strong>
         <div class="table-wrap">
           <table class="data-table">
             <thead><tr><th>{$t('provisionField')}</th><th>{$t('provisionDeviceValue')}</th><th>{$t('provisionInputValue')}</th></tr></thead>
@@ -264,7 +274,7 @@
         </button>
       {:else}
         <div class="panel warn-panel full-width" style="width: 100%;">
-          <strong>{$t('provisionConfirmTitle')}</strong>
+          <strong class="panel-inline-title"><Icon name="warn" size={18} />{$t('provisionConfirmTitle')}</strong>
           <p class="subtle" style="margin-top: 4px;">
             <span class="mono">{deviceSerial.trim()} / {hardwareVersion.trim()} / {hex(parsedPid, 4)}</span> {$t('provisionConfirmLock')}
           </p>

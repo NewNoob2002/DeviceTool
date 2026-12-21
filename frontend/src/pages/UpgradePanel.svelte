@@ -4,6 +4,7 @@
   import { InstallStage } from '../../bindings/devicetool/core/session/models';
   import { hex, modeName, version } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let { state: snapshot, transport, busy, choose, install, cancel, verify, clearGuard, toApp }: {
     state: State;
@@ -193,13 +194,22 @@
 
 {#if upgrade.Status && upgrade.Status !== 'installing'}
   <section class="panel upgrade-result" class:warn-panel={blocked} class:error-panel={upgrade.Status === 'failed'} class:ok-panel={upgrade.Status === 'verified'}>
-    <h3>{
-      upgrade.Status === 'unknown' ? $t('upgradeResultUnknown') :
-      upgrade.Status === 'pending' ? $t('upgradeResultPending') :
-      upgrade.Status === 'submitted' ? $t('upgradeResultSubmitted') :
-      upgrade.Status === 'verified' ? $t('upgradeResultVerified') :
-      upgrade.Status === 'retryable' ? $t('upgradeResultRetryable') : $t('upgradeResultStopped')
-    }</h3>
+    <h3>
+      <Icon
+        name={upgrade.Status === 'verified' ? 'check'
+          : upgrade.Status === 'failed' ? 'error'
+          : blocked ? 'warn'
+          : 'info'}
+        size={18}
+      />
+      {
+        upgrade.Status === 'unknown' ? $t('upgradeResultUnknown') :
+        upgrade.Status === 'pending' ? $t('upgradeResultPending') :
+        upgrade.Status === 'submitted' ? $t('upgradeResultSubmitted') :
+        upgrade.Status === 'verified' ? $t('upgradeResultVerified') :
+        upgrade.Status === 'retryable' ? $t('upgradeResultRetryable') : $t('upgradeResultStopped')
+      }
+    </h3>
     <p>{translateMessage(upgrade.Message, $t)}</p>
     {#if upgrade.Serial}
       <dl>
@@ -237,7 +247,13 @@
 
 {#if device || upgrade.Status === 'installing'}
   <section class="panel upgrade-image">
-    <div class="panel-header"><h3>{$t('upgradeImageCompatibility')}</h3><button onclick={() => { accepted = false; choose(); }} disabled={busy || blocked || !canChoose} title={blocked ? $t('upgradeVerifyFirst') : !supported ? $t('upgradeFirmwareUnsupported') : !canChoose ? $t('upgradeCapacityUnread') : undefined}>{$t('upgradeChooseImage')}</button></div>
+    <div class="panel-header">
+      <h3><Icon name="file" size={18} />{$t('upgradeImageCompatibility')}</h3>
+      <button onclick={() => { accepted = false; choose(); }} disabled={busy || blocked || !canChoose} title={blocked ? $t('upgradeVerifyFirst') : !supported ? $t('upgradeFirmwareUnsupported') : !canChoose ? $t('upgradeCapacityUnread') : undefined}>
+        <Icon name="folder" size={16} />
+        {$t('upgradeChooseImage')}
+      </button>
+    </div>
     {#if image}
       <div class="image-name"><strong>{image.Name}</strong><span class="mono muted">{image.Size.toLocaleString()} B</span></div>
       <dl>
@@ -259,7 +275,12 @@
         <span>{$t('upgradeDeviceApp')} <strong class="mono">{version(info?.ApplicationVersion)}</strong></span>
         <span>{$t('upgradeDeviceMode')} <strong>{modeName(device.Mode, $t)}</strong></span>
         <span>{$t('upgradeProductConfig')} <strong>{snapshot.Config ? (snapshot.Config.Provisioned ? $t('upgradeConfigProvisioned') : $t('upgradeConfigUnprovisioned')) : $t('upgradeConfigUnavailable')}</strong></span>
-        {#if image && info}<span class:warn={!compatible}>{compatible ? $t('upgradeImageFits') : $t('upgradeImageDoesNotFit')}</span>{/if}
+        {#if image && info}
+          <span class:ok={compatible} class:warn={!compatible}>
+            <Icon name={compatible ? 'check' : 'warn'} size={15} />
+            {compatible ? $t('upgradeImageFits') : $t('upgradeImageDoesNotFit')}
+          </span>
+        {/if}
       </div>
     {/if}
     {#if !direct && image && info && image.Version === version(info.ApplicationVersion)}
@@ -276,9 +297,15 @@
         disabled={busy || blocked || !ready || !accepted}
         title={blocked ? $t('upgradeVerifyFirst') : !ready ? $t(direct ? 'upgradeDirectImageRequired' : 'upgradeImageRequirements') : !accepted ? $t('upgradeCheckConfirmation') : undefined}
         onclick={() => { accepted = false; install(); }}
-      >{!direct && device?.Mode === 'app' ? $t('upgradeEnterBootAndInstall') : $t('upgradeStartInstall')}</button>
+      >
+        <Icon name="upgrade" size={16} />
+        {!direct && device?.Mode === 'app' ? $t('upgradeEnterBootAndInstall') : $t('upgradeStartInstall')}
+      </button>
       {#if upgrade.Status === 'installing'}
-        <button class="danger" disabled={!snapshot.CanCancel} title={direct ? undefined : $t(snapshot.CanCancel ? 'upgradeAbortAndStayInBoot' : 'upgradeCannotAbortDuringCommit')} onclick={cancel}>{$t('upgradeAbort')}</button>
+        <button class="danger" disabled={!snapshot.CanCancel} title={direct ? undefined : $t(snapshot.CanCancel ? 'upgradeAbortAndStayInBoot' : 'upgradeCannotAbortDuringCommit')} onclick={cancel}>
+          <Icon name="close" size={16} />
+          {$t('upgradeAbort')}
+        </button>
         {#if !snapshot.CanCancel && !direct}
           <span class="subtle">{$t('upgradeCannotAbortPendingImage')}</span>
         {/if}
@@ -290,8 +317,15 @@
 {#if device || upgrade.Status}
   <section class="panel upgrade-progress">
     <div class="panel-header">
-      <h3>{$t('upgradePipelineTitle')}</h3>
+      <h3><Icon name="speed" size={18} />{$t('upgradePipelineTitle')}</h3>
       <span class="badge" class:badge-info={upgrade.Status === 'installing' || upgrade.Status === 'submitted'} class:badge-ok={upgrade.Status === 'verified'} class:badge-warn={upgrade.Status === 'unknown' || upgrade.Status === 'pending'} class:badge-err={upgrade.Status === 'failed'}>
+        <Icon
+          name={upgrade.Status === 'verified' ? 'check'
+            : upgrade.Status === 'failed' ? 'error'
+            : upgrade.Status === 'unknown' || upgrade.Status === 'pending' ? 'warn'
+            : 'dot'}
+          size={14}
+        />
         {
           !upgrade.Status ? $t(direct ? 'upgradeDirectEntry' : startedInApp ? 'upgradePipelineAppEntry' : 'upgradePipelineBootEntry') :
           upgrade.Status === 'installing' ? $t('upgradePipelineInstalling') :
@@ -315,7 +349,17 @@
           aria-current={st === 'current' ? 'step' : undefined}
         >
           <div class="pipeline-step-head">
-            <span class="pipeline-step-num mono">{st === 'complete' ? '✓' : st === 'failed' ? '×' : st === 'skipped' ? '—' : step.num}</span>
+            <span class="pipeline-step-num mono">
+              {#if st === 'complete'}
+                <Icon name="check" size={14} />
+              {:else if st === 'failed'}
+                <Icon name="error" size={14} />
+              {:else if st === 'skipped'}
+                <Icon name="dot" size={14} />
+              {:else}
+                {step.num}
+              {/if}
+            </span>
             <strong class="pipeline-step-title">{step.label}</strong>
             <span class="pipeline-step-state">{stepStatusText(st)}</span>
           </div>
@@ -339,7 +383,7 @@
 
     <details class="proto-logs" open={upgrade.Status === 'failed' || upgrade.Status === 'unknown'}>
       <summary>
-        <span>{$t('upgradeLogTitle')}</span>
+        <span class="panel-inline-title"><Icon name="terminal" size={15} />{$t('upgradeLogTitle')}</span>
         <span class="badge mono">{$t('upgradeLogCount', { count: protoLogs.length })}</span>
       </summary>
       {#if protoLogs.length === 0}

@@ -3,6 +3,7 @@
   import type { RegisterReadResult } from '../../../bindings/devicetool/app/models';
   import { hasFeature, hex } from '../../display';
   import { messageCode, t } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { DebugTabProps } from '../../shell/pageRegistry';
 
   let { state: snapshot, busy, onaction, onerror }: Pick<DebugTabProps, 'state' | 'busy' | 'onaction' | 'onerror'> = $props();
@@ -35,8 +36,8 @@
 
 <section class="panel">
   <div class="panel-header">
-    <h3>{$t('debugRegisterInspector')}</h3>
-    <span class="badge badge-info">{$t('debugRegisterAllowlist')}</span>
+    <h3><Icon name="grid" size={18} />{$t('debugRegisterInspector')}</h3>
+    <span class="badge badge-info"><Icon name="shield" size={14} />{$t('debugRegisterAllowlist')}</span>
   </div>
   <div class="toolbar-group" style="margin-top: 10px;">
     <select bind:value={regChip} aria-label={$t('debugRegisterTarget')}>
@@ -53,7 +54,10 @@
       <span class="field-label">{$t('debugRegisterLength')}</span>
       <input class="mono" type="number" min="1" max="32" style="width: 72px;" bind:value={regLen} />
     </label>
-    <button class="primary" onclick={readRegisters} disabled={busy || !canRegisters}>{$t('debugRegisterRead')}</button>
+    <button class="primary" onclick={readRegisters} disabled={busy || !canRegisters}>
+      <Icon name="refresh" size={16} />
+      {$t('debugRegisterRead')}
+    </button>
   </div>
 
   {#if regResult?.Bytes?.length}

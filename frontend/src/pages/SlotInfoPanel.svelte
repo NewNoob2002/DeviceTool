@@ -2,6 +2,7 @@
   import type { SlotView, State } from '../../bindings/devicetool/app/models';
   import { formatBytes, hasFeature, swapMagicName } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
 
   let {
     state: snapshot,
@@ -64,7 +65,7 @@
   <section class="panel"><p class="muted">{$t('slotsConnectDevice')}</p></section>
 {:else if device.Mode !== 'boot'}
   <section class="panel placeholder">
-    <h3>{$t('slotsRequiresBoot')}</h3>
+    <h3><Icon name="boot" size={18} />{$t('slotsRequiresBoot')}</h3>
     <p class="muted">{$t('slotsBootValidation')}</p>
     <div class="actions">
       <button
@@ -72,7 +73,7 @@
         disabled={busy || !device.CanReboot || !device.SerialNumber}
         title={!device.CanReboot ? $t('slotsRebootUnsupported') : !device.SerialNumber ? $t('slotsSerialRequired') : undefined}
         onclick={ontoBootAndRead}
-      >{$t('slotsEnterBootAndRead')}</button>
+      ><Icon name="boot" size={16} />{$t('slotsEnterBootAndRead')}</button>
     </div>
     {#if !device.CanReboot || !device.SerialNumber}
       <p class="inline-warning warn">{device.CanReboot ? $t('slotsManualBootWithoutSerial') : $t('slotsManualBootWithoutReboot')}</p>
@@ -80,14 +81,14 @@
   </section>
 {:else if !supported}
   <section class="panel error-panel">
-    <h3>{$t('slotsUnsupported')}</h3>
+    <h3><Icon name="error" size={18} />{$t('slotsUnsupported')}</h3>
     <p>{$t('slotsCapabilityMissing')} <code>0x40</code></p>
   </section>
 {:else}
   <div class="panel">
     <div class="panel-header">
       <div>
-        <h3>{$t('slotsValidationTitle')}</h3>
+        <h3><Icon name="layers" size={18} />{$t('slotsValidationTitle')}</h3>
         <p class="subtle">
           {#if loading}
             {$t('slotsValidationInProgress')}
@@ -99,8 +100,13 @@
         </p>
       </div>
       <div class="actions" style="margin-top: 0;">
-        {#if slots?.HashMatch}<span class="badge badge-ok">{$t('slotsHashesMatch')}</span>{/if}
-        <button class="primary" onclick={onrefresh} disabled={busy || loading}>{loading ? $t('slotsChecking') : $t('slotsRefresh')}</button>
+        {#if slots?.HashMatch}
+          <span class="badge badge-ok"><Icon name="check" size={14} />{$t('slotsHashesMatch')}</span>
+        {/if}
+        <button class="primary" onclick={onrefresh} disabled={busy || loading}>
+          <Icon name="refresh" size={16} />
+          {loading ? $t('slotsChecking') : $t('slotsRefresh')}
+        </button>
       </div>
     </div>
 
@@ -118,6 +124,10 @@
       class:info-panel={summary.tone === 'info'}
       style="margin-top: 10px;"
     >
+      <Icon
+        name={summary.tone === 'ok' ? 'check' : summary.tone === 'error' ? 'error' : summary.tone === 'info' ? 'dot' : 'warn'}
+        size={20}
+      />
       <span>{summary.text}</span>
       {#if needsRecovery}
         <button class="primary small-btn" onclick={ongoUpgrade}>{$t('slotsRecoverWithUpgrade')}</button>
@@ -139,22 +149,26 @@
         <section class="panel">
           <div class="panel-header">
             <div>
-              <h3>{item.title}</h3>
+              <h3><Icon name="layers" size={18} />{item.title}</h3>
               <span class="subtle mono">{item.addr}</span>
             </div>
             <span class="badge" class:badge-ok={s.State === 1} class:badge-warn={s.State === 0}>
+              <Icon name={s.State === 1 ? 'check' : 'dot'} size={14} />
               {s.State === 1 ? $t('slotsHasImage') : $t('slotsEmpty')}
             </span>
           </div>
 
           <div class="chip-row">
             <span class="badge" class:badge-ok={hdrOk} class:badge-err={s.State === 1 && !hdrOk}>
+              <Icon name={s.State === 0 ? 'dot' : hdrOk ? 'check' : 'error'} size={14} />
               {s.State === 0 ? $t('slotsHeaderEmpty') : hdrOk ? $t('slotsHeaderValid') : $t('slotsHeaderInvalid')}
             </span>
             <span class="badge" class:badge-ok={sigOk} class:badge-err={s.State === 1 && !sigOk}>
+              <Icon name={s.State === 0 ? 'dot' : sigOk ? 'check' : 'error'} size={14} />
               {s.State === 0 ? $t('slotsSignatureEmpty') : sigOk ? $t('slotsSignatureValid') : $t('slotsSignatureInvalid')}
             </span>
             <span class="badge" class:badge-ok={compatOk} class:badge-warn={s.State === 1 && !compatOk}>
+              <Icon name={s.State === 0 ? 'dot' : compatOk ? 'check' : 'warn'} size={14} />
               {s.State === 0 ? $t('slotsTLVEmpty') : compatOk ? $t('slotsTLVMatches') : $t('slotsTLVMismatch')}
             </span>
           </div>
@@ -167,12 +181,14 @@
             <dt>swap_magic</dt>
             <dd>
               <span class="badge" class:badge-ok={s.SwapMagic === 1} class:badge-err={s.SwapMagic === 2}>
+                <Icon name={s.SwapMagic === 1 ? 'check' : s.SwapMagic === 2 ? 'error' : 'dot'} size={14} />
                 {swapMagicName(s.SwapMagic, $t)}
               </span>
             </dd>
             <dt>image_ok</dt>
             <dd>
               <span class="badge" class:badge-ok={s.ImageOK === 1} class:badge-warn={s.State === 1 && s.ImageOK === 0}>
+                <Icon name={s.ImageOK === 1 ? 'check' : s.State === 1 ? 'warn' : 'dot'} size={14} />
                 {s.ImageOK === 1 ? $t('slotsImageConfirmed') : $t('slotsImageUnconfirmed')}
               </span>
             </dd>

@@ -3,10 +3,12 @@ import type { ConfigWriteResult, LogEntry, State } from '../../bindings/deviceto
 import type { ConfigEntry } from '../../bindings/devicetool/core/protocol/dbg1/models';
 import type { ConfigEntryMeta } from '../configValidation';
 import type { MessageKey, Translate } from '../i18n';
+import type { IconName } from './icons';
 
 export interface PageProps {
   state: State;
   busy: boolean;
+  active?: boolean;
   ontoApp: () => void;
   onopenDebug: (subtab: string) => void;
   onerror: (message: string) => void;
@@ -15,6 +17,7 @@ export interface PageProps {
 export interface DebugTabProps {
   state: State;
   busy: boolean;
+  active?: boolean;
   unlocked: boolean;
   onaction: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   onerror: (message: string) => void;
@@ -47,6 +50,7 @@ export interface ConfigEditorProps {
 interface Page {
   id: string;
   title: MessageKey;
+  icon?: IconName;
   order: number;
   always?: boolean;
   product?: string;
@@ -56,6 +60,7 @@ interface Page {
 interface DebugSubtab {
   id: string;
   title: MessageKey;
+  icon?: IconName;
   order: number;
   product?: string;
   features?: readonly string[];

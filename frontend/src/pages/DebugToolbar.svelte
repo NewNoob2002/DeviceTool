@@ -2,6 +2,7 @@
   import * as Service from '../../bindings/devicetool/app/service';
   import { formatUptime, hasFeature, hex } from '../display';
   import { t } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
   import type { DebugTabProps } from '../shell/pageRegistry';
 
   let {
@@ -94,17 +95,32 @@
           <option value={String(ms)}>{ms} ms</option>
         {/each}
       </select>
-      <button class="small-btn" onclick={fetchTelemetry} disabled={busy || !canTelemetry}>{$t('debugFetchTelemetry')}</button>
+      <button class="small-btn" onclick={fetchTelemetry} disabled={busy || !canTelemetry}>
+        <Icon name="refresh" size={15} />
+        {$t('debugFetchTelemetry')}
+      </button>
     </div>
 
     <div class="toolbar-group">
       {#if effectivelyUnlocked}
-        <span class="badge badge-ok">{$t('debugMaintenanceUnlocked', { seconds: remainingUnlockSec })}</span>
+        <span class="badge badge-ok">
+          <Icon name="lock_open" size={14} />
+          {$t('debugMaintenanceUnlocked', { seconds: remainingUnlockSec })}
+        </span>
       {:else if !device?.SerialNumber && !snapshot.Config?.DeviceSerial}
-        <span class="badge badge-warn" title={$t('debugSerialRequired')}>{$t('debugUnprovisioned')}</span>
+        <span class="badge badge-warn" title={$t('debugSerialRequired')}>
+          <Icon name="warn" size={14} />
+          {$t('debugUnprovisioned')}
+        </span>
       {:else}
-        <span class="badge badge-warn">{$t('debugMaintenanceLocked')}</span>
-        <button class="primary small-btn" onclick={unlock} disabled={busy}>{$t('debugUnlockMaintenance')}</button>
+        <span class="badge badge-warn">
+          <Icon name="lock" size={14} />
+          {$t('debugMaintenanceLocked')}
+        </span>
+        <button class="primary small-btn" onclick={unlock} disabled={busy}>
+          <Icon name="lock_open" size={15} />
+          {$t('debugUnlockMaintenance')}
+        </button>
       {/if}
 
       {#if canDebugReboot}
@@ -114,7 +130,10 @@
             disabled={busy || !effectivelyUnlocked}
             title={!effectivelyUnlocked ? $t('debugRebootRequiresUnlock') : $t('debugRebootTooltip')}
             onclick={() => { confirmingReboot = true; }}
-          >{$t('debugReboot')}</button>
+          >
+            <Icon name="boot" size={15} />
+            {$t('debugReboot')}
+          </button>
         {:else}
           <span class="inline-confirm">
             <span>{$t('debugConfirmReboot')}</span>
@@ -128,14 +147,19 @@
 
   <div class="chip-row" style="margin-top: 0;">
     <span class="badge badge-info">
+      <Icon name="clock" size={14} />
       {$t('debugUptimeBadge', { uptime: dbg.HasDeviceUptime ? `${formatUptime(dbg.DeviceUptimeMs)} (${dbg.DeviceUptimeMs} ms)` : '—' })}
     </span>
     <span class="badge" class:badge-warn={dbg.FirmwareEventsDroppedSinceConnect > 0}>
+      <Icon name={dbg.FirmwareEventsDroppedSinceConnect > 0 ? 'warn' : 'dot'} size={14} />
       {$t('debugFirmwareDrops', { count: dbg.HasFirmwareDropped ? dbg.FirmwareEventsDroppedSinceConnect : '—' })}
       {#if dbg.HasFirmwareDropped}<small class="muted">{$t('debugFirmwareDropsTotal', { count: dbg.FirmwareEventsDropped })}</small>{/if}
     </span>
     {#if tel?.HasLastResetCause}
-      <span class="badge">{$t('debugResetCauseBadge', { cause: hex(tel.LastResetCause, 4) })}</span>
+      <span class="badge">
+        <Icon name="boot" size={14} />
+        {$t('debugResetCauseBadge', { cause: hex(tel.LastResetCause, 4) })}
+      </span>
     {/if}
   </div>
 </section>

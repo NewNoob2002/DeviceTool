@@ -16,6 +16,7 @@
   import type { ConfigWriteResult } from '../../bindings/devicetool/app/models';
   import { t, type MessageKey } from '../i18n';
   import { configUnitText, isNumericConfigInput, validateConfigDraft, validateNumericConfigInput, type ConfigValidatorOptions } from '../configValidation';
+  import Icon from '../shell/Icon.svelte';
   import type { ConfigEditorProps } from '../shell/pageRegistry';
 
   let {
@@ -124,13 +125,16 @@
 <section class="panel">
   <div class="panel-header">
     <div>
-      <h3>{$t(title)}</h3>
+      <h3><Icon name="tune" size={18} />{$t(title)}</h3>
       {#if unlocked}
         <span class="subtle">{$t('debugConfigUnlocked')}</span>
       {/if}
     </div>
     <div class="actions" style="margin-top: 0;">
-      <button class="small-btn" onclick={onreload} disabled={busy || loading}>{loading ? $t('debugReading') : $t('debugReloadConfig')}</button>
+      <button class="small-btn" onclick={onreload} disabled={busy || loading}>
+        <Icon name="refresh" size={15} />
+        {loading ? $t('debugReading') : $t('debugReloadConfig')}
+      </button>
       <button class="small-btn" onclick={discard} disabled={busy || !hasUnsavedEdits} title={!hasUnsavedEdits ? $t('debugConfigNoUnsavedChanges') : undefined}>{$t('debugDiscardConfig')}</button>
       <button
         class="primary small-btn"
@@ -138,14 +142,19 @@
         disabled={busy || !unlocked || dirtyChanges.length === 0 || validation.hasErrors}
         title={!unlocked ? $t('debugConfigRequiresUnlock') : validation.hasErrors ? $t('debugConfigCorrectInvalid', { count: validation.errorCount }) : dirtyChanges.length === 0 ? $t('debugConfigNoUnsavedChanges') : undefined}
       >
+        <Icon name="save" size={15} />
         {$t('debugSaveConfig', { count: dirtyChanges.length ? ` (${dirtyChanges.length})` : '' })}
       </button>
-      <button class="danger small-btn" onclick={() => { confirmingReset = true; }} disabled={busy || !unlocked} title={!unlocked ? $t('debugConfigRequiresUnlock') : undefined}>{$t('debugResetConfig')}</button>
+      <button class="danger small-btn" onclick={() => { confirmingReset = true; }} disabled={busy || !unlocked} title={!unlocked ? $t('debugConfigRequiresUnlock') : undefined}>
+        <Icon name="trash" size={15} />
+        {$t('debugResetConfig')}
+      </button>
     </div>
   </div>
 
   {#if !unlocked}
     <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
+      <Icon name="lock" size={20} />
       <span>{$t('debugConfigLocked')}</span>
     </div>
   {/if}
@@ -154,6 +163,7 @@
 
   {#if saveNotice !== null && !hideSaveNotice}
     <div class="notice ok-panel" style="margin-top: 10px; margin-bottom: 0;">
+      <Icon name="check" size={20} />
       <span>{saveNotice === 'reset' ? $t('debugConfigRestored') : $t('debugConfigSaved', { count: saveNotice })}</span>
       <button class="small-btn" onclick={() => { saveNotice = null; }}>{$t('debugDismiss')}</button>
     </div>

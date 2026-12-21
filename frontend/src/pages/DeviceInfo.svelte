@@ -2,6 +2,7 @@
   import type { State } from '../../bindings/devicetool/app/models';
   import { baudEvidenceName, hex, modeName, version } from '../display';
   import { locale, t, translateMessage } from '../i18n';
+  import Icon from '../shell/Icon.svelte';
   let { state }: { state: State } = $props();
   const device = $derived(state.Device);
   const info = $derived(state.Info);
@@ -13,21 +14,37 @@
 {#if device}
   <div class="info-grid">
     <section class="panel">
-      <h3>{$t('infoIdentity')}</h3>
+      <h3><Icon name="tag" size={18} />{$t('infoIdentity')}</h3>
       <dl>
         <dt>{$t('infoProduct')}</dt><dd>{device.ProductName}</dd>
         <dt>{$t('infoSerial')}</dt><dd>{device.SerialNumber || $t('infoSerialMissing')}</dd>
         {#if supportsFWUP}
           <dt>{$t('infoHardwareVersion')}</dt><dd>{config?.HardwareVersion || '—'}</dd>
-          <dt>{$t('infoConfig')}</dt><dd>{$t(config ? (config.Provisioned ? 'infoProvisioned' : 'infoUnprovisioned') : 'infoUnavailable')}</dd>
+          <dt>{$t('infoConfig')}</dt>
+          <dd>
+            {#if config}
+              <span class="badge" class:badge-ok={config.Provisioned} class:badge-warn={!config.Provisioned}>
+                <Icon name={config.Provisioned ? 'lock' : 'warn'} size={14} />
+                {$t(config.Provisioned ? 'infoProvisioned' : 'infoUnprovisioned')}
+              </span>
+            {:else}
+              {$t('infoUnavailable')}
+            {/if}
+          </dd>
         {/if}
-        <dt>{$t('infoMode')}</dt><dd><span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>{modeName(device.Mode, $t)}</span></dd>
+        <dt>{$t('infoMode')}</dt>
+        <dd>
+          <span class="badge" class:app-mode={device.Mode === 'app'} class:boot-mode={device.Mode === 'boot'}>
+            <Icon name={device.Mode === 'app' ? 'check' : device.Mode === 'boot' ? 'boot' : 'dot'} size={14} />
+            {modeName(device.Mode, $t)}
+          </span>
+        </dd>
       </dl>
       {#if state.ConfigError}<p class="inline-error">{translateMessage(state.ConfigError, $t)}</p>{/if}
     </section>
     {#if supportsFWUP}
       <section class="panel">
-        <h3>{$t('infoFirmware')}</h3>
+        <h3><Icon name="memory" size={18} />{$t('infoFirmware')}</h3>
         {#if info}
           <dl>
             <dt>{$t('infoAppVersion')}</dt><dd>{version(info.ApplicationVersion)}</dd>
@@ -43,7 +60,7 @@
       </section>
     {/if}
     <section class="panel" class:full-width={supportsFWUP}>
-      <h3>{$t('infoConnection')}</h3>
+      <h3><Icon name={device.Candidate.Port ? 'cable' : 'usb'} size={18} />{$t('infoConnection')}</h3>
       <dl>
         {#if device.Candidate.Port}
           <dt>{$t('infoPort')}</dt><dd>{device.Candidate.Port}</dd>

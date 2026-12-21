@@ -2,6 +2,7 @@
   import type { ConfigEntry } from '../../../bindings/devicetool/core/protocol/dbg1/models';
   import type { ConfigWriteResult } from '../../../bindings/devicetool/app/models';
   import { t, type Translate } from '../../i18n';
+  import Icon from '../../shell/Icon.svelte';
   import type { ConfigEditorProps } from '../../shell/pageRegistry';
   import DebugConfigForm from '../../pages/DebugConfigForm.svelte';
   import { configUnit, configValidator, validatePortSelectVidPid } from './configValidation';
@@ -83,10 +84,10 @@
   }
 
   const usbHostGroups = [
-    { titleKey: 'debugUsbSerialSettings', keys: [1, 2, 3, 4, 5, 6, 7] },
-    { titleKey: 'debugDriverPortSettings', keys: [8, 9] },
-    { titleKey: 'debugUartSettings', keys: [10] },
-    { titleKey: 'debugMonitorLogSettings', keys: [11, 12] },
+    { titleKey: 'debugUsbSerialSettings', icon: 'usb', keys: [1, 2, 3, 4, 5, 6, 7] },
+    { titleKey: 'debugDriverPortSettings', icon: 'grid', keys: [8, 9] },
+    { titleKey: 'debugUartSettings', icon: 'cable', keys: [10] },
+    { titleKey: 'debugMonitorLogSettings', icon: 'logs', keys: [11, 12] },
   ] as const;
 </script>
 
@@ -104,6 +105,7 @@
     {@const { draft, validation } = form}
     {#if !validation.errors[2] && !validation.errors[10] && (draft[2] ?? 0) > (draft[10] ?? 115200)}
       <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
+        <Icon name="warn" size={20} />
         <span>
           {$t('debugConfigBaudWarning', { usbBaud: draft[2], uartBaud: draft[10] })}
         </span>
@@ -112,6 +114,7 @@
 
     {#if baudReceiptWarning}
       <div class="notice warn-panel" style="margin-top: 10px; margin-bottom: 0;">
+        <Icon name="warn" size={20} />
         <span>
           {$t('debugConfigBaudWarningReceipt')}
         </span>
@@ -121,6 +124,7 @@
 
     {#if uartBaudSavedNotice}
       <div class="notice info-panel" style="margin-top: 10px; margin-bottom: 0;">
+        <Icon name="dot" size={20} />
         <span>{$t('debugConfigUartBaudSaved')}</span>
         <button class="primary small-btn" onclick={onreboot} disabled={busy || !unlocked}>{$t('debugRebootApplyConfig')}</button>
       </div>
@@ -131,7 +135,7 @@
     {@const { draft, rawText, validation, setDraft, setNumericInput } = form}
     {#each usbHostGroups as grp (grp.titleKey)}
       <section class="panel cfg-group">
-        <h4>{$t(grp.titleKey)}</h4>
+        <h4><Icon name={grp.icon} size={16} />{$t(grp.titleKey)}</h4>
         {#each grp.keys as k (k)}
           {@const entry = byKey[k]}
           {#if entry}
@@ -291,7 +295,10 @@
               </div>
 
               <div>
-                <span class="badge" class:badge-warn={badge.warn}>{badge.text}</span>
+                <span class="badge" class:badge-warn={badge.warn}>
+                  <Icon name={badge.warn ? 'warn' : 'dot'} size={14} />
+                  {badge.text}
+                </span>
               </div>
             </div>
           {/if}

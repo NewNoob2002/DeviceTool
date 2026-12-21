@@ -2,6 +2,7 @@
   import type { SerialBaudProbeEvent } from '../../bindings/devicetool/app/models';
   import { baudEvidenceName } from '../display';
   import { t, translateMessage } from '../i18n';
+  import Icon from './Icon.svelte';
 
   let { probe }: { probe: SerialBaudProbeEvent } = $props();
 
@@ -24,7 +25,10 @@
       {#if probe.port}<span class="badge mono">{probe.port}</span>{/if}
     </div>
     {#key phase}
-      <span class="badge badge-info status-indicator">{$t(phase?.[0] ?? 'shellMatchingBaud')}</span>
+      <span class="badge badge-info status-indicator">
+        <Icon name="dot" size={14} />
+        {$t(phase?.[0] ?? 'shellMatchingBaud')}
+      </span>
     {/key}
   </div>
 
@@ -48,11 +52,11 @@
           {#if item.status === 'probing'}
             <span class="capsule-dot" aria-hidden="true"></span>
           {:else if item.status === 'matched'}
-            <span aria-hidden="true">✓</span>
+            <Icon name="check" size={14} />
           {:else if item.status === 'failed'}
-            <span aria-hidden="true">×</span>
+            <Icon name="error" size={14} />
           {:else}
-            <span aria-hidden="true">○</span>
+            <Icon name="dot" size={14} />
           {/if}
           <span>{item.baud}</span>
           {#if item.status === 'probing'}
