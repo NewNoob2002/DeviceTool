@@ -29,10 +29,18 @@ type Progress struct {
 	Message    string
 }
 
+// WriteRegion 描述在同一 ROM 会话内额外写入的扇区对齐区域。
+type WriteRegion struct {
+	Offset uint32
+	Data   []byte
+}
+
 type FlashOptions struct {
-	BaudRate   int
-	Offset     uint32
-	VerifyMD5  bool // 显式启用校验。
-	SkipMD5    bool // 默认校验，仅在未显式启用时允许跳过。
-	OnProgress func(Progress)
+	BaudRate    int
+	Offset      uint32
+	FlashSize   uint32        // 0 时使用烧录器默认值（4 MB）
+	ExtraWrites []WriteRegion // 主镜像校验通过后、复位前按序写入并校验
+	VerifyMD5   bool          // 显式启用校验。
+	SkipMD5     bool          // 默认校验，仅在未显式启用时允许跳过。
+	OnProgress  func(Progress)
 }

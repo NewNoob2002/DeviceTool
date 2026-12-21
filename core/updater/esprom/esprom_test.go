@@ -289,3 +289,86 @@ func TestFlashCancellation(t *testing.T) {
 		t.Fatalf("flash = %v, commands = %d", err, len(tr.Sent()))
 	}
 }
+
+func TestFlash8MBAndExtraRegions(t *testing.T) {
+	// 8 MB 越界检查：默认 4 MB 拒绝 0x400000；显式 8 MB 允许 0x600000、拒绝 0x800000。
+	tr := fake.New(transport.Info{BaudRate: BootBaud})
+	if err := flash(context.Background(), tr, testApp(), updater.FlashOptions{Offset: 0x400000}, noWait); err == nil {
+		t.Fatal("default 4 MB accepted offset at 4 MB")
+	}
+	if err := flash(context.Background(), tr, testApp(), updater.FlashOptions{Offset: 0x800000, FlashSize: 8 * 1024 * 1024}, noWait); err == nil {
+		t.Fatal("8 MB accepted offset at 8 MB")
+	}
+	if err := flash(context.Background(), tr, testApp(), updater.FlashOptions{
+		Offset: 0x10000, FlashSize: 8 * 1024 * 1024,
+		ExtraWrites: []updater.WriteRegion{{Offset: 0x800000, Data: bytes.Repeat([]byte{0xFF}, 0x2000)}},
+	}, noWait); err == nil {
+		t.Fatal("8 MB accepted extra region beyond flash size")
+	}
+
+	// 验证 SPI_SET_PARAMS 携带 8 MB 且 ExtraWrites（模拟 otadata 0xD000/0x2000）被写入并校验 MD5。
+	raw := make([]byte, 0x1000)
+	raw[0] = 0xE9
+	otadata := bytes.Repeat([]byte{0xFF}, 0x2000)
+	var spiFlashSize uint32
+	type writeRec struct {
+		offset uint32
+		raw    []byte
+	}
+	var begins []uint32
+	var md5Checks []uint32
+	var curBuf []byte
+	var writes []writeRec
+	tr.SetResponder(func(frame []byte) []fake.Step {
+		d := SLIPDecoder{}
+		p := d.Feed(frame)[0]
+		op, data := p[1], p[8:]
+		var body []byte
+		switch op {
+		case OpSync:
+			return []fake.Step{{Data: romResponse(op, nil, 0, 0, 0, 0)}}
+		case OpSPIAttach:
+		case OpSPISetParams:
+			spiFlashSize = binary.LittleEndian.Uint32(data[4:8])
+		case OpFlashDeflBegin:
+			off := binary.LittleEndian.Uint32(data[12:16])
+			begins = append(begins, off)
+			curBuf = nil
+		case OpFlashDeflData:
+			curBuf = append(curBuf, data[16:]...)
+		case OpSPIFlashMD5:
+			off := binary.LittleEndian.Uint32(data[0:4])
+			md5Checks = append(md5Checks, off)
+			z, err := zlib.NewReader(bytes.NewReader(curBuf))
+			if err != nil {
+				t.Fatal(err)
+			}
+			inflated, err := io.ReadAll(z)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = z.Close()
+			writes = append(writes, writeRec{offset: off, raw: inflated})
+			body = fmt.Appendf(nil, "%x", md5.Sum(inflated))
+		}
+		return []fake.Step{{Data: romResponse(op, body, 0, 0, 0, 0)}}
+	})
+	err := flash(context.Background(), tr, raw, updater.FlashOptions{
+		Offset:      0x10000,
+		FlashSize:   8 * 1024 * 1024,
+		ExtraWrites: []updater.WriteRegion{{Offset: 0xD000, Data: otadata}},
+		VerifyMD5:   true,
+	}, noWait)
+	if err != nil {
+		t.Fatalf("flash 8MB = %v", err)
+	}
+	if spiFlashSize != 8*1024*1024 {
+		t.Fatalf("SPI_SET_PARAMS flash size = %d", spiFlashSize)
+	}
+	if !slices.Equal(begins, []uint32{0x10000, 0xD000}) || !slices.Equal(md5Checks, []uint32{0x10000, 0xD000}) {
+		t.Fatalf("begins = %x, md5 = %x", begins, md5Checks)
+	}
+	if len(writes) != 2 || !bytes.Equal(writes[0].raw, raw) || !bytes.Equal(writes[1].raw, otadata) {
+		t.Fatalf("writes mismatch: len=%d", len(writes))
+	}
+}
