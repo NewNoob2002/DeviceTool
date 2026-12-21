@@ -626,14 +626,20 @@
               {#each products.values() as product (product.id)}
                 {@const transport = product.transport}
                 {@const usb = transport.kind === 'usb'}
+                {@const usbSerial = !usb && (transport.usb_bridges?.length ?? 0) > 0}
                 {@const vid = transport.vid === undefined ? '' : hex(transport.vid, 4)}
+                {@const badge = usb
+                  ? (vid ? `USB ${vid}` : 'USB')
+                  : usbSerial
+                    ? (transport.boot_baud && !transport.auto_baud ? `USB-Serial · ${transport.boot_baud}` : 'USB-Serial')
+                    : 'RS232 / UART'}
                 <div>
                   <strong>
                     <Icon name={usb ? 'usb' : 'cable'} size={18} />
                     {product.name}
-                    <span class="mono muted">{usb ? (vid ? `USB ${vid}` : 'USB') : 'RS232 / UART'}</span>
+                    <span class="mono muted">{badge}</span>
                   </strong>
-                  <p>{usb ? $t('shellUsbHelp', { vid }) : $t('shellSerialHelp')}</p>
+                  <p>{usb ? $t('shellUsbHelp', { vid }) : usbSerial ? $t('shellUsbSerialHelp') : $t('shellSerialHelp')}</p>
                 </div>
               {/each}
             </div>
