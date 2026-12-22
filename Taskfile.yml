@@ -2,9 +2,12 @@ version: '3'
 
 tasks:
   build:
+    vars:
+      VERSION:
+        sh: cat VERSION
     cmds:
       - task: frontend:build
-      - go build -tags 'production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -o bin/devicetool-desktop ./cmd/devicetool-desktop
+      - go build -tags 'production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -ldflags '-X main.version={{.VERSION}}' -o bin/devicetool-desktop ./cmd/devicetool-desktop
 
   frontend:build:
     internal: true

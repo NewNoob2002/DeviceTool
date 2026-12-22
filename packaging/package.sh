@@ -63,13 +63,15 @@ EOF
     # 让 Go 构建缓存区分每次暂存的 SDK 路径，避免复用旧的链接参数。
     export CGO_CPPFLAGS="\"-I$sdk/include\""
     # Zig 外链未采用 Go 传入的 -mwindows，直接指定 PE 子系统。
-    go build -trimpath -tags production -ldflags '-H windowsgui -extldflags=-Wl,--subsystem,windows' \
+    go build -trimpath -tags production -ldflags "-X main.version=$version -H windowsgui -extldflags=-Wl,--subsystem,windows" \
         -o "$package/devicetool-desktop.exe" ./cmd/devicetool-desktop
     go build -trimpath -o "$package/devtool.exe" ./cmd/devtool
+    go build -trimpath -o "$package/rtkcon.exe" ./cmd/rtkcon
 else
     export GOOS=linux GOARCH="$arch" CGO_ENABLED=1
-    go build -trimpath -tags production -o "$package/devicetool-desktop" ./cmd/devicetool-desktop
+    go build -trimpath -tags production -ldflags "-X main.version=$version" -o "$package/devicetool-desktop" ./cmd/devicetool-desktop
     go build -trimpath -o "$package/devtool" ./cmd/devtool
+    go build -trimpath -o "$package/rtkcon" ./cmd/rtkcon
     cp packaging/70-devicetool.rules "$package/"
 fi
 

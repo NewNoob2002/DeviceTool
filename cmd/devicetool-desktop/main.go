@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"sync/atomic"
 	"time"
 
 	"devicetool/app"
@@ -16,19 +17,35 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var current atomic.Pointer[application.WebviewWindow] // 单实例回调可能早于窗口创建
 	desktop := application.New(application.Options{
-		Name:           "DeviceTool",
-		Description:    "统一设备维护工作台",
-		Assets:         application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets())},
-		Services:       []application.Service{application.NewService(service)},
-		SingleInstance: &application.SingleInstanceOptions{UniqueID: "io.devicetool.desktop"},
+		Name:        "DeviceTool",
+		Description: "统一设备维护工作台",
+		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets()), Middleware: noStore},
+		Services:    []application.Service{application.NewService(service)},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "io.devicetool.desktop",
+			// 第二个进程会直接退出。把已有窗口带到前台，标题中的版本号可说明当前运行的是哪一版。
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				window := current.Load()
+				if window == nil {
+					return
+				}
+				if window.IsMinimised() {
+					window.UnMinimise()
+				}
+				window.Show()
+				window.Focus()
+			},
+		},
 	})
 	window := desktop.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "DeviceTool · 设备维护", Width: 1280, Height: 800, MinWidth: 1024, MinHeight: 680,
+		Title: windowTitle(), URL: startURL(), Width: 1280, Height: 800, MinWidth: 1024, MinHeight: 680,
 		Hidden:           true,
 		BackgroundType:   application.BackgroundTypeSolid,
 		BackgroundColour: application.NewRGB(0x0e, 0x11, 0x16), // 与 HTML 首屏的深色背景一致。
 	})
+	current.Store(window)
 	desktop.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		// 正常由前端在壳层就绪后显示。页面或 IPC 加载失败时仍显示窗口。
 		go func() {
