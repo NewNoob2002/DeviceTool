@@ -3,7 +3,7 @@
   import { Events } from '@wailsio/runtime';
   import { DevicetoolChanged, SerialBaudProbe } from '../../bindings/events';
   import * as Service from '../../bindings/devicetool/app/service';
-  import { UpgradeStep, type Candidate, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../../bindings/devicetool/app/models';
+  import { UpgradeStep, type Candidate, type IdentityProvisionResult, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../../bindings/devicetool/app/models';
   import { Mode, type Descriptor } from '../../bindings/devicetool/core/product/models';
   import { InstallStage } from '../../bindings/devicetool/core/session/models';
   import AdminPanel from '../pages/AdminPanel.svelte';
@@ -23,7 +23,8 @@
   type ThemePref = 'dark' | 'light' | 'system';
 
   const empty: State = {
-    Device: null, Info: null, Config: null, Slots: null, SlotsError: '', InfoError: '', ConfigError: '',
+    Device: null, Info: null, Config: null, ProductIdentity: null, Slots: null,
+    SlotsError: '', InfoError: '', ConfigError: '', ProductIdentityError: '',
     Busy: '', CanCancel: false, ReceiveError: '', LogStreaming: false,
     Admin: { ChallengeHex: '', Authenticated: false, KeyFileName: '', KeyFingerprint: '' },
     Debug: {
@@ -292,6 +293,10 @@
 
   async function provision(serial: string, hwVersion: string, pid: number): Promise<ProvisionResult | undefined> {
     return perform(() => Service.Provision(serial, hwVersion, pid));
+  }
+
+  async function provisionIdentity(serial: string, hwVersion: string, partNumber: string): Promise<IdentityProvisionResult | undefined> {
+    return perform(() => Service.ProvisionIdentity(serial, hwVersion, partNumber));
   }
 
   async function clearLogs() {
@@ -691,6 +696,7 @@
                       state={snapshot}
                       {busy}
                       onprovision={provision}
+                      onprovisionIdentity={provisionIdentity}
                       onrefresh={() => perform(Service.RefreshInfo)}
                       ontoBoot={() => perform(() => Service.SwitchMode(Mode.ModeBoot))}
                     />

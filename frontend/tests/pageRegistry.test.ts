@@ -27,7 +27,7 @@ test('main pages are ordered and filtered by declared features and product', () 
   assert.deepEqual(ids('slam', features('slam')), ['info', 'upgrade', 'production', 'admin', 'debug']);
   assert.deepEqual(ids('usbhost', features('usbhost')), ['info', 'upgrade', 'slots', 'production', 'debug', 'rtcm']);
   assert.deepEqual(ids('usbhost', []), ['info', 'upgrade']);
-  assert.deepEqual(ids('extspeaker', features('extspeaker')), ['info', 'speaker', 'upgrade', 'debug']);
+  assert.deepEqual(ids('extspeaker', features('extspeaker')), ['info', 'speaker', 'upgrade', 'production', 'debug']);
 });
 
 test('debug subtabs preserve declaration, capability gating, and product-specific order', () => {

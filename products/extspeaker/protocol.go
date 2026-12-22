@@ -44,6 +44,8 @@ func (profile) DebugActionInfo(action string) (product.ActionInfo, bool) {
 		return product.ActionInfo{RequiredDBG1: dbg1.CapTelemetry}, true
 	case "set_volume":
 		return product.ActionInfo{RequiredDBG1: dbg1.CapConfig}, true
+	case "product_config_get", "product_config_set":
+		return product.ActionInfo{RequiredDBG1: CapProductConfig}, true
 	default:
 		return product.ActionInfo{}, false
 	}
@@ -74,6 +76,8 @@ func (profile) DebugDeviceErrorMessage(cmd dbg1.Command) string {
 		return "backend.speaker.scanStartRejected"
 	case dbg1.CmdRegRead:
 		return "backend.speaker.chargerReadFailed"
+	case CmdProductConfigSet:
+		return "backend.speaker.productConfigRejected"
 	default:
 		return ""
 	}
@@ -122,6 +126,21 @@ func (profile) HandleAction(ctx context.Context, action string, args map[string]
 			return nil, err
 		}
 		return dbg1.DecodeConfigSetValue(body)
+	case "product_config_get":
+		return (profile{}).GetIdentity(ctx, call)
+	case "product_config_set":
+		serial, _ := args["device_serial"].(string)
+		hw, _ := args["hw_version"].(string)
+		pn, _ := args["part_number"].(string)
+		id := product.ProductIdentity{
+			DeviceSerial:    strings.TrimSpace(serial),
+			HardwareVersion: strings.TrimSpace(hw),
+			PartNumber:      strings.TrimSpace(pn),
+		}
+		if err := (profile{}).ValidateIdentity(id); err != nil {
+			return nil, err
+		}
+		return (profile{}).SetIdentity(ctx, id, call)
 	default:
 		return nil, actionError("backend.debug.actionUnsupported", map[string]any{"action": action})
 	}

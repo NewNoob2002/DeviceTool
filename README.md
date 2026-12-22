@@ -8,7 +8,7 @@ DeviceTool 是面向嵌入式研发、产测和现场维护的设备工具，提
 | --- | --- | --- |
 | SLAM（`slam`） | 原生 USB，FWUP 和 DBG1 使用独立接口 | MCUboot 固件升级、产测、管理员操作，以及 App 电源遥测、配置、日志和寄存器读取 |
 | USBHost（`usbhost`） | 串口，FWUP、DBG1 和 RTCM 共用链路，支持自动匹配波特率 | MCUboot 固件升级、产测、双槽查询，以及 App 链路统计、配置、日志和 RTCM 监视与录制 |
-| ExtSpeaker（`extspeaker`） | USB 转串口，App 维护使用 DBG1，升级使用 ESP ROM 串口烧录 | 扬声器状态和控制、蓝牙扫描与配对、音量、调试遥测、配置和寄存器读取 |
+| ExtSpeaker（`extspeaker`） | USB 转串口，App 维护使用 DBG1，升级使用 ESP ROM 串口烧录 | 扬声器状态和控制、蓝牙扫描与配对、音量、产测产品信息（SN/PN/硬件版本，写一次到 `fctry`）、8 MB 烧录（纯 app 自动清空 `otadata`）、调试遥测、配置和寄存器读取 |
 
 桌面端根据当前产品、运行模式和固件能力位决定可用操作。`devtool catalog` 导出两个入口共同注册的产品描述，`devtool --help` 列出 CLI 命令。
 

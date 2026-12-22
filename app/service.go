@@ -35,22 +35,24 @@ type Device struct {
 }
 
 type State struct {
-	Device       *Device
-	Info         *fwup.DeviceInfoResponse
-	Config       *fwup.ProductConfig
-	Slots        *SlotInfoSnapshot
-	SlotsError   string
-	InfoError    string
-	ConfigError  string
-	Busy         string
-	CanCancel    bool
-	ReceiveError string
-	LogStreaming bool
-	Admin        AdminState
-	Debug        DebugState
-	Telemetry    *TelemetrySnapshot
-	Image        *ImagePreview
-	Upgrade      UpgradeState
+	Device               *Device
+	Info                 *fwup.DeviceInfoResponse
+	Config               *fwup.ProductConfig
+	ProductIdentity      *product.ProductIdentity
+	Slots                *SlotInfoSnapshot
+	SlotsError           string
+	InfoError            string
+	ConfigError          string
+	ProductIdentityError string
+	Busy                 string
+	CanCancel            bool
+	ReceiveError         string
+	LogStreaming         bool
+	Admin                AdminState
+	Debug                DebugState
+	Telemetry            *TelemetrySnapshot
+	Image                *ImagePreview
+	Upgrade              UpgradeState
 }
 
 type Candidate struct {
@@ -388,9 +390,9 @@ func (s *Service) detach() error {
 	s.mu.Lock()
 	conn := s.conn
 	s.conn = nil
-	s.state.Device, s.state.Info, s.state.Config = nil, nil, nil
+	s.state.Device, s.state.Info, s.state.Config, s.state.ProductIdentity = nil, nil, nil, nil
 	s.state.Slots, s.state.SlotsError, s.state.Telemetry = nil, "", nil
-	s.state.InfoError, s.state.ConfigError, s.state.ReceiveError = "", "", ""
+	s.state.InfoError, s.state.ConfigError, s.state.ProductIdentityError, s.state.ReceiveError = "", "", "", ""
 	s.state.LogStreaming = false
 	s.state.Debug = DebugState{}
 	s.unlockTimeoutSec = 0
@@ -411,7 +413,8 @@ func (s *Service) detach() error {
 func (s *Service) refreshInfo(ctx context.Context, conn *core.Connection) {
 	var info *fwup.DeviceInfoResponse
 	var config *fwup.ProductConfig
-	var infoErr, configErr error
+	var ident *product.ProductIdentity
+	var infoErr, configErr, identErr error
 	if conn.Descriptor().SupportsFWUP() {
 		value, err := conn.DeviceInfo(ctx)
 		infoErr = err
@@ -425,11 +428,20 @@ func (s *Service) refreshInfo(ctx context.Context, conn *core.Connection) {
 				config = &value
 			}
 		}
+	} else if prov, ok := conn.Product().(product.IdentityProvisioner); ok {
+		if conn.Device().DBG1.Capabilities&prov.IdentityCapability() != 0 {
+			value, err := prov.GetIdentity(ctx, conn.RequestDBG1)
+			identErr = err
+			if err == nil {
+				ident = &value
+			}
+		}
 	}
 	s.mu.Lock()
 	s.state.Info = info
 	s.state.Config = config
-	s.state.InfoError, s.state.ConfigError = message(infoErr), message(configErr)
+	s.state.ProductIdentity = ident
+	s.state.InfoError, s.state.ConfigError, s.state.ProductIdentityError = message(infoErr), message(configErr), message(identErr)
 	s.dirty = true
 	s.mu.Unlock()
 }

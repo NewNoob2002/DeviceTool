@@ -135,12 +135,63 @@ func (c *client) sync(ctx context.Context) error {
 	return nil
 }
 
-func (c *client) configure(ctx context.Context) error {
+func (c *client) configure(ctx context.Context, flashSize uint32) error {
 	if _, err := c.command(ctx, commandTimeout, OpSPIAttach, words(0, 0), 0, 0); err != nil {
 		return err
 	}
-	_, err := c.command(ctx, commandTimeout, OpSPISetParams, words(0, FlashSize, 65536, 4096, 256, 0xffff), 0, 0)
+	_, err := c.command(ctx, commandTimeout, OpSPISetParams, words(0, flashSize, 65536, 4096, 256, 0xffff), 0, 0)
 	return err
+}
+
+func compressRegion(raw []byte) ([]byte, error) {
+	var compressed bytes.Buffer
+	writer := zlib.NewWriter(&compressed)
+	if _, err := writer.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return compressed.Bytes(), nil
+}
+
+func (c *client) writeRegion(ctx context.Context, raw, data []byte, offset uint32, verifyMD5 bool, onChunk func(sent int)) error {
+	size := uint32(len(raw))
+	params := words((size+blockSize-1)/blockSize*blockSize, uint32((len(data)+blockSize-1)/blockSize), blockSize, offset)
+	if _, err := c.command(ctx, 60*time.Second, OpFlashDeflBegin, params, 0, 0); err != nil {
+		return err
+	}
+	for start := 0; start < len(data); start += blockSize {
+		end := min(start+blockSize, len(data))
+		chunk := data[start:end]
+		checksum := byte(0xef)
+		for _, b := range chunk {
+			checksum ^= b
+		}
+		payload := append(words(uint32(len(chunk)), uint32(start/blockSize), 0, 0), chunk...)
+		if _, err := c.command(ctx, deflDataTimeout, OpFlashDeflData, payload, checksum, 0); err != nil {
+			return err
+		}
+		if onChunk != nil {
+			onChunk(int(int64(end) * int64(len(raw)) / int64(len(data))))
+		}
+	}
+	// The ESP32 ROM exits on FLASH_DEFL_END, so leave it pending until after MD5.
+	if c.statusBytes == 2 {
+		if _, err := c.command(ctx, commandTimeout, OpFlashDeflEnd, words(1), 0, 0); err != nil {
+			return err
+		}
+	}
+	if verifyMD5 {
+		hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(offset, size, 0, 0), 0, 32)
+		if err != nil {
+			return err
+		}
+		if string(hash) != fmt.Sprintf("%x", md5.Sum(raw)) {
+			return fmt.Errorf("esprom: flash MD5 mismatch (received %q)", hash)
+		}
+	}
+	return nil
 }
 
 func (c *client) changeBaud(ctx context.Context, bc transport.BaudController, baud int, wait sleeper) error {
@@ -166,19 +217,31 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(rawImage) == 0 || opts.Offset%4096 != 0 || uint64(opts.Offset)+uint64(len(rawImage)) > FlashSize {
+	flashSize := opts.FlashSize
+	if flashSize == 0 {
+		flashSize = FlashSize
+	}
+	if len(rawImage) == 0 || opts.Offset%4096 != 0 || uint64(opts.Offset)+uint64(len(rawImage)) > uint64(flashSize) {
 		return errors.New("esprom: image range exceeds flash capacity or offset is not sector aligned")
+	}
+	for _, extra := range opts.ExtraWrites {
+		if len(extra.Data) == 0 || extra.Offset%4096 != 0 || uint64(extra.Offset)+uint64(len(extra.Data)) > uint64(flashSize) {
+			return errors.New("esprom: extra region exceeds flash capacity or offset is not sector aligned")
+		}
 	}
 	if opts.BaudRate < 0 || uint64(opts.BaudRate) > 1<<32-1 {
 		return errors.New("esprom: invalid baud rate")
 	}
-	var compressed bytes.Buffer
-	writer := zlib.NewWriter(&compressed)
-	if _, err := writer.Write(rawImage); err != nil {
+	data, err := compressRegion(rawImage)
+	if err != nil {
 		return err
 	}
-	if err := writer.Close(); err != nil {
-		return err
+	extraCompressed := make([][]byte, len(opts.ExtraWrites))
+	for i, extra := range opts.ExtraWrites {
+		extraCompressed[i], err = compressRegion(extra.Data)
+		if err != nil {
+			return err
+		}
 	}
 	progress := func(stage string, sent int, message string) {
 		if opts.OnProgress != nil {
@@ -212,7 +275,7 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 					c.decoder, c.pending = SLIPDecoder{}, nil
 				}
 				if err = c.sync(ctx); err == nil {
-					return c.configure(ctx)
+					return c.configure(ctx, flashSize)
 				}
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -242,40 +305,26 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 			}
 		}
 	}
+	verifyMD5 := opts.VerifyMD5 || !opts.SkipMD5
 	progress(updater.StageErase, 0, "")
-	size := uint32(len(rawImage))
-	data := compressed.Bytes()
-	params := words((size+blockSize-1)/blockSize*blockSize, uint32((len(data)+blockSize-1)/blockSize), blockSize, opts.Offset)
-	if _, err := c.command(ctx, 60*time.Second, OpFlashDeflBegin, params, 0, 0); err != nil {
+	if err := c.writeRegion(ctx, rawImage, data, opts.Offset, false, func(sent int) {
+		progress(updater.StageTransferring, sent, "")
+	}); err != nil {
 		return err
 	}
-	for start := 0; start < len(data); start += blockSize {
-		end := min(start+blockSize, len(data))
-		chunk := data[start:end]
-		checksum := byte(0xef)
-		for _, b := range chunk {
-			checksum ^= b
-		}
-		payload := append(words(uint32(len(chunk)), uint32(start/blockSize), 0, 0), chunk...)
-		if _, err := c.command(ctx, deflDataTimeout, OpFlashDeflData, payload, checksum, 0); err != nil {
-			return err
-		}
-		progress(updater.StageTransferring, int(int64(end)*int64(len(rawImage))/int64(len(data))), "")
-	}
-	// The ESP32 ROM exits on FLASH_DEFL_END, so leave it pending until after MD5.
-	if c.statusBytes == 2 {
-		if _, err := c.command(ctx, commandTimeout, OpFlashDeflEnd, words(1), 0, 0); err != nil {
-			return err
-		}
-	}
-	if opts.VerifyMD5 || !opts.SkipMD5 {
+	if verifyMD5 {
 		progress(updater.StageVerifying, len(rawImage), "")
-		hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(opts.Offset, size, 0, 0), 0, 32)
+		hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(opts.Offset, uint32(len(rawImage)), 0, 0), 0, 32)
 		if err != nil {
 			return err
 		}
 		if string(hash) != fmt.Sprintf("%x", md5.Sum(rawImage)) {
 			return fmt.Errorf("esprom: flash MD5 mismatch (received %q)", hash)
+		}
+	}
+	for i, extra := range opts.ExtraWrites {
+		if err := c.writeRegion(ctx, extra.Data, extraCompressed[i], extra.Offset, verifyMD5, nil); err != nil {
+			return err
 		}
 	}
 	progress(updater.StageRebooting, len(rawImage), "")
@@ -285,6 +334,6 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 		}
 		return nil
 	}
-	_, err := c.command(ctx, commandTimeout, OpFlashDeflEnd, words(0), 0, 0)
+	_, err = c.command(ctx, commandTimeout, OpFlashDeflEnd, words(0), 0, 0)
 	return err
 }

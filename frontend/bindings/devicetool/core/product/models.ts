@@ -68,6 +68,17 @@ export enum ModeSource {
     ModeFromHELLO = "fwup_hello",
 };
 
+/**
+ * ProductIdentity 描述通过非 FWUP 通道（如 DBG1）读写的产品产测身份。
+ */
+export interface ProductIdentity {
+    "Provisioned": boolean;
+    "Unavailable": boolean;
+    "DeviceSerial": string;
+    "HardwareVersion": string;
+    "PartNumber": string;
+}
+
 export interface Transport {
     "kind": transport$0.Kind;
     "vid"?: number;

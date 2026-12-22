@@ -146,6 +146,13 @@ export function Provision(deviceSerial: string, hardwareVersion: string, applica
 }
 
 /**
+ * ProvisionIdentity 通过产品实现的 IdentityProvisioner（如 ExtSpeaker DBG1 0x57/0x58）写入一次性产品信息。
+ */
+export function ProvisionIdentity(deviceSerial: string, hardwareVersion: string, partNumber: string): $CancellablePromise<$models.IdentityProvisionResult> {
+    return $Call.ByID(1698629371, deviceSerial, hardwareVersion, partNumber);
+}
+
+/**
  * ReadDebugRegisters 读取设备白名单寄存器（DBG1 0x30，只读，需 bit 3）。
  */
 export function ReadDebugRegisters(device: number, startReg: number, length: number): $CancellablePromise<$models.RegisterReadResult> {

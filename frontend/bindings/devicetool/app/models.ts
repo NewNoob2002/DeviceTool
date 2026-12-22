@@ -112,6 +112,17 @@ export interface Discovery {
     "Warning": string;
 }
 
+/**
+ * IdentityProvisionResult 描述基于 DBG1 的产品产测信息写入结果。
+ */
+export interface IdentityProvisionResult {
+    /**
+     * "written" | "already_provisioned_match"
+     */
+    "Status": string;
+    "Identity": product$0.ProductIdentity;
+}
+
 export interface ImagePreview {
     "Name": string;
     "Size": number;
@@ -263,10 +274,12 @@ export interface State {
     "Device": Device | null;
     "Info": fwup$0.DeviceInfoResponse | null;
     "Config": fwup$0.ProductConfig | null;
+    "ProductIdentity": product$0.ProductIdentity | null;
     "Slots": SlotInfoSnapshot | null;
     "SlotsError": string;
     "InfoError": string;
     "ConfigError": string;
+    "ProductIdentityError": string;
     "Busy": string;
     "CanCancel": boolean;
     "ReceiveError": string;

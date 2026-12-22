@@ -18,6 +18,7 @@ export type {
     DebugState,
     Device,
     Discovery,
+    IdentityProvisionResult,
     ImagePreview,
     LogBatch,
     LogEntry,

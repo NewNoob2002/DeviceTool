@@ -538,11 +538,16 @@ func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
 				ops = append(ops, op)
 				var body []byte
 				if op == esprom.OpSPIFlashMD5 {
-					if len(packet) != 24 || binary.LittleEndian.Uint32(packet[8:]) != 0x10000 ||
-						binary.LittleEndian.Uint32(packet[12:]) != uint32(len(data)) {
+					off := binary.LittleEndian.Uint32(packet[8:])
+					sz := binary.LittleEndian.Uint32(packet[12:])
+					switch {
+					case len(packet) == 24 && off == 0x10000 && sz == uint32(len(data)):
+						body = fmt.Appendf(nil, "%x", md5.Sum(data))
+					case len(packet) == 24 && off == 0xD000 && sz == 0x2000:
+						body = fmt.Appendf(nil, "%x", md5.Sum(bytes.Repeat([]byte{0xFF}, 0x2000)))
+					default:
 						return []fake.Step{{Err: fmt.Errorf("wrong verify range %x", packet)}}
 					}
-					body = fmt.Appendf(nil, "%x", md5.Sum(data))
 				}
 				res := binary.LittleEndian.AppendUint16([]byte{1, op}, uint16(len(body)+4))
 				res = append(res, 0, 0, 0, 0)
@@ -604,6 +609,7 @@ func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
 	}
 	after := s.Snapshot()
 	wantOps := []byte{esprom.OpSync, esprom.OpSPIAttach, esprom.OpSPISetParams, esprom.OpChangeBaud,
+		esprom.OpFlashDeflBegin, esprom.OpFlashDeflData, esprom.OpSPIFlashMD5,
 		esprom.OpFlashDeflBegin, esprom.OpFlashDeflData, esprom.OpSPIFlashMD5}
 	if len(opened) != 3 || !slices.Equal(ops, wantOps) || !slices.Equal(waits, []time.Duration{2500 * time.Millisecond}) {
 		t.Fatalf("opened=%d ops=%x waits=%v", len(opened), ops, waits)

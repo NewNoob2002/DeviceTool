@@ -11,6 +11,7 @@ export type {
     Descriptor,
     Feature,
     ID,
+    ProductIdentity,
     Transport,
     USBBridge
 } from "./models.js";
