@@ -1,6 +1,6 @@
 # 功能门禁与 CI 规划
 
-状态：规划，尚未创建工作流。截至 2026-12-22，仓库没有 `.github/`，`master` 没有分支保护，所有检查都靠本地手动执行。
+状态：第一阶段已实现（`task check` 与 [ci.yml](../.github/workflows/ci.yml)），其余阶段为规划。截至 2026-12-22，`master` 尚无分支保护，CI 失败不会自动阻止合并。
 
 目标：每个已修复的缺陷都有自动检查；PR 在几分钟内得到结果；随机搜索和打包不拖慢 PR；真机验证有明确入口，不由模拟结果代替。
 
@@ -50,7 +50,7 @@
 | `nightly.yml` | `property`、`package` | 种子取运行编号并写入日志；失败时附重放命令；上传安装包，保留 7 天 |
 | `release.yml` | `release` | 由 `v*` 标签触发；核对标签与 `VERSION`；生成草稿发布，真机清单完成后人工发布 |
 
-- **环境**：`ubuntu-24.04`。安装 `libusb-1.0-0-dev`、`libgtk-4-dev`、`libwebkitgtk-6.0-dev`、`pkg-config`；打包作业另需 `libarchive-tools` 和 `uv`。包名需在首次运行时核实。
+- **环境**：`ubuntu-24.04`。安装 `libusb-1.0-0-dev`、`libgtk-4-dev`、`libwebkitgtk-6.0-dev`、`pkg-config`；打包作业另需 `libarchive-tools` 和 `uv`。
 - **版本**：Go 读取 `go.mod`；Node 固定为 24（README 要求；开发机当前是 26）；`wails3` 固定为 v3.1.0，与模块一致。
 - **bindings 一致性**：运行 `wails3 generate bindings -ts -i ./cmd/devicetool-desktop`，随后 `git diff --exit-code frontend/bindings`。
 - **测试入口**：核对 `npm test` 输出的测试数不为 0，防止 `13a1310` 那类入口失效后仍显示通过。
@@ -68,7 +68,7 @@
 
 ## 6. 实施顺序
 
-1. **第一阶段**：增加 `task check`（L0 + L1），本地与 CI 共用同一入口；创建 `ci.yml`。
+1. **第一阶段（已实现）**：`task check` 运行 L0 与 L1，`task check:bindings` 核对生成代码；`ci.yml` 覆盖 L0–L2。
 2. **第二阶段**：连续若干 PR 稳定后，为 `master` 开启分支保护：必须经 PR 合并、`gate` 必过、禁止强制推送。
 3. **第三阶段**：创建 `nightly.yml`，评估界面测试。
 4. **第四阶段**：创建 `release.yml` 和真机清单模板。

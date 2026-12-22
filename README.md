@@ -40,7 +40,7 @@ task test
 npm --prefix frontend run check
 ```
 
-`task test` 执行 `go test ./...` 和 `npm --prefix frontend test`。如只运行检查而跳过桌面构建，先执行 `npm --prefix frontend ci --no-audit --no-fund` 安装前端依赖。只需重新生成绑定时执行 `task bindings`。开发构建通过 `frontend/assets.go` 从运行目录下的 `frontend/dist/` 读取资源。
+`task test` 执行 `go test ./...` 和 `npm --prefix frontend test`。提交前运行 `task check`，它与 CI 使用相同的格式、静态分析、竞态和前端检查；修改 Go 服务接口后再运行 `task check:bindings`。门禁说明见 [`docs/quality-gates.md`](docs/quality-gates.md)。如只运行检查而跳过桌面构建，先执行 `npm --prefix frontend ci --no-audit --no-fund` 安装前端依赖。只需重新生成绑定时执行 `task bindings`。开发构建通过 `frontend/assets.go` 从运行目录下的 `frontend/dist/` 读取资源。
 
 可用 CLI 内建模拟 Boot 设备验证协议流程，无需连接真机。
 

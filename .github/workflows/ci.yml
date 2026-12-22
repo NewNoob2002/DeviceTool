@@ -1,0 +1,91 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  WAILS_VERSION: v3.1.0 # 与 go.mod 中的 wails/v3 保持一致
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - &native-deps
+        name: 安装 libusb、GTK 4 和 WebKitGTK 6.0
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pkg-config libusb-1.0-0-dev libgtk-4-dev libwebkitgtk-6.0-dev
+      - &wails
+        name: 安装 wails3
+        run: |
+          test "$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)" = "$WAILS_VERSION"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+      - run: wails3 task check:go
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # 与 Taskfile 的 check:frontend 相同；直接执行可省去安装 Go 与 wails3。
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - run: npm --prefix frontend run check
+      - run: sh scripts/check-frontend-tests.sh
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *setup-go
+      - *setup-node
+      - *native-deps
+      - *wails
+      - run: wails3 task check:bindings
+      - run: wails3 task build
+      - run: |
+          go build -o bin/devtool ./cmd/devtool
+          go build -o bin/rtkcon ./cmd/rtkcon
+      - name: CLI 冒烟
+        run: |
+          ./bin/devtool catalog | jq -e 'length > 0' > /dev/null
+          ./bin/devtool hello --transport fake | grep -F 'mode=boot-recovery'
+
+  # 分支保护只需要求这一项。上游被跳过或取消时也必须失败。
+  gate:
+    if: always()
+    needs: [go, frontend, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 核对全部作业
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          test "$RESULTS" = 'success success success'
