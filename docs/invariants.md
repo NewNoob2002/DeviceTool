@@ -13,14 +13,45 @@
 | I5 | `core.Connection` | **遥测丢包计数单调性与复位回滚不变量（对应修复 `017e296`）**：在任意设备复位（`uptime_ms` 回退）与计数器清零/回绕序列下，`DebugEventsDroppedSinceConnect <= DebugEventsDropped`，绝不发生 `uint32` 下溢。 | **已通过 1000 步随机复位/回滚序列验证**，未发现反例（[telemetry_invariants_test.go](../core/telemetry_invariants_test.go)）。 |
 | I6 | `core/image` | **MCUboot / Intel HEX 解析安全性**：任意随机二进制与类 Intel HEX 输入不 panic，且任何通过校验的镜像均满足 `len(Bytes) >= 32` 与合法保护 TLV 结构。 | **已通过 1000 轮随机输入验证**，未发现反例（[mcuboot_property_test.go](../core/image/mcuboot_property_test.go)）。 |
 
-## 2. 历史缺陷 → 性质/回归测试映射
+## 2. 历史缺陷 → 性质测试映射
 
-- `24e17f2`（ESP32 ROM 响应解析与同步加固）→ [esprom_property_test.go](../core/updater/esprom/esprom_property_test.go) + [esprom_test.go](../core/updater/esprom/esprom_test.go)
-- `017e296`（DBG1 遥测流恢复与单次连接丢包计数）→ [telemetry_invariants_test.go](../core/telemetry_invariants_test.go) + [debug_stream_test.go](../app/debug_stream_test.go)
-- `6e94d29`（状态变更前重发 HELLO 与连接心跳）→ [expired_test.go](../core/session/expired_test.go) + [heartbeat_test.go](../app/heartbeat_test.go)
-- `aaf7250`（遵守串口 `auto_baud` 与安装前关闭会话）→ [core_test.go](../core/core_test.go) + [upgrade_test.go](../app/upgrade_test.go)
-- `9c403a5`（Debug 首次加载串行化避免设备锁争用）→ [debugInit.test.ts](../frontend/tests/debugInit.test.ts)
-- ExtSpeaker `DEVICE_ERROR (7)` 仅充电模式适配 → [debug_extspeaker_test.go](../app/debug_extspeaker_test.go) + [extspeaker.test.ts](../frontend/tests/extspeaker.test.ts)
+下表性质均做过变异验证：把原缺陷重新注入代码后，对应测试失败。示例测试继续保留，用于说明具体场景。
+
+| 修复 | 缺陷 | 性质 | 测试 |
+|---|---|---|---|
+| `267c928` | 静默串口重连的 4 s 超时早于主动 HELLO | 任意候选波特率下，首选档至多失败一次，随后一次自动匹配即重连成功 | [app](../app/regression_property_test.go) `SilentSerialReconnectAtAnyBaud` |
+| `267c928` | COMMIT 应答超时 | 2 s 内任意延迟都成功，超时报告结果未知，COMMIT 始终只发一次 | [session](../core/session/regression_property_test.go) `CommitAckLatency` |
+| `267c928` | Debug 首次加载争用设备锁 | 任意能力组合、耗时和卸载时机下不并发且保持顺序 | [frontend](../frontend/tests/regression.property.test.ts) |
+| `6e94d29` | 空闲 5 s 后会话过期，状态命令失败 | 任意命令与空闲间隔交错都成功；状态命令紧跟 HELLO(0) 且只发一次 | [session](../core/session/regression_property_test.go) `IdleSessionNeverBreaksCommands` |
+| `6e94d29` | 心跳断线判定 | 仅连续 3 次失败才重连，任一成功清零 | [app](../app/regression_property_test.go) `HeartbeatReconnectsOnlyAfterConsecutiveMisses` |
+| `017e296` | 数据流设置在重连后丢失 | 按序列号恢复最后设置，按设备能力裁剪，保留显式关闭 | [app](../app/regression_property_test.go) `DebugStreamRestoredPerSerial` |
+| `017e296` | 丢包计数跨重启错误 | 增量与参考模型逐步相等 | [core](../core/regression_property_test.go) `DroppedSinceConnectMatchesModel` |
+| `75683d3` | 静默设备匹配约需 7.2 s | 已知波特率一次 HELLO 命中；其他档位在 12 s 预算内；被动无数据不算失败 | [baud](../core/baud/regression_property_test.go) `SilentDeviceMatch` |
+| `75683d3` | TLV `0x43` 未按 u32 解码 | 任意 u32 无损解码 | [slam](../products/slam/regression_property_test.go) |
+| `13a1310` | 升级进度异步丢失、步骤乱序 | 安装返回前，回调已按序收到全部阶段和数据块；每次阶段变化恰好一条日志 | [core](../core/regression_property_test.go) `InstallProgressCompleteBeforeReturn`、[app](../app/regression_property_test.go) `UpgradeProgressIsAppliedSynchronously` |
+| `a84a068` | 固件交换完成前重连串口 | 等待时间符合描述符，不占用 16 s 预算，可立即取消；CLI 自动等待不短于任一串口产品的需要 | [app](../app/regression_property_test.go) `ReconnectDelay*`、[CLI](../cmd/devtool/regression_property_test.go) `InstallWait` |
+| `aaf7250` | 忽略 `auto_baud=false` | 显式值 > 自动匹配 > `boot_baud` > 115200，对所有协议组合一致 | [core](../core/regression_property_test.go) `ConnectHonorsBaudPolicy` |
+| `aaf7250` | 等待固件交换时仍占用串口 | 开始等待时端口必已关闭 | [CLI](../cmd/devtool/regression_property_test.go) `InstallClosesPortBeforeWaiting` |
+| `24e17f2` | ROM 状态字节定位错误 | 状态位置只由正文长度决定，与 SYNC 状态长度和分片无关 | [esprom](../core/updater/esprom/regression_property_test.go) `ROMStatusFollowsBody` |
+| `24e17f2` | SYNC 偶发失败即放弃；慢数据块超时 | 15 次 SYNC 中任一次成功即可完整烧录，全失败则不擦写；数据块接受 10 s 内的应答 | 同上 `FlashToleratesSyncFailures`、`FlashAcceptsSlowDataBlocks` |
+| `4088810` | ExtSpeaker 设备错误、范围检查和模式提示 | 错误改写后保留原始原因；寄存器范围不回绕（穷举）；音量 0..100；模式提示优先 | [app](../app/regression_property_test.go)、[extspeaker](../products/extspeaker/regression_property_test.go)、[frontend](../frontend/tests/regression.property.test.ts) |
+| `383dc3e` | USB-Serial 桥片产品显示成 RS232 | 任意传输描述下，徽标、指引与桥片信息一致 | [frontend](../frontend/tests/regression.property.test.ts) |
+| P3 核心评审 | BEGIN/DATA/END 应答丢失、BAD_SEQUENCE | 任意位置的一次故障都能恢复完整镜像，COMMIT 只发一次 | [session](../core/session/regression_property_test.go) `InstallSurvivesAnySingleFault` |
+
+未转成性质测试的修复：
+
+- `3545c46`（主区滚动、窄屏布局、对比度）和 `64340f0`（Linux 启动白闪）是渲染结果，当前没有浏览器测试环境，见[门禁规划](quality-gates.md)第 3 节。
+- `13a1310` 中 `npm test` 的目录参数问题属于测试入口，由 CI 核对测试数量覆盖。
+- `24e17f2` 中切换波特率后清空解码器没有单独的性质；SLIP 在下一个 `0xC0` 自动恢复，替身上观察不到差异。
+
+### 编写与重放
+
+Go 使用 [internal/proptest](../internal/proptest/proptest.go)，前端使用 [proptest.ts](../frontend/tests/proptest.ts)。时序性质用 `testing/synctest` 的虚拟时间，不真实等待。默认种子固定；失败信息会给出重放命令：
+
+```sh
+DEVICETOOL_PROP_SEED=<种子> DEVICETOOL_PROP_SCALE=0 go test ./core/session -run '^<测试名>$'   # 重放一次
+DEVICETOOL_PROP_SEED=$RANDOM DEVICETOOL_PROP_SCALE=20 go test -run Property ./...            # 扩大搜索
+```
 
 ## 3. 热路径性能优化基准（i7-13700KF, Linux amd64）
 

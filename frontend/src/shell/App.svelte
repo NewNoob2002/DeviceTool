@@ -15,9 +15,10 @@
   import ProvisionPanel from '../pages/ProvisionPanel.svelte';
   import SlotInfoPanel from '../pages/SlotInfoPanel.svelte';
   import UpgradePanel from '../pages/UpgradePanel.svelte';
-  import { failure, formatUptime, hex, modeName } from '../display';
+  import { failure, formatUptime, modeName } from '../display';
   import { locale, setLocale, t, translateMessage } from '../i18n';
 
+  import { connectionHelp } from './connectionHelp';
   import { resolvePages } from './pageRegistry';
 
   type ThemePref = 'dark' | 'light' | 'system';
@@ -629,22 +630,14 @@
             </p>
             <div class="connection-help">
               {#each products.values() as product (product.id)}
-                {@const transport = product.transport}
-                {@const usb = transport.kind === 'usb'}
-                {@const usbSerial = !usb && (transport.usb_bridges?.length ?? 0) > 0}
-                {@const vid = transport.vid === undefined ? '' : hex(transport.vid, 4)}
-                {@const badge = usb
-                  ? (vid ? `USB ${vid}` : 'USB')
-                  : usbSerial
-                    ? (transport.boot_baud && !transport.auto_baud ? `USB-Serial · ${transport.boot_baud}` : 'USB-Serial')
-                    : 'RS232 / UART'}
+                {@const help = connectionHelp(product.transport)}
                 <div>
                   <strong>
-                    <Icon name={usb ? 'usb' : 'cable'} size={18} />
+                    <Icon name={help.usb ? 'usb' : 'cable'} size={18} />
                     {product.name}
-                    <span class="mono muted">{badge}</span>
+                    <span class="mono muted">{help.badge}</span>
                   </strong>
-                  <p>{usb ? $t('shellUsbHelp', { vid }) : usbSerial ? $t('shellUsbSerialHelp') : $t('shellSerialHelp')}</p>
+                  <p>{$t(help.message, { vid: help.vid })}</p>
                 </div>
               {/each}
             </div>
