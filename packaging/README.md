@@ -1,14 +1,22 @@
 # DeviceTool 便携包
 
-`devicetool-desktop` 是桌面端，`devtool` 是命令行工具。`catalog.json` 随包提供，由宿主机上的 `devtool catalog` 导出两个程序共同注册的产品描述。`VERSION` 记录包版本。下载后先验证归档旁的 SHA-256 文件，解压后可用包内 `SHA256SUMS` 核对各文件。
+`devicetool-desktop` 是桌面端，`devtool` 是设备命令行工具，`rtkcon` 是 RTK 设备的 Wi-Fi 维护控制台。`catalog.json` 随包提供，由宿主机上的 `devtool catalog` 导出两个程序共同注册的产品描述。`VERSION` 记录包版本。下载后先验证归档旁的 SHA-256 文件，解压后可用包内 `SHA256SUMS` 核对各文件。
 
 ## Windows x64
 
-1. 解压整个 ZIP，保持 `libusb-1.0.dll` 和两个 `.exe` 在同一目录。双击 `devicetool-desktop.exe`，或在 PowerShell 中运行 `./devtool.exe --help`。
+1. 解压整个 ZIP，保持 `libusb-1.0.dll` 和各 `.exe` 在同一目录。双击 `devicetool-desktop.exe`，或在 PowerShell 中运行 `./devtool.exe --help`。
 2. 桌面端需要 Microsoft Edge WebView2 Evergreen Runtime。缺少时，从 [Microsoft 下载页](https://developer.microsoft.com/microsoft-edge/webview2/#download-section) 安装 Evergreen Bootstrapper，或选 x64 Standalone Installer 离线安装。CLI 无需 WebView2。
 3. SLAM 的原生 USB FWUP/DBG1 接口需要 WinUSB。在设备管理器中核对目标设备的接口驱动。USBHost 用适配器的 COM 口，缺少 COM 口时安装对应串口适配器的驱动。
 
 PowerShell 可对 ZIP 运行 `Get-FileHash -Algorithm SHA256 <zip 文件>`，将结果与旁边的 `.sha256` 比对。包内 `NOTICE-libusb.txt` 和源码归档对应随包分发的 libusb 1.0.30 DLL。
+
+### 升级后仍显示旧界面
+
+窗口标题会显示当前版本，例如 `DeviceTool 0.2.0`。0.1.0 的标题没有版本号。如果看到的不是新版本：
+
+1. 桌面端只允许运行一个实例。旧版仍在运行时，双击新版只会切换到旧窗口。先退出旧版；看不到窗口时，在任务管理器中结束 `devicetool-desktop.exe`。
+2. 确认双击的是新解压目录中的程序，而不是指向旧目录的快捷方式。
+3. 仍不正确时，退出程序后删除 `%APPDATA%\devicetool-desktop.exe` 目录。这是 WebView2 缓存，其中也包含主题和语言等界面偏好。
 
 ## Linux
 
@@ -31,6 +39,10 @@ sudo udevadm control --reload-rules
 ```
 
 规则通过 `uaccess` 向活动本地席位授予权限。SSH、系统服务和无本地席位的环境需由管理员另行配置设备权限。
+
+## Wi-Fi 维护控制台
+
+`rtkcon` 通过 WebSocket 连接 RTK 设备，不依赖 libusb 和 WebView2。运行 `./rtkcon` 查看子命令，详见仓库中的 `docs/rtkcon-guide.md`。
 
 ## 命令行发现与遥测
 

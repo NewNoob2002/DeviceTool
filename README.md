@@ -58,7 +58,7 @@ npm --prefix frontend run check
 | `task package:linux` | 本机架构，使用系统开发库、`tar` 和 `sha256sum`。目标机提供兼容的系统运行库 | `dist/devicetool-<版本>-linux-<架构>.tar.gz` |
 | `task package:windows` | Windows amd64。使用 `uv` 启动固定版本 `ziglang==0.15.2` 进行 cgo 交叉编译，并使用 `curl`、`pkg-config`、`bsdtar`、`tar` 和 `sha256sum`。脚本下载、校验并缓存 libusb 1.0.30 发行资产 | `dist/devicetool-<版本>-windows-amd64.zip` |
 
-归档文件名使用 [`VERSION`](VERSION) 中的版本。两个归档均包含桌面端、CLI、`catalog.json`、`VERSION` 和 `SHA256SUMS`，归档旁另有 `.sha256` 校验文件。Linux 包附带 udev 规则。Windows 包附带 `libusb-1.0.dll`、对应源码和许可证。安装、权限和校验命令见 [便携包使用说明](packaging/README.md)。
+归档文件名使用 [`VERSION`](VERSION) 中的版本。两个归档均包含桌面端、`devtool`、`rtkcon`、`catalog.json`、`VERSION` 和 `SHA256SUMS`，归档旁另有 `.sha256` 校验文件。Linux 包附带 udev 规则。Windows 包附带 `libusb-1.0.dll`、对应源码和许可证。安装、权限和校验命令见 [便携包使用说明](packaging/README.md)。
 
 在 Windows 原生编译时，使用与目标架构匹配的 cgo C 工具链和 libusb 开发文件，确认 `pkg-config` 能定位头文件与导入库。在具备这些依赖的 PowerShell 中执行以下命令。
 
@@ -67,8 +67,9 @@ $env:CGO_ENABLED = '1'
 task bindings
 npm --prefix frontend ci --no-audit --no-fund
 npm --prefix frontend run build
-go build -tags production -ldflags '-H windowsgui' -o bin/devicetool-desktop.exe ./cmd/devicetool-desktop
+go build -tags production -ldflags "-X main.version=$(Get-Content VERSION) -H windowsgui" -o bin/devicetool-desktop.exe ./cmd/devicetool-desktop
 go build -o bin/devtool.exe ./cmd/devtool
+go build -o bin/rtkcon.exe ./cmd/rtkcon
 ```
 
 运行时将 `libusb-1.0.dll` 放在可执行文件同目录。桌面端需要 WebView2 Evergreen Runtime，SLAM 的原生 USB 接口需要 WinUSB。仓库的两个便携包任务都由 `packaging/package.sh` 在 Linux 主机执行。
