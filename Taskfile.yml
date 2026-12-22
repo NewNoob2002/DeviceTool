@@ -33,3 +33,39 @@ tasks:
     cmds:
       - go test ./...
       - npm --prefix frontend test
+
+  check:
+    desc: 运行 PR 必过的静态检查和功能测试（本地与 CI 共用）
+    cmds:
+      - task: check:go
+      - task: check:frontend
+
+  check:go:
+    cmds:
+      - |
+        unformatted=$(git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 gofmt -l)
+        if [ -n "$unformatted" ]; then
+          printf '需要 gofmt：\n%s\n' "$unformatted" >&2
+          exit 1
+        fi
+      - go mod tidy -diff
+      - go vet ./...
+      - go test -race ./...
+
+  check:frontend:
+    cmds:
+      - npm --prefix frontend ci --no-audit --no-fund
+      - npm --prefix frontend run check
+      - sh scripts/check-frontend-tests.sh
+
+  check:bindings:
+    desc: 重新生成 bindings，并确认与已提交内容一致
+    cmds:
+      - task: bindings
+      - |
+        changes=$(git status --porcelain -- frontend/bindings)
+        if [ -n "$changes" ]; then
+          printf 'bindings 与 Go 代码不一致，请运行 task bindings 并提交：\n%s\n' "$changes" >&2
+          git --no-pager diff -- frontend/bindings >&2
+          exit 1
+        fi
