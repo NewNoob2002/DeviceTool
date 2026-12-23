@@ -19,6 +19,7 @@
   import { locale, setLocale, t, translateMessage } from '../i18n';
 
   import { connectionHelp } from './connectionHelp';
+  import { staleListToken } from './deviceList';
   import { resolvePages } from './pageRegistry';
 
   type ThemePref = 'dark' | 'light' | 'system';
@@ -78,6 +79,7 @@
   let refreshPending = false;
   let nextEventRefreshAt = 0;
   let logGeneration = 0;
+  let rescannedFor = '';
   let mounted = false;
   let bodyScroll = $state<HTMLDivElement>();
   let logToggle: HTMLButtonElement;
@@ -151,6 +153,17 @@
         visitedPages = { ...visitedPages, [currentTab]: true };
       }
     });
+  });
+
+  // 重连后设备的标识或模式可能已变，等操作结束再重扫。同一状态只扫一次，避免扫不到时反复重试。
+  const staleList = $derived(staleListToken(device, devices));
+  $effect(() => {
+    if (!staleList) {
+      rescannedFor = '';
+    } else if (!busy && !scanning && rescannedFor !== staleList) {
+      rescannedFor = staleList;
+      void untrack(() => scan(true));
+    }
   });
 
   function isPageMounted(id: string): boolean {
@@ -235,9 +248,9 @@
     });
   }
 
-  async function scan() {
+  async function scan(keepError = false) {
     scanning = true;
-    error = '';
+    if (!keepError) error = '';
     try {
       const result = await Service.Scan();
       devices = result.Devices ?? [];
@@ -462,7 +475,7 @@
       <h2>{$t('shellDevices')}</h2>
       <button
         class="icon-btn"
-        onclick={scan}
+        onclick={() => scan()}
         disabled={scanning || busy}
         title={$t('shellScanHint')}
         aria-label={$t(scanning ? 'shellScanning' : 'shellScan')}
@@ -642,7 +655,7 @@
               {/each}
             </div>
             <div class="actions">
-              <button class="primary" onclick={scan} disabled={scanning || busy}>
+              <button class="primary" onclick={() => scan()} disabled={scanning || busy}>
                 <Icon name="refresh" size={16} />
                 {$t('shellRescan')}
               </button>

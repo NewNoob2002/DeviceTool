@@ -625,6 +625,7 @@ progress::-moz-progress-bar { background: var(--md-sys-color-primary); }
 .rail-hint { padding: 8px 4px; font-size: 12px; line-height: 1.5; }
 .device-item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 占满整行，不受 button 的居中影响 */
   gap: 4px;
   width: 100%;
   min-height: 64px;
