@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"devicetool/core"
 	"devicetool/core/product"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -194,18 +195,18 @@ func (s *Service) StartRTCMRecording() (bool, error) {
 	if path == "" || err != nil {
 		return false, err
 	}
-	if err := s.startRTCMRecordingToPath(path); err != nil {
+	if err := s.startRTCMRecordingToPath(conn, path); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func (s *Service) startRTCMRecordingToPath(path string) error {
+// startRTCMRecordingToPath 只在打开对话框时的连接上录制；选择路径期间设备可能已断开或重连到其他模式。
+func (s *Service) startRTCMRecordingToPath(conn *core.Connection, path string) error {
 	s.mu.Lock()
-	conn := s.conn
-	if conn == nil {
+	if conn == nil || s.conn != conn {
 		s.mu.Unlock()
-		return i18nError("backend.connection.required")
+		return i18nError("backend.upgrade.reconnectOriginal")
 	}
 	if s.rtcmRecFile != nil {
 		s.mu.Unlock()
