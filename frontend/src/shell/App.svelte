@@ -39,6 +39,7 @@
       Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, DirectFlash: false, Product: '',
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
+    DevicesRevision: 0,
   };
   let snapshot = $state.raw<State>(empty);
   let products = $state.raw(new Map<string, Descriptor>());
@@ -80,6 +81,7 @@
   let nextEventRefreshAt = 0;
   let logGeneration = 0;
   let rescannedFor = '';
+  let scannedRevision = 0;
   let mounted = false;
   let bodyScroll = $state<HTMLDivElement>();
   let logToggle: HTMLButtonElement;
@@ -155,15 +157,15 @@
     });
   });
 
-  // 重连后设备的标识或模式可能已变，等操作结束再重扫。同一状态只扫一次，避免扫不到时反复重试。
+  // 设备插拔，或重连后设备的标识、模式改变时自动重扫。操作期间不扫，结束后补上。
+  // 同一状态只扫一次，避免扫不到时反复重试。
   const staleList = $derived(staleListToken(device, devices));
   $effect(() => {
-    if (!staleList) {
-      rescannedFor = '';
-    } else if (!busy && !scanning && rescannedFor !== staleList) {
-      rescannedFor = staleList;
-      void untrack(() => scan(true));
-    }
+    const plugged = snapshot.DevicesRevision !== scannedRevision;
+    if (!staleList) rescannedFor = '';
+    if (busy || scanning || (!plugged && rescannedFor === staleList)) return;
+    rescannedFor = staleList;
+    void untrack(() => scan(true));
   });
 
   function isPageMounted(id: string): boolean {
@@ -250,6 +252,7 @@
 
   async function scan(keepError = false) {
     scanning = true;
+    scannedRevision = snapshot.DevicesRevision;
     if (!keepError) error = '';
     try {
       const result = await Service.Scan();

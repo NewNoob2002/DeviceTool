@@ -289,6 +289,11 @@ export interface State {
     "Telemetry": TelemetrySnapshot | null;
     "Image": ImagePreview | null;
     "Upgrade": UpgradeState;
+
+    /**
+     * 在线设备每次变化后递增，界面据此重新扫描
+     */
+    "DevicesRevision": number;
 }
 
 /**

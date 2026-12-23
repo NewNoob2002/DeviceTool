@@ -114,6 +114,14 @@ func (c *Client) Discover(ctx context.Context) ([]Candidate, error) {
 	return c.backend.Discover(ctx)
 }
 
+// Presence 返回在线设备摘要，用于低成本地发现插拔。后端不支持时返回 errors.ErrUnsupported。
+func (c *Client) Presence() (string, error) {
+	if p, ok := c.backend.(interface{ Presence() (string, error) }); ok {
+		return p.Presence()
+	}
+	return "", errors.ErrUnsupported
+}
+
 // OpenRaw 打开独占传输，无协议协商。调用方负责关闭。
 func (c *Client) OpenRaw(ctx context.Context, candidate Candidate, protocol framing.Kind, baudRate int) (transport.Transport, error) {
 	if err := ctx.Err(); err != nil {
