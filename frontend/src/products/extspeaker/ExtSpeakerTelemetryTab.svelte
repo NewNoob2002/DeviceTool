@@ -1,45 +1,35 @@
 <script lang="ts">
-  import { formatUptime, hex } from '../../display';
   import { t } from '../../i18n';
+  import SystemHealth from '../../pages/SystemHealth.svelte';
   import Icon from '../../shell/Icon.svelte';
   import type { DebugTabProps } from '../../shell/pageRegistry';
-  import SpeakerLink from './SpeakerLink.svelte';
-  import SpeakerStatus from './SpeakerStatus.svelte';
-  import { speakerTone, type ExtSpeakerTelemetryView } from './types';
+  import type { ExtSpeakerTelemetryView } from './types';
 
-  let { state }: Pick<DebugTabProps, 'state'> = $props();
-  const common = $derived(state.Telemetry);
-  const telemetry = $derived(common?.Product as ExtSpeakerTelemetryView | null | undefined);
+  let { state: snapshot }: Pick<DebugTabProps, 'state'> = $props();
+  const telemetry = $derived(snapshot.Telemetry?.Product as ExtSpeakerTelemetryView | null | undefined);
+  const link = $derived(telemetry?.Link);
 </script>
 
-<div class="two-col">
-  <section class="panel">
-    <h3><Icon name="speaker" size={18} />{$t('speakerOverview')}</h3>
-    <SpeakerStatus {telemetry} />
-    {#if telemetry?.Speaker}
-      <dl>
-        <dt>{$t('speakerVolume')}</dt><dd>{telemetry.Speaker.Volume}%</dd>
-        <dt>{$t('speakerTestTone')}</dt><dd>{speakerTone(telemetry.Speaker.TestTone, $t)}</dd>
-      </dl>
-    {/if}
-  </section>
-  <section class="panel">
-    <h3><Icon name="bluetooth" size={18} />{$t('speakerBluetooth')}</h3>
-    <SpeakerLink link={telemetry?.Link} />
-    {#if telemetry?.Scan}
-      <dl>
-        <dt>{$t('speakerScanMatches')}</dt><dd>{telemetry.Scan.ResultCount}</dd>
-      </dl>
-    {/if}
-  </section>
-  <section class="panel full-width">
-    <h3><Icon name="heart" size={18} />{$t('debugSystemHealth')}</h3>
-    <dl>
-      <dt>{$t('debugUptimeTlv')}</dt><dd>{state.Debug.HasDeviceUptime ? formatUptime(state.Debug.DeviceUptimeMs) : '—'}</dd>
-      <dt>{$t('debugLoopCount')}</dt><dd>{common?.HasLoopCount ? common.LoopCount.toLocaleString() : '—'}</dd>
-      <dt>{$t('debugI2cRecoveries')}</dt><dd>{common?.HasI2CRecoveries ? common.I2CRecoveries : '—'}</dd>
-      <dt>{$t('debugFirmwareDropsTlv')}</dt><dd>{state.Debug.HasFirmwareDropped ? state.Debug.FirmwareEventsDroppedSinceConnect : '—'}</dd>
-      <dt>{$t('speakerResetCause')}</dt><dd>{common?.HasLastResetCause ? hex(common.LastResetCause) : '—'}</dd>
+<SystemHealth state={snapshot}>
+  <dt>{$t('speakerOnVoltage')}</dt><dd>{telemetry?.Power ? `${telemetry.Power.OnMv} mV` : '—'}</dd>
+</SystemHealth>
+
+<section class="panel" style="margin-top: 10px;">
+  <h3><Icon name="bluetooth" size={18} />{$t('speakerLinkCounters')}</h3>
+  {#if link}
+    <div class="chip-row">
+      <span class="badge">{$t('speakerAttempts', { count: link.Attempts })}</span>
+      <span class="badge">{$t('speakerQueries', { count: link.SDPQueries })}</span>
+      <span class="badge" class:badge-warn={link.Failures > 0}>{$t('speakerFailures', { count: link.Failures })}</span>
+      <span class="badge">{$t('speakerConnects', { count: link.Connects })}</span>
+      <span class="badge">{$t('speakerDisconnects', { count: link.Disconnects })}</span>
+      <span class="badge" class:badge-warn={link.ControlDrops > 0}>{$t('speakerDrops', { count: link.ControlDrops })}</span>
+    </div>
+    <dl style="margin-top: 10px;">
+      <dt>{$t('speakerStatusAge')}</dt><dd>{link.SeenStatus ? `${link.LastStatusAgeMs} ms` : '—'}</dd>
+      {#if telemetry?.Scan}<dt>{$t('speakerScanMatches')}</dt><dd>{telemetry.Scan.ResultCount}</dd>{/if}
     </dl>
-  </section>
-</div>
+  {:else}
+    <p class="muted">{$t('debugTelemetryNotFetched')}</p>
+  {/if}
+</section>

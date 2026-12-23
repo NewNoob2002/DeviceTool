@@ -1,9 +1,12 @@
-import { registerConfigEditor, registerDebugSubtab } from '../../shell/pageRegistry';
+import { registerConfigEditor, registerDebugSubtab, registerPage } from '../../shell/pageRegistry';
+import SlamPowerPage from './SlamPowerPage.svelte';
 import SlamRegistersTab from './SlamRegistersTab.svelte';
 import SlamTelemetryTab from './SlamTelemetryTab.svelte';
 
+registerPage({ id: 'power', product: 'slam', title: 'powerPage', icon: 'bolt', order: 15, component: SlamPowerPage });
+
 registerDebugSubtab({
-  id: 'telemetry', product: 'slam', title: 'debugTelemetryTab', icon: 'bolt', order: 10, component: SlamTelemetryTab,
+  id: 'telemetry', product: 'slam', title: 'debugTelemetryTab', icon: 'heart', order: 10, component: SlamTelemetryTab,
 });
 registerDebugSubtab({
   id: 'registers', product: 'slam', title: 'debugRegistersTab', icon: 'grid', order: 30,
@@ -11,7 +14,8 @@ registerDebugSubtab({
 });
 registerConfigEditor('slam', {
   title: 'debugSlamConfig',
-  groupTitle: 'debugSlamPowerConfig',
+  // 1–4 为充电上限，其余为遥测周期和指示灯覆盖。
+  group: entry => entry.Key <= 4 ? 'debugSlamPowerConfig' : 'debugSlamDebugConfig',
   resetDetails: 'debugResetSlamConfigDetails',
   hint(entry, t) {
     if (entry.Name === 'charge_current_limit') return t('debugChargeCurrentLimitHint');

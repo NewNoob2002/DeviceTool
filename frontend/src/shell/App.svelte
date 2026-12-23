@@ -49,7 +49,6 @@
   let selectedKey = $state('');
   let filterKind = $state<'all' | 'usb' | 'serial'>('all');
   let page = $state('info');
-  let debugInitialSubtab = $state('');
   let baud = $state<number | undefined>(0);
   let scanning = $state(false);
   let acting = $state(false);
@@ -369,7 +368,7 @@
       if (event.key.toLowerCase() === 't') {
         event.preventDefault();
         cycleTheme();
-      } else if (event.key >= '1' && event.key <= '7') {
+      } else if (event.key >= '1' && event.key <= '9') {
         const idx = Number(event.key) - 1;
         if (showPages[idx]) {
           event.preventDefault();
@@ -575,10 +574,7 @@
           class:current={tab.id === item.id}
           class:gated={modeGated || (rules.length > 0 && !capable)}
           aria-current={tab.id === item.id ? 'page' : undefined}
-          onclick={() => {
-            page = item.id;
-            if (item.id !== 'debug') debugInitialSubtab = '';
-          }}
+          onclick={() => { page = item.id; }}
         >
           {#if item.icon}<Icon name={item.icon} size={16} />{/if}
           {$t(item.title)}{#if modeGated}<span class="tab-mark" title={$t('shellRequiresMode')}><Icon name="swap" size={16} /></span>{/if}
@@ -730,8 +726,7 @@
                         {busy}
                         {exporting}
                         active={tabID === 'debug'}
-                        initialSubtab={debugInitialSubtab}
-                        onrefreshState={refresh}
+                        onaction={perform}
                         onclearLogs={clearLogs}
                         onexportLogs={exportLogs}
                         ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
@@ -739,14 +734,17 @@
                       />
                     {/key}
                   {:else if item.component}
-                    <item.component
-                      state={snapshot}
-                      {busy}
-                      active={tabID === item.id}
-                      onopenDebug={subtab => { debugInitialSubtab = subtab; page = 'debug'; }}
-                      ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-                      onerror={msg => { error = msg; }}
-                    />
+                    {#key device.Mode}
+                      <item.component
+                        state={snapshot}
+                        {busy}
+                        active={tabID === item.id}
+                        onaction={perform}
+                        onopenPage={id => { page = id; }}
+                        ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+                        onerror={msg => { error = msg; }}
+                      />
+                    {/key}
                   {/if}
                 </div>
               {/if}

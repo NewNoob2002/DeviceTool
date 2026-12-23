@@ -41,9 +41,9 @@ registerDebugSubtab({ ...telemetryTab, component: ExtSpeakerTelemetryTab });
 registerDebugSubtab({ ...registersTab, component: ExtSpeakerRegistersTab });
 ```
 
-- 一级页面以 `registerPage({ id, product, title, order, component })` 注册。`product` 与描述中的 `id` 一致，页面 `id` 与某项 `features[].page` 一致。页面 ID 在注册表中全局唯一。组件接收 `PageProps`，可用 `state.Device.Available` 判断操作是否可用。USBHost 的 `rtcm` 与 ExtSpeaker 的 `speaker` 均使用此机制。
-- Debug 子页使用 `registerDebugSubtab(...)`，在描述中为相应能力声明 `page: "debug"`。默认以子页 `id` 匹配功能 ID。设置 `features` 可指定多个匹配项，当前连接具备其中任意一项即启用子页。`requiresDeclaration` 要求描述中声明与子页同名的 Debug 功能，SLAM 和 ExtSpeaker 用它门控寄存器子页。`keepMounted` 可保留子页状态，`load.feature` 和 `load.fetch` 可给额外数据加载加能力门控，参见 USBHost 的 `link`。
-- 共享 `config` 和 `logs` 子页由 `frontend/src/pages/index.ts` 注册。用 `registerConfigEditor(product, editor)` 补充产品提示、选项等，或像 USBHost 一样提供专用编辑组件。页面和子页标题使用 `MessageKey`，在对应的 `frontend/src/messages/` 模块加入中英文文案，必要时在 `i18n.ts` 合并词典。
+- 一级页面以 `registerPage({ id, product, title, order, component })` 注册。`product` 与描述中的 `id` 一致，页面 `id` 与某项 `features[].page` 一致。页面 ID 在注册表中全局唯一。组件接收 `PageProps`，可用 `state.Device.Available` 判断操作是否可用。SLAM 的 `power`、USBHost 的 `link` 和 `rtcm`、ExtSpeaker 的 `speaker` 均使用此机制。使用设备时要看或要调的内容放一级页面，原始值、计数和寄存器放 Debug 子页，划分规则见 [界面设计](ui_design.md) §2.2。需要 DBG1 的页面用 `pages/AppGate.svelte` 处理 Boot 模式，用 `pages/TelemetryBar.svelte` 提供刷新、实时更新和首次读取，需要写入时加 `pages/MaintenanceLock.svelte`。
+- Debug 子页使用 `registerDebugSubtab(...)`，在描述中为相应能力声明 `page: "debug"`。默认以子页 `id` 匹配功能 ID。设置 `features` 可指定多个匹配项，当前连接具备其中任意一项即启用子页。`requiresDeclaration` 要求描述中声明与子页同名的 Debug 功能，SLAM 和 ExtSpeaker 用它门控寄存器子页。`keepMounted` 可保留子页状态，`load.feature` 和 `load.fetch` 可给额外数据加载加能力门控，参见 USBHost 的 `drivers`。
+- 共享的 `settings` 参数配置页和 Debug `logs` 子页由 `frontend/src/pages/index.ts` 注册。产品声明 `{"page":"settings","id":"config"}` 即可使用参数配置页，用 `registerConfigEditor(product, editor)` 补充产品提示、选项、分组和写入限制提示等，或像 USBHost 一样提供专用编辑组件。页面和子页标题使用 `MessageKey`，在对应的 `frontend/src/messages/` 模块加入中英文文案，必要时在 `i18n.ts` 合并词典。
 - 产品专用按钮可通过已有绑定 `Service.InvokeProductAction(action, args)` 调用 Go 侧 `ActionHandler`。普通 DBG1 配置和遥测继续使用共享服务。若修改 Wails 公开方法或绑定模型，执行 `task bindings` 生成相应 TypeScript 文件。
 
 完整示例见 [ExtSpeaker 注册元数据](../frontend/src/products/extspeaker/registration.ts)、[ExtSpeaker 组件入口](../frontend/src/products/extspeaker/index.ts)、[SLAM 注册](../frontend/src/products/slam/index.ts)、[USBHost 注册](../frontend/src/products/usbhost/index.ts)、[产品加载入口](../frontend/src/products/index.ts) 和 [页面注册表](../frontend/src/shell/pageRegistry.ts)。

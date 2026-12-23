@@ -10,9 +10,10 @@
     {"page":"production","id":"identity","fwup":8},
     {"page":"production","id":"provision","mode":"boot","fwup":8},
     {"page":"admin","id":"admin","mode":"boot","fwup":32},
+    {"page":"power","id":"power","mode":"app","dbg1":1},
     {"page":"debug","id":"telemetry","mode":"app","dbg1":1},
     {"page":"debug","id":"logs","mode":"app","dbg1":2},
-    {"page":"debug","id":"config","mode":"app","dbg1":4},
+    {"page":"settings","id":"config","mode":"app","dbg1":4},
     {"page":"debug","id":"registers","mode":"app","dbg1":8},
     {"page":"debug","id":"debug_reboot","mode":"app","dbg1":16},
     {"page":"debug","id":"stats","mode":"app","dbg1":32}

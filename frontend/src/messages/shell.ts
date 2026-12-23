@@ -68,7 +68,7 @@ export const zh = {
   shellSerialHelp: "检查 USB 转 RS232 适配器与 TX/RX 交叉接线，确认端口未被其他串口工具占用。",
   shellRescan: "重新扫描设备",
   shellUptime: "运行时间：{uptime}",
-  shellShortcuts: "就绪 · 快捷键：F5 扫描 · Ctrl+1..7 切页 · Ctrl+T 切主题",
+  shellShortcuts: "就绪 · 快捷键：F5 扫描 · Ctrl+1..9 切页 · Ctrl+T 切主题",
   shellDropped: "本次连接丢弃 {count}",
   shellDroppedTotal: "开机累计 {count}",
   shellUnlocked: "维护模式已解锁",
@@ -121,6 +121,7 @@ export const zh = {
   infoDbg1Caps: "DBG1 能力位",
   infoDbg1Error: "DBG1：{detail}",
   infoCacheError: "波特率缓存：{detail}",
+  shellSettings: "参数配置",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -193,7 +194,7 @@ export const en: Record<keyof typeof zh, string> = {
   shellSerialHelp: "Check the USB-to-RS232 adapter and crossed TX/RX wiring. Make sure the port is free.",
   shellRescan: "Rescan devices",
   shellUptime: "Uptime: {uptime}",
-  shellShortcuts: "Ready · F5 to scan · Ctrl+1..7 to change pages · Ctrl+T to change theme",
+  shellShortcuts: "Ready · F5 to scan · Ctrl+1..9 to change pages · Ctrl+T to change theme",
   shellDropped: "Dropped this connection: {count}",
   shellDroppedTotal: "Since boot: {count}",
   shellUnlocked: "Maintenance mode unlocked",
@@ -246,4 +247,5 @@ export const en: Record<keyof typeof zh, string> = {
   infoDbg1Caps: "DBG1 capabilities",
   infoDbg1Error: "DBG1: {detail}",
   infoCacheError: "Baud cache: {detail}",
+  shellSettings: "Settings",
 };

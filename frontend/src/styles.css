@@ -950,12 +950,6 @@ main {
   gap: 8px;
   margin-bottom: 12px;
 }
-.kpi-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
-}
 .kpi-card {
   padding: 12px;
   border: 0;

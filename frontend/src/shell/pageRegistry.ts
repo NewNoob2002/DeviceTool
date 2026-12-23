@@ -5,12 +5,16 @@ import type { ConfigEntryMeta } from '../configValidation';
 import type { MessageKey, Translate } from '../i18n';
 import type { IconName } from './icons';
 
+/** 执行一次设备操作：占用操作锁、刷新状态并上报错误，失败时返回 undefined。 */
+export type RunAction = <T>(action: () => Promise<T>) => Promise<T | undefined>;
+
 export interface PageProps {
   state: State;
   busy: boolean;
   active?: boolean;
   ontoApp: () => void;
-  onopenDebug: (subtab: string) => void;
+  onaction: RunAction;
+  onopenPage: (id: string) => void;
   onerror: (message: string) => void;
 }
 
@@ -18,14 +22,8 @@ export interface DebugTabProps {
   state: State;
   busy: boolean;
   active?: boolean;
-  unlocked: boolean;
-  onaction: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  onaction: RunAction;
   onerror: (message: string) => void;
-  onfetchTelemetry: () => Promise<void>;
-  onreloadConfig: () => Promise<void>;
-  onreboot: () => Promise<void>;
-  configEntries: ConfigEntry[];
-  loadingConfig: boolean;
   logs: LogEntry[];
   dropped: number;
   exporting: boolean;
@@ -73,8 +71,10 @@ interface DebugSubtab {
 interface ConfigEditor {
   component?: Component<ConfigEditorProps>;
   title?: MessageKey;
-  groupTitle?: MessageKey;
+  group?: (entry: ConfigEntry) => MessageKey;
   resetDetails?: MessageKey;
+  /** 当前状态下写入受限时的提示。 */
+  notice?: (state: State) => MessageKey | undefined;
   hint?: (entry: ConfigEntry, t: Translate) => string | undefined;
   timing?: (entry: ConfigEntry, t: Translate) => { text: string; warn?: boolean };
   choices?: (entry: ConfigEntryMeta, t: Translate) => ReadonlyArray<readonly [number, string]> | undefined;
