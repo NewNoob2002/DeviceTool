@@ -1300,7 +1300,7 @@ table.data-table th.num-col, table.data-table td.num-col { text-align: right; }
 
 .pipeline-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr));
   gap: 12px 8px;
   margin: 16px 0 0;
   padding: 0;
@@ -1332,7 +1332,6 @@ table.data-table th.num-col, table.data-table td.num-col { text-align: right; }
 }
 .pipeline-step.failed::before { background: var(--md-sys-color-error); }
 .pipeline-step.warn::before { background: var(--md-sys-color-warning); }
-.pipeline-step.skipped::before { opacity: .45; }
 .pipeline-step-head {
   display: flex;
   align-items: center;
@@ -1750,6 +1749,7 @@ dialog.md-dialog .dialog-cancel {
 
 @media (max-width: 1520px) {
   .pipeline-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pipeline-step:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
