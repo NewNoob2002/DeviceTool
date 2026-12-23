@@ -106,6 +106,11 @@ func (s *Service) reconnectWithWait(ctx context.Context, old core.Device, target
 			return err
 		}
 	}
+	// 候选记录的是连接时枚举到的序列号。首次写号后，设备复位会改用产品序列号枚举，须按更新后的身份匹配。
+	expected := old.Candidate
+	if !serialLink && descriptor.IdentitySource == product.IdentityFromUSB {
+		expected.SerialNumber = old.SerialNumber
+	}
 	var lastErr error
 	for attempt := 0; ; attempt++ {
 		candidates, err := s.client.Discover(ctx)
@@ -113,7 +118,7 @@ func (s *Service) reconnectWithWait(ctx context.Context, old core.Device, target
 			lastErr = err
 		}
 		for _, c := range candidates {
-			if !reconnectCandidate(old.Candidate, c, target, serialLink) {
+			if !reconnectCandidate(expected, c, target, serialLink) {
 				continue
 			}
 			c.Product = old.Candidate.Product

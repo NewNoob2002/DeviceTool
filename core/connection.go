@@ -494,7 +494,8 @@ func (c *Connection) ProductConfig(ctx context.Context) (fwup.ProductConfig, err
 	return c.fw.ProductConfigGet(ctx)
 }
 
-// Provision 在 Recovery 中写一次性产品配置。重新连接后可读取新身份。
+// Provision 在 Recovery 中写一次性产品配置，并把连接的身份更新为新序列号。
+// USB 设备要到复位后才以新序列号枚举。
 func (c *Connection) Provision(ctx context.Context, config fwup.ProductConfig) (fwup.ProductConfig, error) {
 	if err := c.beginFWUP(); err != nil {
 		return fwup.ProductConfig{}, err
@@ -504,7 +505,7 @@ func (c *Connection) Provision(ctx context.Context, config fwup.ProductConfig) (
 		return fwup.ProductConfig{}, session.ErrCapability
 	}
 	result, err := c.fw.ProductConfigSet(ctx, config)
-	if err == nil && c.descriptor.IdentitySource == product.IdentityFromProductConfig {
+	if err == nil && result.DeviceSerial != "" {
 		c.mu.Lock()
 		c.device.SerialNumber = result.DeviceSerial
 		c.mu.Unlock()

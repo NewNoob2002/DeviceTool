@@ -621,6 +621,8 @@ XcpRWtCmw7QDX0U2vjpQ8xj7+aVHWQKiIVAr7w1X4IxTsswKVvF9n5NU
 				Capabilities: fwup.CapBootInstallMask | fwup.CapProductConfig | fwup.CapReboot | fwup.CapAdmin,
 			})
 			return []fake.Step{{Data: fwResponse(t, req, body)}}
+		case fwup.CmdProductConfigGet:
+			return []fake.Step{{Data: fwResponse(t, req, fwup.EncodeProductConfigResponse(fwup.ProductConfig{}))}}
 		case fwup.CmdAdminChallenge:
 			for i := range currentChallenge {
 				currentChallenge[i] = byte(0x20 + i + authAttempts)

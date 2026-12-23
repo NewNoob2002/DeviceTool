@@ -354,6 +354,13 @@ func (c *Client) Connect(ctx context.Context, candidate Candidate, opts ConnectO
 		if serialLink && d.SerialNumber == "" {
 			d.SerialNumber = candidate.SerialNumber
 		}
+		// 写号后到复位前，Boot 仍以芯片 UID 枚举，复位后才改用产品序列号。
+		// 以产品配置为准，跨复位才能认出同一设备。读取失败时保留 USB 序列号。
+		if !serialLink && conn.fw != nil && d.Mode == product.ModeBoot && d.FWUP.HasCapability(fwup.CapProductConfig) {
+			if cfg, err := conn.fw.ProductConfigGet(ctx); err == nil && cfg.Provisioned && cfg.DeviceSerial != "" {
+				d.SerialNumber = cfg.DeviceSerial
+			}
+		}
 	case product.IdentityFromProductConfig:
 		if conn.fw != nil && d.FWUP.HasCapability(fwup.CapProductConfig) {
 			cfg, err := conn.fw.ProductConfigGet(ctx)
