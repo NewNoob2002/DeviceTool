@@ -625,6 +625,7 @@ progress::-moz-progress-bar { background: var(--md-sys-color-primary); }
 .rail-hint { padding: 8px 4px; font-size: 12px; line-height: 1.5; }
 .device-item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 占满整行，不受 button 的居中影响 */
   gap: 4px;
   width: 100%;
   min-height: 64px;
@@ -942,15 +943,10 @@ main {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+.info-grid > .panel, .two-col > .panel { margin-top: 0; } /* 网格已用 gap 分隔 */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.kpi-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -1298,7 +1294,7 @@ table.data-table th.num-col, table.data-table td.num-col { text-align: right; }
 
 .pipeline-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr));
   gap: 12px 8px;
   margin: 16px 0 0;
   padding: 0;
@@ -1330,7 +1326,6 @@ table.data-table th.num-col, table.data-table td.num-col { text-align: right; }
 }
 .pipeline-step.failed::before { background: var(--md-sys-color-error); }
 .pipeline-step.warn::before { background: var(--md-sys-color-warning); }
-.pipeline-step.skipped::before { opacity: .45; }
 .pipeline-step-head {
   display: flex;
   align-items: center;
@@ -1748,6 +1743,7 @@ dialog.md-dialog .dialog-cancel {
 
 @media (max-width: 1520px) {
   .pipeline-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pipeline-step:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

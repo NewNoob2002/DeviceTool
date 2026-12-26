@@ -21,7 +21,7 @@
 |---|---|---|---|
 | `267c928` | 静默串口重连的 4 s 超时早于主动 HELLO | 任意候选波特率下，首选档至多失败一次，随后一次自动匹配即重连成功 | [app](../app/regression_property_test.go) `SilentSerialReconnectAtAnyBaud` |
 | `267c928` | COMMIT 应答超时 | 2 s 内任意延迟都成功，超时报告结果未知，COMMIT 始终只发一次 | [session](../core/session/regression_property_test.go) `CommitAckLatency` |
-| `267c928` | Debug 首次加载争用设备锁 | 任意能力组合、耗时和卸载时机下不并发且保持顺序 | [frontend](../frontend/tests/regression.property.test.ts) |
+| `267c928` | 页面首次读取争用设备锁 | 任意页面组合、耗时和卸载时机下不并发且各执行一次 | [frontend](../frontend/tests/regression.property.test.ts) |
 | `6e94d29` | 空闲 5 s 后会话过期，状态命令失败 | 任意命令与空闲间隔交错都成功；状态命令紧跟 HELLO(0) 且只发一次 | [session](../core/session/regression_property_test.go) `IdleSessionNeverBreaksCommands` |
 | `6e94d29` | 心跳断线判定 | 仅连续 3 次失败才重连，任一成功清零 | [app](../app/regression_property_test.go) `HeartbeatReconnectsOnlyAfterConsecutiveMisses` |
 | `017e296` | 数据流设置在重连后丢失 | 按序列号恢复最后设置，按设备能力裁剪，保留显式关闭 | [app](../app/regression_property_test.go) `DebugStreamRestoredPerSerial` |

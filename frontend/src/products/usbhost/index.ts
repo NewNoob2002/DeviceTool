@@ -2,13 +2,19 @@ import * as Service from '../../../bindings/devicetool/app/service';
 import { registerConfigEditor, registerDebugSubtab, registerPage } from '../../shell/pageRegistry';
 import RtcmPanel from './RtcmPanel.svelte';
 import UsbHostConfigEditor from './UsbHostConfigEditor.svelte';
-import UsbHostLinkTab from './UsbHostLinkTab.svelte';
-import UsbHostStatsTab from './UsbHostStatsTab.svelte';
+import UsbHostDriversTab from './UsbHostDriversTab.svelte';
+import UsbHostLinkPage from './UsbHostLinkPage.svelte';
+import UsbHostTelemetryTab from './UsbHostTelemetryTab.svelte';
 import type { DriverInfo } from './types';
 
-registerPage({ id: 'rtcm', product: 'usbhost', title: 'shellRtcm', icon: 'sensors', order: 70, component: RtcmPanel });
+registerPage({ id: 'link', product: 'usbhost', title: 'linkPage', icon: 'link', order: 14, component: UsbHostLinkPage });
+registerPage({ id: 'rtcm', product: 'usbhost', title: 'shellRtcm', icon: 'sensors', order: 15, component: RtcmPanel });
 registerDebugSubtab({
-  id: 'link', product: 'usbhost', title: 'debugLinkTab', icon: 'link', order: 10, keepMounted: true, component: UsbHostLinkTab,
+  id: 'telemetry', product: 'usbhost', title: 'debugTelemetryTab', icon: 'heart', order: 10, component: UsbHostTelemetryTab,
+});
+registerDebugSubtab({
+  id: 'drivers', product: 'usbhost', title: 'debugDriversTab', icon: 'usb', order: 20, requiresDeclaration: true,
+  component: UsbHostDriversTab,
   load: {
     feature: 'drivers',
     async fetch() {
@@ -16,9 +22,5 @@ registerDebugSubtab({
       return drivers?.length ? drivers : undefined;
     },
   },
-});
-registerDebugSubtab({
-  id: 'stats', product: 'usbhost', title: 'debugStatsTab', icon: 'chart', order: 20, features: ['stats', 'link'],
-  keepMounted: true, component: UsbHostStatsTab,
 });
 registerConfigEditor('usbhost', { component: UsbHostConfigEditor });

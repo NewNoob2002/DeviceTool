@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"devicetool/core/framing"
 	"devicetool/core/product"
@@ -123,6 +124,27 @@ func (b systemBackend) Discover(ctx context.Context) ([]Candidate, error) {
 		}
 	}
 	return results, errors.Join(usbErr, serialErr, ctx.Err())
+}
+
+// Presence 返回当前在线设备的摘要，不打开任何设备或串口。内容变化即表示有设备插拔或重新枚举。
+func (b systemBackend) Presence() (string, error) {
+	vids := make(map[uint16]bool)
+	for _, p := range b.products().All() {
+		if t := p.Descriptor().Transport; t.Kind == transport.KindUSB {
+			vids[t.VID] = true
+		}
+	}
+	items, err := usb.Present(func(vid uint16) bool { return vids[vid] })
+	if err != nil {
+		return "", err
+	}
+	ports, err := serial.ListPorts()
+	if err != nil {
+		return "", err
+	}
+	items = append(items, ports...)
+	sort.Strings(items)
+	return strings.Join(items, "\n"), nil
 }
 
 func listSerialPorts() ([]product.PortInfo, error) {

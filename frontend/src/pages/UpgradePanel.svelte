@@ -18,7 +18,7 @@
     toApp: () => void;
   } = $props();
 
-  type PipelineStatus = 'complete' | 'current' | 'failed' | 'warn' | 'skipped' | 'pending';
+  type PipelineStatus = 'complete' | 'current' | 'failed' | 'warn' | 'pending';
 
   const image = $derived(snapshot.Image);
   const info = $derived(snapshot.Info);
@@ -40,7 +40,7 @@
   const isUSB = $derived((transport ?? device?.Descriptor.transport)?.kind === 'usb');
   const startedInApp = $derived(upgrade.Status ? upgrade.StartedInApp : device?.Mode === 'app');
 
-  const pipelineSteps = $derived(direct ? [
+  const allSteps = $derived(direct ? [
     { id: UpgradeStep.StepBegin, num: 1, label: $t('upgradeDirectPrepare'), detail: $t('upgradeDirectPrepareDetail') },
     { id: UpgradeStep.StepTransfer, num: 2, label: $t('upgradeDirectTransfer'), detail: $t('upgradeDirectTransferDetail') },
     { id: UpgradeStep.StepVerifyCommit, num: 3, label: $t('upgradeDirectVerify'), detail: $t('upgradeDirectVerifyDetail') },
@@ -95,6 +95,10 @@
       detail: $t('upgradeStepWaitSwap'),
     },
   ]);
+  // 前三步用于从 App 切到 Boot。设备已在 Boot 时不执行，也不列出，其余步骤重新编号。
+  const pipelineSteps = $derived(
+    direct || startedInApp ? allSteps : allSteps.slice(3).map((step, i) => ({ ...step, num: i + 1 })),
+  );
 
   const effectiveStep = $derived.by((): UpgradeStep => {
     if (upgrade.Step) return upgrade.Step;
@@ -116,7 +120,6 @@
   const activeStepIndex = $derived(pipelineSteps.findIndex(s => s.id === effectiveStep));
 
   function stepStatus(index: number): PipelineStatus {
-    if (!direct && !startedInApp && index < 3) return 'skipped';
     if (!upgrade.Status) return 'pending';
     if (upgrade.Status === 'verified') return 'complete';
     if (upgrade.Status === 'installing' || upgrade.Status === 'submitted') {
@@ -130,8 +133,8 @@
       if (index === activeStepIndex) return upgrade.Status === 'failed' ? 'failed' : 'warn';
       return 'pending';
     }
-    // 启动时从核对记录恢复且无阶段上下文：前 7 步视作已完成或跳过，第 8 步待核对。
-    if (index < 7) return 'complete';
+    // 启动时从核对记录恢复且无阶段上下文：最后一步待核对，之前的视作已完成。
+    if (index < pipelineSteps.length - 1) return 'complete';
     return 'warn';
   }
 
@@ -145,8 +148,6 @@
         return $t('upgradeStepFailed');
       case 'warn':
         return $t('upgradeStepNeedsVerification');
-      case 'skipped':
-        return $t('upgradeStepSkipped');
       default:
         return $t('upgradeStepPending');
     }
@@ -317,7 +318,7 @@
 {#if device || upgrade.Status}
   <section class="panel upgrade-progress">
     <div class="panel-header">
-      <h3><Icon name="speed" size={18} />{$t('upgradePipelineTitle')}</h3>
+      <h3><Icon name="speed" size={18} />{$t('upgradePipelineTitle', { count: pipelineSteps.length })}</h3>
       <span class="badge" class:badge-info={upgrade.Status === 'installing' || upgrade.Status === 'submitted'} class:badge-ok={upgrade.Status === 'verified'} class:badge-warn={upgrade.Status === 'unknown' || upgrade.Status === 'pending'} class:badge-err={upgrade.Status === 'failed'}>
         <Icon
           name={upgrade.Status === 'verified' ? 'check'
@@ -336,7 +337,7 @@
       </span>
     </div>
 
-    <ol class="pipeline-steps" aria-label={$t('upgradePipelineAriaLabel')}>
+    <ol class="pipeline-steps" style:--columns={pipelineSteps.length > 5 ? 4 : pipelineSteps.length} aria-label={$t('upgradePipelineAriaLabel')}>
       {#each pipelineSteps as step, i (step.id)}
         {@const st = stepStatus(i)}
         <li
@@ -345,7 +346,6 @@
           class:current={st === 'current'}
           class:failed={st === 'failed'}
           class:warn={st === 'warn'}
-          class:skipped={st === 'skipped'}
           aria-current={st === 'current' ? 'step' : undefined}
         >
           <div class="pipeline-step-head">
@@ -354,8 +354,6 @@
                 <Icon name="check" size={14} />
               {:else if st === 'failed'}
                 <Icon name="error" size={14} />
-              {:else if st === 'skipped'}
-                <Icon name="dot" size={14} />
               {:else}
                 {step.num}
               {/if}

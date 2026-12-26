@@ -2,30 +2,37 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Transport } from '../bindings/devicetool/core/product/models.ts';
-import { runDebugFirstLoad } from '../src/debugInit.ts';
+import { createFirstLoad } from '../src/firstLoad.ts';
 import { translator } from '../src/i18n.ts';
 import { speakerAudioNotice, speakerModeNotice } from '../src/products/extspeaker/types.ts';
 import { connectionHelp } from '../src/shell/connectionHelp.ts';
 import { forAll } from './proptest.ts';
 
-test('267c928：任意能力组合、耗时和卸载时机下，首次加载不并发且保持顺序', () => forAll(200, async (rng) => {
+test('267c928：任意页面组合、耗时和卸载时机下，首次读取不并发且各执行一次', () => forAll(200, async (rng) => {
+  const firstLoad = createFirstLoad();
+  const pages = Array.from({ length: rng.int(7) }, (_, i) => String(i));
+  const calls: string[] = [];
   let running = 0;
+  let busy = rng.bool();
   let mounted = true;
-  const calls: number[] = [];
-  const total = rng.int(7);
-  const enabled = Array.from({ length: total }, () => rng.bool());
-  const unmountAt = rng.int(total + 2);
-  const steps = enabled.map((on, i) => on ? async () => {
-    assert.equal(running, 0, `step ${i} overlapped`);
-    running++;
-    calls.push(i);
-    for (let ticks = rng.int(6); ticks > 0; ticks--) await Promise.resolve();
-    if (i === unmountAt) mounted = false;
-    running--;
-  } : undefined);
-  await runDebugFirstLoad(steps, () => mounted);
-  const last = enabled[unmountAt] ? unmountAt : total;
-  assert.deepEqual(calls, enabled.flatMap((on, i) => on && i <= last ? [i] : []));
+  // 与界面一致：每次状态变化后所有页面重新判断，读取同步置忙，结束后解除。
+  const settle = async () => {
+    for (const id of rng.bool() ? pages : [...pages].reverse()) {
+      if (!mounted || !firstLoad(id, !busy)) continue;
+      busy = true;
+      assert.equal(running++, 0, `load ${id} overlapped`);
+      calls.push(id);
+      for (let ticks = rng.int(6); ticks > 0; ticks--) await Promise.resolve();
+      running--;
+      if (rng.int(10) === 0) mounted = false;
+      busy = false;
+    }
+  };
+  await Promise.all([settle(), settle()]);
+  busy = false;
+  while (mounted && calls.length < pages.length) await Promise.all([settle(), settle()]);
+  assert.equal(new Set(calls).size, calls.length);
+  if (mounted) assert.deepEqual([...calls].sort(), pages);
 }));
 
 test('383dc3e：USB-Serial 桥片产品不会显示成 RS232 或原生 USB', () => forAll(300, (rng) => {

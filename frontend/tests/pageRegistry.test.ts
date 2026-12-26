@@ -13,7 +13,10 @@ function features(product: string): Feature[] {
 test('main pages are ordered and filtered by declared features and product', () => {
   const registry = createPageRegistry();
   registry.registerPage(speakerPage);
-  registry.registerPage({ id: 'rtcm', product: 'usbhost', title: 'shellRtcm', order: 70 });
+  registry.registerPage({ id: 'rtcm', product: 'usbhost', title: 'shellRtcm', order: 15 });
+  registry.registerPage({ id: 'link', product: 'usbhost', title: 'linkPage', order: 14 });
+  registry.registerPage({ id: 'power', product: 'slam', title: 'powerPage', order: 15 });
+  registry.registerPage({ id: 'settings', title: 'shellSettings', order: 18 });
   registry.registerPage({ id: 'debug', title: 'shellDebug', order: 60 });
   registry.registerPage({ id: 'slots', title: 'shellSlots', order: 30 });
   registry.registerPage({ id: 'upgrade', title: 'shellUpgrade', order: 20, always: true });
@@ -24,47 +27,46 @@ test('main pages are ordered and filtered by declared features and product', () 
   const ids = (product: string | undefined, declared?: Feature[]) =>
     registry.resolvePages(product, declared).map(page => page.id);
   assert.deepEqual(ids(undefined), ['info', 'upgrade']);
-  assert.deepEqual(ids('slam', features('slam')), ['info', 'upgrade', 'production', 'admin', 'debug']);
-  assert.deepEqual(ids('usbhost', features('usbhost')), ['info', 'upgrade', 'slots', 'production', 'debug', 'rtcm']);
+  assert.deepEqual(ids('slam', features('slam')), ['info', 'power', 'settings', 'upgrade', 'production', 'admin', 'debug']);
+  assert.deepEqual(ids('usbhost', features('usbhost')), ['info', 'link', 'rtcm', 'settings', 'upgrade', 'slots', 'production', 'debug']);
   assert.deepEqual(ids('usbhost', []), ['info', 'upgrade']);
-  assert.deepEqual(ids('extspeaker', features('extspeaker')), ['info', 'speaker', 'upgrade', 'production', 'debug']);
+  assert.deepEqual(ids('extspeaker', features('extspeaker')), ['info', 'speaker', 'settings', 'upgrade', 'production', 'debug']);
 });
 
 test('debug subtabs preserve declaration, capability gating, and product-specific order', () => {
   const registry = createPageRegistry();
   const component = () => ({});
   registry.registerDebugSubtab({ id: 'logs', title: 'debugLogsTab', order: 40, component });
-  registry.registerDebugSubtab({ id: 'link', product: 'usbhost', title: 'debugLinkTab', order: 10, component });
+  registry.registerDebugSubtab({ id: 'telemetry', product: 'usbhost', title: 'debugTelemetryTab', order: 10, component });
   registry.registerDebugSubtab({ ...telemetryTab, component });
   registry.registerDebugSubtab({ ...registersTab, component });
-  registry.registerDebugSubtab({ id: 'config', title: 'debugConfigTab', order: 25, component });
   registry.registerDebugSubtab({ id: 'telemetry', product: 'slam', title: 'debugTelemetryTab', order: 10, component });
   registry.registerDebugSubtab({
     id: 'registers', product: 'slam', title: 'debugRegistersTab', order: 30, requiresDeclaration: true, component,
   });
   registry.registerDebugSubtab({
-    id: 'stats', product: 'usbhost', title: 'debugStatsTab', order: 20, features: ['stats', 'link'], component,
+    id: 'drivers', product: 'usbhost', title: 'debugDriversTab', order: 20, features: ['drivers', 'telemetry'], component,
   });
 
   const ids = (product: string, declared: Feature[]) =>
     registry.resolveDebugSubtabs(product, declared, declared).map(tab => tab.id);
   const slam = features('slam');
   const usbhost = features('usbhost');
-  assert.deepEqual(ids('slam', slam), ['telemetry', 'config', 'registers', 'logs']);
-  assert.deepEqual(ids('slam', slam.filter(f => f.id !== 'registers')), ['telemetry', 'config', 'logs']);
-  assert.deepEqual(ids('usbhost', usbhost), ['link', 'stats', 'config', 'logs']);
+  assert.deepEqual(ids('slam', slam), ['telemetry', 'registers', 'logs']);
+  assert.deepEqual(ids('slam', slam.filter(f => f.id !== 'registers')), ['telemetry', 'logs']);
+  assert.deepEqual(ids('usbhost', usbhost), ['telemetry', 'drivers', 'logs']);
   const speaker = features('extspeaker');
-  assert.deepEqual(ids('extspeaker', speaker), ['telemetry', 'config', 'registers', 'logs']);
-  assert.deepEqual(ids('extspeaker', speaker.filter(f => f.id !== 'registers')), ['telemetry', 'config', 'logs']);
+  assert.deepEqual(ids('extspeaker', speaker), ['telemetry', 'registers', 'logs']);
+  assert.deepEqual(ids('extspeaker', speaker.filter(f => f.id !== 'registers')), ['telemetry', 'logs']);
   assert.deepEqual(
     registry.resolveDebugSubtabs('extspeaker', speaker, speaker).filter(tab => tab.enabled).map(tab => tab.id),
-    ['telemetry', 'config', 'registers'],
+    ['telemetry', 'registers'],
   );
 
-  const telemOnly = usbhost.filter(f => f.id === 'link');
+  const telemOnly = usbhost.filter(f => f.id === 'telemetry');
   assert.deepEqual(
     registry.resolveDebugSubtabs('usbhost', usbhost, telemOnly).map(tab => [tab.id, tab.enabled]),
-    [['link', true], ['stats', true], ['config', false], ['logs', false]],
+    [['telemetry', true], ['drivers', true], ['logs', false]],
   );
   assert(registry.resolveDebugSubtabs('slam', slam, []).every(tab => !tab.enabled));
 });
@@ -86,7 +88,7 @@ test('config editors and hints are scoped to the registered product', () => {
 test('duplicate registrations are rejected within their scope', () => {
   const registry = createPageRegistry();
   const page = { id: 'info', title: 'shellInfo', order: 10 } as const;
-  const tab = { id: 'link', title: 'debugLinkTab', order: 10, component: () => ({}) } as const;
+  const tab = { id: 'link', title: 'debugDriversTab', order: 10, component: () => ({}) } as const;
   registry.registerPage(page);
   assert.throws(() => registry.registerPage(page), /Duplicate/);
   registry.registerDebugSubtab({ ...tab, product: 'usbhost' });

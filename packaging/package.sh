@@ -42,20 +42,18 @@ if [ "$target" = windows ]; then
     fetch_libusb libusb-1.0.30.7z 7fb1dfec805b97983763d7d0ae244320da12add1003d4249c96cc4d586398c79
     sdk="$work/libusb"
     mkdir "$sdk"
-    bsdtar -xf "$cached" -C "$sdk" include/libusb.h \
-        MinGW64/static/libusb-1.0.dll.a MinGW64/dll/libusb-1.0.dll
-    cp "$sdk/MinGW64/dll/libusb-1.0.dll" "$package/"
+    bsdtar -xf "$cached" -C "$sdk" include/libusb.h MinGW64/static/libusb-1.0.a
 
     fetch_libusb libusb-1.0.30.tar.bz2 fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
     cp "$cached" "$package/"
     tar -xOf "$cached" libusb-1.0.30/COPYING > "$package/NOTICE-libusb.txt"
 
-    # gousb 通过 pkg-config 获取目标平台的 DLL 导入库。
+    # gousb 通过 pkg-config 获取链接参数。直接给出静态库路径，避免选中同目录的 DLL 导入库。
     cat > "$sdk/libusb-1.0.pc" <<'EOF'
 Name: libusb-1.0
-Description: libusb Windows amd64 (MinGW)
+Description: libusb Windows amd64 static (MinGW)
 Version: 1.0.30
-Libs: -L"${pcfiledir}/MinGW64/static" -lusb-1.0.dll
+Libs: "${pcfiledir}/MinGW64/static/libusb-1.0.a"
 EOF
     export GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=1
     export CC='uv tool run --from ziglang==0.15.2 python-zig cc -target x86_64-windows-gnu'
@@ -67,6 +65,10 @@ EOF
         -o "$package/devicetool-desktop.exe" ./cmd/devicetool-desktop
     go build -trimpath -o "$package/devtool.exe" ./cmd/devtool
     go build -trimpath -o "$package/rtkcon.exe" ./cmd/rtkcon
+    # 包内不带 DLL，任何一个程序仍动态依赖 libusb 都会在用户机器上无法启动。
+    for exe in "$package"/*.exe; do
+        GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) CGO_ENABLED=0 go run ./packaging/checkpe "$exe" libusb-1.0.dll
+    done
 else
     export GOOS=linux GOARCH="$arch" CGO_ENABLED=1
     go build -trimpath -tags production -ldflags "-X main.version=$version" -o "$package/devicetool-desktop" ./cmd/devicetool-desktop

@@ -31,6 +31,21 @@
               {$t('infoUnavailable')}
             {/if}
           </dd>
+        {:else if state.ProductIdentity}
+          {@const identity = state.ProductIdentity}
+          <dt>{$t('speakerPartNumber')}</dt><dd>{identity.PartNumber || '—'}</dd>
+          <dt>{$t('infoHardwareVersion')}</dt><dd>{identity.HardwareVersion || '—'}</dd>
+          <dt>{$t('infoConfig')}</dt>
+          <dd>
+            {#if identity.Unavailable}
+              {$t('speakerIdentUnavailable')}
+            {:else}
+              <span class="badge" class:badge-ok={identity.Provisioned} class:badge-warn={!identity.Provisioned}>
+                <Icon name={identity.Provisioned ? 'lock' : 'warn'} size={14} />
+                {$t(identity.Provisioned ? 'infoProvisioned' : 'infoUnprovisioned')}
+              </span>
+            {/if}
+          </dd>
         {/if}
         <dt>{$t('infoMode')}</dt>
         <dd>

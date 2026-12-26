@@ -15,7 +15,7 @@
     state: snapshot,
     busy,
     active = true,
-    onopenDebug,
+    onopenPage,
     ontoApp,
     onerror,
   }: PageProps = $props();
@@ -258,7 +258,7 @@
             <span>
               {$t('rtcmDownstreamStatus', { status: probeStateName(baudProbe.State, $t) })}
             </span>
-            <button class="small-btn" onclick={() => onopenDebug('link')}>{$t('rtcmOpenLink')}</button>
+            <button class="small-btn" onclick={() => onopenPage('link')}>{$t('rtcmOpenLink')}</button>
           </div>
         {:else}
           <p class="muted">{$t('rtcmEmpty')}</p>

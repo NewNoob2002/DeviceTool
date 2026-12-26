@@ -197,6 +197,24 @@ func EnumerateMatching(vid uint16, matchPID func(uint16) (Mode, bool)) ([]Device
 	return EnumerateInterface(OpenConfig{VID: vid, MatchPID: matchPID, Interface: InterfaceFWUP})
 }
 
+// Present 列出指定 VID 的在线设备，每项包含总线、地址和 VID:PID。
+// 只读取系统已有的描述符，不打开设备，因此可在设备使用期间周期调用。
+func Present(match func(vid uint16) bool) ([]string, error) {
+	ctx := gousb.NewContext()
+	defer ctx.Close()
+	var found []string
+	_, err := ctx.OpenDevices(func(desc *gousb.DeviceDesc) bool {
+		if match(uint16(desc.Vendor)) {
+			found = append(found, fmt.Sprintf("usb:%d:%d:%s:%s", desc.Bus, desc.Address, desc.Vendor, desc.Product))
+		}
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("usb: list: %w", err)
+	}
+	return found, nil
+}
+
 // EnumerateInterface 枚举匹配 VID、PID 和维护接口的 USB 设备。
 func EnumerateInterface(cfg OpenConfig) ([]DeviceDesc, error) {
 	if cfg.MatchPID == nil {

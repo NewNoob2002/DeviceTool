@@ -53,6 +53,7 @@ type State struct {
 	Telemetry            *TelemetrySnapshot
 	Image                *ImagePreview
 	Upgrade              UpgradeState
+	DevicesRevision      int // 在线设备每次变化后递增，界面据此重新扫描
 }
 
 type Candidate struct {
@@ -78,6 +79,8 @@ type Service struct {
 	operations      sync.WaitGroup
 	heartbeatDone   chan struct{}
 	heartbeatProbe  chan struct{}
+	watchDone       chan struct{}
+	scanFailed      bool
 	dirty           bool
 	state           State
 	candidates      []Candidate
@@ -121,6 +124,7 @@ func New() (*Service, error) {
 func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	s.ctx, s.stop = context.WithCancel(ctx)
 	s.startHeartbeat(heartbeatInterval)
+	s.startWatch(watchInterval)
 	go func() {
 		ticker := time.NewTicker(150 * time.Millisecond)
 		defer ticker.Stop()
@@ -151,6 +155,9 @@ func (s *Service) ServiceShutdown() error {
 	s.operations.Wait()
 	if s.heartbeatDone != nil {
 		<-s.heartbeatDone
+	}
+	if s.watchDone != nil {
+		<-s.watchDone
 	}
 	return errors.Join(s.closeRTCMRecording(), s.stopLogs(), s.detach())
 }
@@ -202,6 +209,7 @@ func (s *Service) Scan() Discovery {
 	}
 	s.mu.Lock()
 	s.candidates = result.Devices
+	s.scanFailed = err != nil
 	s.mu.Unlock()
 	return result
 }

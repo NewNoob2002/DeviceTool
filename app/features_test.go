@@ -423,7 +423,7 @@ func TestUSBHostDebugAndRTCMFlow(t *testing.T) {
 
 	// 3. 录制 RTCM 原始流 + 混流 EVT_LOG(带 uptime) 验收。
 	recPath := filepath.Join(t.TempDir(), "capture.rtcm3")
-	if err := s.startRTCMRecordingToPath(recPath); err != nil {
+	if err := s.startRTCMRecordingToPath(s.conn, recPath); err != nil {
 		t.Fatal(err)
 	}
 	rtcFrame := makeRTCMTestFrame(1077)

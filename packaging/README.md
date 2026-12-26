@@ -4,15 +4,15 @@
 
 ## Windows x64
 
-1. 解压整个 ZIP，保持 `libusb-1.0.dll` 和各 `.exe` 在同一目录。双击 `devicetool-desktop.exe`，或在 PowerShell 中运行 `./devtool.exe --help`。
+1. 解压 ZIP。各 `.exe` 可单独运行，不需要 `libusb-1.0.dll`。双击 `devicetool-desktop.exe`，或在 PowerShell 中运行 `./devtool.exe --help`。
 2. 桌面端需要 Microsoft Edge WebView2 Evergreen Runtime。缺少时，从 [Microsoft 下载页](https://developer.microsoft.com/microsoft-edge/webview2/#download-section) 安装 Evergreen Bootstrapper，或选 x64 Standalone Installer 离线安装。CLI 无需 WebView2。
 3. SLAM 的原生 USB FWUP/DBG1 接口需要 WinUSB。在设备管理器中核对目标设备的接口驱动。USBHost 用适配器的 COM 口，缺少 COM 口时安装对应串口适配器的驱动。
 
-PowerShell 可对 ZIP 运行 `Get-FileHash -Algorithm SHA256 <zip 文件>`，将结果与旁边的 `.sha256` 比对。包内 `NOTICE-libusb.txt` 和源码归档对应随包分发的 libusb 1.0.30 DLL。
+PowerShell 可对 ZIP 运行 `Get-FileHash -Algorithm SHA256 <zip 文件>`，将结果与旁边的 `.sha256` 比对。`devicetool-desktop.exe` 和 `devtool.exe` 静态链接了 libusb 1.0.30（LGPL-2.1），包内附有许可证 `NOTICE-libusb.txt` 和对应源码。对外分发时，须让接收方能够用修改后的 libusb 重新链接程序，例如提供本项目源码或目标文件。
 
 ### 升级后仍显示旧界面
 
-窗口标题会显示当前版本，例如 `DeviceTool 0.2.0`。0.1.0 的标题没有版本号。如果看到的不是新版本：
+窗口标题会显示当前版本，例如 `DeviceTool 0.3.0`。0.1.0 的标题没有版本号。如果看到的不是新版本：
 
 1. 桌面端只允许运行一个实例。旧版仍在运行时，双击新版只会切换到旧窗口。先退出旧版；看不到窗口时，在任务管理器中结束 `devicetool-desktop.exe`。
 2. 确认双击的是新解压目录中的程序，而不是指向旧目录的快捷方式。

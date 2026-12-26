@@ -94,7 +94,7 @@ func (s *Service) updateProductConfigState(cfg fwup.ProductConfig) {
 	copied := cfg
 	s.state.Config = &copied
 	s.state.ConfigError = ""
-	if s.state.Device != nil && s.conn.Descriptor().IdentitySource == product.IdentityFromProductConfig && cfg.Provisioned && cfg.DeviceSerial != "" {
+	if s.state.Device != nil && cfg.Provisioned && cfg.DeviceSerial != "" {
 		s.state.Device.SerialNumber = cfg.DeviceSerial
 		if s.reconnectFrom != nil {
 			s.reconnectFrom.SerialNumber = cfg.DeviceSerial

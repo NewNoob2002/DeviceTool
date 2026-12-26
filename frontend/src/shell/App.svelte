@@ -19,6 +19,7 @@
   import { locale, setLocale, t, translateMessage } from '../i18n';
 
   import { connectionHelp } from './connectionHelp';
+  import { staleListToken } from './deviceList';
   import { resolvePages } from './pageRegistry';
 
   type ThemePref = 'dark' | 'light' | 'system';
@@ -38,6 +39,7 @@
       Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, DirectFlash: false, Product: '',
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
+    DevicesRevision: 0,
   };
   let snapshot = $state.raw<State>(empty);
   let products = $state.raw(new Map<string, Descriptor>());
@@ -47,7 +49,6 @@
   let selectedKey = $state('');
   let filterKind = $state<'all' | 'usb' | 'serial'>('all');
   let page = $state('info');
-  let debugInitialSubtab = $state('');
   let baud = $state<number | undefined>(0);
   let scanning = $state(false);
   let acting = $state(false);
@@ -78,6 +79,8 @@
   let refreshPending = false;
   let nextEventRefreshAt = 0;
   let logGeneration = 0;
+  let rescannedFor = '';
+  let scannedRevision = 0;
   let mounted = false;
   let bodyScroll = $state<HTMLDivElement>();
   let logToggle: HTMLButtonElement;
@@ -151,6 +154,17 @@
         visitedPages = { ...visitedPages, [currentTab]: true };
       }
     });
+  });
+
+  // 设备插拔，或重连后设备的标识、模式改变时自动重扫。操作期间不扫，结束后补上。
+  // 同一状态只扫一次，避免扫不到时反复重试。
+  const staleList = $derived(staleListToken(device, devices));
+  $effect(() => {
+    const plugged = snapshot.DevicesRevision !== scannedRevision;
+    if (!staleList) rescannedFor = '';
+    if (busy || scanning || (!plugged && rescannedFor === staleList)) return;
+    rescannedFor = staleList;
+    void untrack(() => scan(true));
   });
 
   function isPageMounted(id: string): boolean {
@@ -235,9 +249,10 @@
     });
   }
 
-  async function scan() {
+  async function scan(keepError = false) {
     scanning = true;
-    error = '';
+    scannedRevision = snapshot.DevicesRevision;
+    if (!keepError) error = '';
     try {
       const result = await Service.Scan();
       devices = result.Devices ?? [];
@@ -353,7 +368,7 @@
       if (event.key.toLowerCase() === 't') {
         event.preventDefault();
         cycleTheme();
-      } else if (event.key >= '1' && event.key <= '7') {
+      } else if (event.key >= '1' && event.key <= '9') {
         const idx = Number(event.key) - 1;
         if (showPages[idx]) {
           event.preventDefault();
@@ -462,7 +477,7 @@
       <h2>{$t('shellDevices')}</h2>
       <button
         class="icon-btn"
-        onclick={scan}
+        onclick={() => scan()}
         disabled={scanning || busy}
         title={$t('shellScanHint')}
         aria-label={$t(scanning ? 'shellScanning' : 'shellScan')}
@@ -559,10 +574,7 @@
           class:current={tab.id === item.id}
           class:gated={modeGated || (rules.length > 0 && !capable)}
           aria-current={tab.id === item.id ? 'page' : undefined}
-          onclick={() => {
-            page = item.id;
-            if (item.id !== 'debug') debugInitialSubtab = '';
-          }}
+          onclick={() => { page = item.id; }}
         >
           {#if item.icon}<Icon name={item.icon} size={16} />{/if}
           {$t(item.title)}{#if modeGated}<span class="tab-mark" title={$t('shellRequiresMode')}><Icon name="swap" size={16} /></span>{/if}
@@ -642,7 +654,7 @@
               {/each}
             </div>
             <div class="actions">
-              <button class="primary" onclick={scan} disabled={scanning || busy}>
+              <button class="primary" onclick={() => scan()} disabled={scanning || busy}>
                 <Icon name="refresh" size={16} />
                 {$t('shellRescan')}
               </button>
@@ -714,8 +726,7 @@
                         {busy}
                         {exporting}
                         active={tabID === 'debug'}
-                        initialSubtab={debugInitialSubtab}
-                        onrefreshState={refresh}
+                        onaction={perform}
                         onclearLogs={clearLogs}
                         onexportLogs={exportLogs}
                         ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
@@ -723,14 +734,17 @@
                       />
                     {/key}
                   {:else if item.component}
-                    <item.component
-                      state={snapshot}
-                      {busy}
-                      active={tabID === item.id}
-                      onopenDebug={subtab => { debugInitialSubtab = subtab; page = 'debug'; }}
-                      ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
-                      onerror={msg => { error = msg; }}
-                    />
+                    {#key device.Mode}
+                      <item.component
+                        state={snapshot}
+                        {busy}
+                        active={tabID === item.id}
+                        onaction={perform}
+                        onopenPage={id => { page = id; }}
+                        ontoApp={() => perform(() => Service.SwitchMode(Mode.ModeApp))}
+                        onerror={msg => { error = msg; }}
+                      />
+                    {/key}
                   {/if}
                 </div>
               {/if}
