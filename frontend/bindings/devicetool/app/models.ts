@@ -218,7 +218,7 @@ export interface RegisterReadResult {
 }
 
 /**
- * SerialBaudCandidate 描述 RS232 自动波特率匹配中单个候选波特率胶囊的状态。
+ * SerialBaudCandidate 描述 串口自动波特率匹配中单个候选波特率胶囊的状态。
  */
 export interface SerialBaudCandidate {
     "baud": number;
@@ -232,7 +232,7 @@ export interface SerialBaudCandidate {
 }
 
 /**
- * SerialBaudProbeEvent 是 app 层推送给前端的 RS232 波特率自动匹配实时事件。
+ * SerialBaudProbeEvent 是 app 层推送给前端的 串口波特率自动匹配实时事件。
  */
 export interface SerialBaudProbeEvent {
     "key": string;
@@ -275,11 +275,17 @@ export interface State {
     "Info": fwup$0.DeviceInfoResponse | null;
     "Config": fwup$0.ProductConfig | null;
     "ProductIdentity": product$0.ProductIdentity | null;
+
+    /**
+     * 仅非 FWUP 产品；FWUP 产品使用 Info 与 Slots
+     */
+    "Firmware": product$0.FirmwareStatus | null;
     "Slots": SlotInfoSnapshot | null;
     "SlotsError": string;
     "InfoError": string;
     "ConfigError": string;
     "ProductIdentityError": string;
+    "FirmwareError": string;
     "Busy": string;
     "CanCancel": boolean;
     "ReceiveError": string;
@@ -289,6 +295,7 @@ export interface State {
     "Telemetry": TelemetrySnapshot | null;
     "Image": ImagePreview | null;
     "Upgrade": UpgradeState;
+    "Update": UpdateState;
 
     /**
      * 在线设备每次变化后递增，界面据此重新扫描
@@ -334,6 +341,39 @@ export interface UnlockResult {
     "TimeoutSec": number;
     "ExpiresUnixMs": number;
 }
+
+/**
+ * UpdateState 描述程序自身的在线更新，与设备固件升级无关。
+ */
+export interface UpdateState {
+    /**
+     * 只有 Windows 发布包带更新包；开发构建不支持
+     */
+    "Supported": boolean;
+    "Current": string;
+    "Status": UpdateStatus;
+    "Version": string;
+    "Notes": string;
+    "URL": string;
+    "Error": string;
+    "Written": number;
+    "Total": number;
+}
+
+export enum UpdateStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    UpdateIdle = "",
+    UpdateChecking = "checking",
+    UpdateLatest = "latest",
+    UpdateAvailable = "available",
+    UpdateDownloading = "downloading",
+    UpdateReady = "ready",
+    UpdateRestarting = "restarting",
+};
 
 /**
  * UpgradeLogEntry 记录固件升级过程中的关键协议帧与阶段耗时明细。

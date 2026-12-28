@@ -1443,7 +1443,7 @@ table.data-table th.num-col, table.data-table td.num-col { text-align: right; }
 }
 .proto-log-line:last-child { border-bottom: 0; }
 
-/* ===== RS232 波特率自动匹配 ===== */
+/* ===== 串口波特率自动匹配 ===== */
 .baud-probe-panel { margin-bottom: 16px; }
 .baud-probe-title {
   display: inline-flex;
@@ -1717,6 +1717,31 @@ dialog.md-dialog .dialog-actions {
 }
 dialog.md-dialog .dialog-cancel {
   border-color: transparent;
+}
+
+/* ===== 软件更新 ===== */
+.update-btn { position: relative; }
+.update-btn.has-update::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--md-sys-color-error);
+}
+dialog.update-dialog { width: min(480px, calc(100vw - 32px)); }
+.update-dialog progress { width: 100%; accent-color: var(--md-sys-color-primary); }
+.update-notes {
+  max-height: 200px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--md-sys-shape-sm);
+  background: var(--md-sys-color-surface-container-low);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ===== 响应式 ===== */

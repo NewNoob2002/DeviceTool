@@ -3,7 +3,7 @@
   import { Events } from '@wailsio/runtime';
   import { DevicetoolChanged, SerialBaudProbe } from '../../bindings/events';
   import * as Service from '../../bindings/devicetool/app/service';
-  import { UpgradeStep, type Candidate, type IdentityProvisionResult, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../../bindings/devicetool/app/models';
+  import { UpdateStatus, UpgradeStep, type Candidate, type IdentityProvisionResult, type LogEntry, type ProvisionResult, type SerialBaudProbeEvent, type State } from '../../bindings/devicetool/app/models';
   import { Mode, type Descriptor } from '../../bindings/devicetool/core/product/models';
   import { InstallStage } from '../../bindings/devicetool/core/session/models';
   import AdminPanel from '../pages/AdminPanel.svelte';
@@ -18,6 +18,7 @@
   import { failure, formatUptime, modeName } from '../display';
   import { locale, setLocale, t, translateMessage } from '../i18n';
 
+  import UpdateDialog from './UpdateDialog.svelte';
   import { connectionHelp } from './connectionHelp';
   import { staleListToken } from './deviceList';
   import { resolvePages } from './pageRegistry';
@@ -25,8 +26,8 @@
   type ThemePref = 'dark' | 'light' | 'system';
 
   const empty: State = {
-    Device: null, Info: null, Config: null, ProductIdentity: null, Slots: null,
-    SlotsError: '', InfoError: '', ConfigError: '', ProductIdentityError: '',
+    Device: null, Info: null, Config: null, ProductIdentity: null, Firmware: null, Slots: null,
+    SlotsError: '', InfoError: '', ConfigError: '', ProductIdentityError: '', FirmwareError: '',
     Busy: '', CanCancel: false, ReceiveError: '', LogStreaming: false,
     Admin: { ChallengeHex: '', Authenticated: false, KeyFileName: '', KeyFingerprint: '' },
     Debug: {
@@ -39,6 +40,7 @@
       Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, DirectFlash: false, Product: '',
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
+    Update: { Supported: false, Current: '', Status: UpdateStatus.UpdateIdle, Version: '', Notes: '', URL: '', Error: '', Written: 0, Total: 0 },
     DevicesRevision: 0,
   };
   let snapshot = $state.raw<State>(empty);
@@ -55,6 +57,7 @@
   let loadingSlots = $state(false);
   let exporting = $state(false);
   let confirmingTopSwitch = $state(false);
+  let updateOpen = $state(false);
   let error = $state('');
   let warning = $state('');
   let logsExported = $state(false);
@@ -94,6 +97,8 @@
   );
   const selected = $derived(devices.find(item => item.Key === selectedKey));
   const busy = $derived(acting || !!snapshot.Busy);
+  const updateWaiting = $derived(snapshot.Update.Status === UpdateStatus.UpdateAvailable || snapshot.Update.Status === UpdateStatus.UpdateReady);
+  const updateLabel = $derived(updateWaiting ? $t('updateFound', { version: snapshot.Update.Version }) : $t('updateTitle'));
   const blocked = $derived(['unknown', 'pending', 'submitted'].includes(snapshot.Upgrade.Status));
   const appLogs = $derived(snapshot.LogStreaming && !snapshot.ReceiveError);
   const pageSignature = $derived.by(() => {
@@ -454,6 +459,15 @@
       title={$t(logsOpen ? 'shellHideLogRail' : 'shellShowLogRail')}
     >
       <Icon name="logs" />
+    </button>
+    <button
+      class="icon-btn update-btn"
+      class:has-update={updateWaiting}
+      onclick={() => { updateOpen = true; }}
+      aria-label={updateLabel}
+      title={updateLabel}
+    >
+      <Icon name="download" />
     </button>
     <button
       class="icon-btn"
@@ -819,3 +833,5 @@
     >{$t(nextQuickMode === Mode.ModeBoot ? 'shellEnterBoot' : 'shellToApp')}</button>
   </div>
 </dialog>
+
+<UpdateDialog update={snapshot.Update} bind:open={updateOpen} {busy} />

@@ -69,6 +69,25 @@ type IdentityProvisioner interface {
 	ValidateIdentity(id ProductIdentity) error
 }
 
+// FirmwareSlot 描述设备上一个应用槽；Version 为空表示没有可识别的应用镜像。
+type FirmwareSlot struct {
+	Name    string
+	Running bool
+	Version string
+}
+
+// FirmwareStatus 是设备报告的固件版本；Slots 为空表示当前固件不支持上报槽信息。
+type FirmwareStatus struct {
+	Current string
+	Slots   []FirmwareSlot
+}
+
+// FirmwareReader 由通过 DBG1 等非 FWUP 通道报告固件版本的产品实现。
+// 部分读取失败时，返回已得到的内容和错误。
+type FirmwareReader interface {
+	ReadFirmware(ctx context.Context, capabilities uint32, callDBG1 DebugRequester) (FirmwareStatus, error)
+}
+
 // ActionHandler 声明并执行产品专用的维护或调试操作。
 type ActionHandler interface {
 	DebugActionInfo(action string) (ActionInfo, bool)

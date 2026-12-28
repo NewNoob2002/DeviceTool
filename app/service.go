@@ -39,11 +39,13 @@ type State struct {
 	Info                 *fwup.DeviceInfoResponse
 	Config               *fwup.ProductConfig
 	ProductIdentity      *product.ProductIdentity
+	Firmware             *product.FirmwareStatus // 仅非 FWUP 产品；FWUP 产品使用 Info 与 Slots
 	Slots                *SlotInfoSnapshot
 	SlotsError           string
 	InfoError            string
 	ConfigError          string
 	ProductIdentityError string
+	FirmwareError        string
 	Busy                 string
 	CanCancel            bool
 	ReceiveError         string
@@ -53,6 +55,7 @@ type State struct {
 	Telemetry            *TelemetrySnapshot
 	Image                *ImagePreview
 	Upgrade              UpgradeState
+	Update               UpdateState
 	DevicesRevision      int // 在线设备每次变化后递增，界面据此重新扫描
 }
 
@@ -85,6 +88,7 @@ type Service struct {
 	state           State
 	candidates      []Candidate
 	conn            *core.Connection
+	update          *appUpdate // nil 表示不支持在线更新；EnableUpdates 之后不再改变
 	reconnectFrom   *core.Device
 	preferredBaud   int
 	prepared        *firmware
@@ -400,6 +404,7 @@ func (s *Service) detach() error {
 	s.conn = nil
 	s.state.Device, s.state.Info, s.state.Config, s.state.ProductIdentity = nil, nil, nil, nil
 	s.state.Slots, s.state.SlotsError, s.state.Telemetry = nil, "", nil
+	s.state.Firmware, s.state.FirmwareError = nil, ""
 	s.state.InfoError, s.state.ConfigError, s.state.ProductIdentityError, s.state.ReceiveError = "", "", "", ""
 	s.state.LogStreaming = false
 	s.state.Debug = DebugState{}
@@ -422,7 +427,8 @@ func (s *Service) refreshInfo(ctx context.Context, conn *core.Connection) {
 	var info *fwup.DeviceInfoResponse
 	var config *fwup.ProductConfig
 	var ident *product.ProductIdentity
-	var infoErr, configErr, identErr error
+	var firmware *product.FirmwareStatus
+	var infoErr, configErr, identErr, firmwareErr error
 	if conn.Descriptor().SupportsFWUP() {
 		value, err := conn.DeviceInfo(ctx)
 		infoErr = err
@@ -445,10 +451,15 @@ func (s *Service) refreshInfo(ctx context.Context, conn *core.Connection) {
 			}
 		}
 	}
+	if reader, ok := conn.Product().(product.FirmwareReader); ok {
+		value, err := reader.ReadFirmware(ctx, conn.Device().DBG1.Capabilities, conn.RequestDBG1)
+		firmware, firmwareErr = &value, err
+	}
 	s.mu.Lock()
 	s.state.Info = info
 	s.state.Config = config
 	s.state.ProductIdentity = ident
+	s.state.Firmware, s.state.FirmwareError = firmware, message(firmwareErr)
 	s.state.InfoError, s.state.ConfigError, s.state.ProductIdentityError = message(infoErr), message(configErr), message(identErr)
 	s.dirty = true
 	s.mu.Unlock()

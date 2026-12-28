@@ -10,6 +10,8 @@ export {
 export type {
     Descriptor,
     Feature,
+    FirmwareSlot,
+    FirmwareStatus,
     ID,
     ProductIdentity,
     Transport,

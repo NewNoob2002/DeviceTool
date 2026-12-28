@@ -35,6 +35,23 @@ export interface Feature {
     "dbg1"?: number;
 }
 
+/**
+ * FirmwareSlot 描述设备上一个应用槽；Version 为空表示没有可识别的应用镜像。
+ */
+export interface FirmwareSlot {
+    "Name": string;
+    "Running": boolean;
+    "Version": string;
+}
+
+/**
+ * FirmwareStatus 是设备报告的固件版本；Slots 为空表示当前固件不支持上报槽信息。
+ */
+export interface FirmwareStatus {
+    "Current": string;
+    "Slots": FirmwareSlot[] | null;
+}
+
 export type ID = string;
 
 export enum IdentitySource {

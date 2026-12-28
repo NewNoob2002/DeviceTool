@@ -17,7 +17,9 @@ name="devicetool-${version}-${target}-${arch}"
 archive="$name.$extension"
 mkdir -p dist
 work=$(mktemp -d "$PWD/dist/.package.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+# .syso 必须位于主程序包目录才会被链接；只在打包期间存在。
+syso=cmd/devicetool-desktop/rsrc_windows_amd64.syso
+trap 'rm -rf -- "$work" "$syso"' EXIT
 trap 'exit 1' HUP INT TERM
 package="$work/$name"
 mkdir "$package"
@@ -60,6 +62,11 @@ EOF
     export PKG_CONFIG_LIBDIR="$sdk" PKG_CONFIG_PATH= UV_NO_PROJECT=1
     # 让 Go 构建缓存区分每次暂存的 SDK 路径，避免复用旧的链接参数。
     export CGO_CPPFLAGS="\"-I$sdk/include\""
+    # 图标、版本信息和应用清单以 PE 资源嵌入。资源版本只能是数字，测试后缀保留在 ProductVersion 文本中。
+    sed -e "s/@NUMERIC@/${version%%-*}.0/g" -e "s/@VERSION@/$version/g" packaging/windows/info.json > "$work/info.json"
+    sed -e "s/@NUMERIC@/${version%%-*}.0/g" packaging/windows/app.manifest > "$work/app.manifest"
+    wails3 generate syso -arch amd64 -icon packaging/windows/icon.ico \
+        -manifest "$work/app.manifest" -info "$work/info.json" -out "$syso"
     # Zig 外链未采用 Go 传入的 -mwindows，直接指定 PE 子系统。
     go build -trimpath -tags production -ldflags "-X main.version=$version -H windowsgui -extldflags=-Wl,--subsystem,windows" \
         -o "$package/devicetool-desktop.exe" ./cmd/devicetool-desktop
@@ -84,6 +91,10 @@ fi
 )
 if [ "$target" = windows ]; then
     bsdtar --format zip -cf "$work/$archive" -C "$work" "$name"
+    # 在线更新只替换桌面程序，归档内必须只有一个文件。名称与 app/update_source.go 的 updateAssetName 一致。
+    bsdtar --format zip -cf "$work/$name-update.zip" -C "$package" devicetool-desktop.exe
+    mv -- "$work/$name-update.zip" dist/
+    printf '%s\n' "dist/$name-update.zip"
 else
     tar -czf "$work/$archive" -C "$work" "$name"
 fi

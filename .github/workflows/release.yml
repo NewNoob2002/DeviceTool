@@ -1,0 +1,77 @@
+name: release
+
+# 推送标签即发布：v0.3.1 为正式版，v0.3.1-test4 为测试版（GitHub 预发布）。
+# 桌面程序按 app/update_source.go 的规则读取这里发布的版本和更新包。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  WAILS_VERSION: v3.1.0 # 与 go.mod 中的 wails/v3 保持一致
+  UV_VERSION: 0.14.0
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 核对标签与 VERSION
+        run: |
+          printf '%s\n' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-test\.?[0-9]+)?$'
+          test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 安装打包依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pkg-config libusb-1.0-0-dev libgtk-4-dev libwebkitgtk-6.0-dev libarchive-tools
+          pipx install "uv==$UV_VERSION"
+          test "$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)" = "$WAILS_VERSION"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+      - run: wails3 task check
+      - run: wails3 task check:bindings
+      - run: wails3 task package:windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/devicetool-*
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: dist
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          prerelease=
+          case "$version" in *-*) prerelease=--prerelease ;; esac
+          # 先建草稿：附件传完之前，已安装的程序不会看到这个版本。
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft $prerelease \
+            --title "DeviceTool $version" --generate-notes dist/devicetool-*
+          gh release edit "$GITHUB_REF_NAME" --draft=false
