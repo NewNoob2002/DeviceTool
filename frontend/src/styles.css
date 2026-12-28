@@ -812,7 +812,8 @@ main {
   gap: 16px;
   flex-wrap: wrap;
 }
-.statusbar span { display: inline-flex; align-items: center; gap: 4px; }
+/* 窗口显示前页面会先以极窄宽度排版；文字若可折行，WebKitGTK 会沿用当时的多行高度，状态栏变得过高。 */
+.statusbar span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .statusbar .mono { font-size: 11px; }
 .statusbar .warn { color: var(--md-sys-color-warning); }
 .statusbar .ok { color: var(--md-sys-color-success); }
