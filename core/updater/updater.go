@@ -39,7 +39,7 @@ type FlashOptions struct {
 	BaudRate    int
 	Offset      uint32
 	FlashSize   uint32        // 0 时使用烧录器默认值（4 MB）
-	ExtraWrites []WriteRegion // 主镜像校验通过后、复位前按序写入并校验
+	ExtraWrites []WriteRegion // 在主镜像之前按序写入，复位前与主镜像一起校验
 	VerifyMD5   bool          // 显式启用校验。
 	SkipMD5     bool          // 默认校验，仅在未显式启用时允许跳过。
 	OnProgress  func(Progress)

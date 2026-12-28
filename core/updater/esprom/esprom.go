@@ -32,16 +32,21 @@ const (
 	FlashSize        = 4 * 1024 * 1024
 	blockSize        = 1024
 	commandTimeout   = 3 * time.Second
-	deflDataTimeout  = 10 * time.Second
+	dataTimeout      = 10 * time.Second
 	syncTimeout      = 250 * time.Millisecond
-	syncTriesPerBoot = 5
+	syncTriesPerBoot = 8 // ESP32 ROM 常在第 2–3 次 SYNC 才应答，留出余量
+	bootLogLimit     = 4096
 )
+
+// ErrAppBooted 表示复位后芯片启动了 Flash 中的应用，没有进入 ROM 下载模式。
+var ErrAppBooted = errors.New("esprom: device booted from flash instead of entering download mode")
 
 type client struct {
 	tr          transport.Transport
 	decoder     SLIPDecoder
 	pending     [][]byte
 	statusBytes int
+	bootLog     []byte // 最近一次复位后收到的原始数据
 }
 
 type romError struct {
@@ -50,6 +55,11 @@ type romError struct {
 
 func (e *romError) Error() string {
 	return fmt.Sprintf("esprom: command 0x%02x failed, ROM error 0x%02x", e.op, e.code)
+}
+
+// appBooted 根据 ROM 启动日志判断启动模式。打开串口也可能触发复位，因此以最后一条为准。
+func (c *client) appBooted() bool {
+	return bytes.LastIndex(c.bootLog, []byte("FLASH_BOOT")) > bytes.LastIndex(c.bootLog, []byte("DOWNLOAD_BOOT"))
 }
 
 func words(values ...uint32) []byte {
@@ -85,6 +95,10 @@ func (c *client) receive(ctx context.Context, op byte, respDataLen int) ([]byte,
 			n, err := c.tr.Recv(ctx, buf[:])
 			if err != nil {
 				return nil, err
+			}
+			c.bootLog = append(c.bootLog, buf[:n]...)
+			if extra := len(c.bootLog) - bootLogLimit; extra > 0 {
+				c.bootLog = c.bootLog[extra:]
 			}
 			c.pending = c.decoder.Feed(buf[:n])
 			continue
@@ -155,26 +169,20 @@ func compressRegion(raw []byte) ([]byte, error) {
 	return compressed.Bytes(), nil
 }
 
-func (c *client) writeRegion(ctx context.Context, raw, data []byte, offset uint32, verifyMD5 bool, onChunk func(sent int)) error {
-	size := uint32(len(raw))
+// writeCompressed 写入压缩后的主镜像。ESP32 ROM 收尾时会写出整个 32 KiB 解压窗口，
+// 镜像末尾之后最多 32 KiB 可能被残留数据改写，因此只能用于其后没有其他分区数据的主镜像。
+func (c *client) writeCompressed(ctx context.Context, rawSize int, data []byte, offset uint32, onChunk func(sent int)) error {
+	size := uint32(rawSize)
 	params := words((size+blockSize-1)/blockSize*blockSize, uint32((len(data)+blockSize-1)/blockSize), blockSize, offset)
 	if _, err := c.command(ctx, 60*time.Second, OpFlashDeflBegin, params, 0, 0); err != nil {
 		return err
 	}
 	for start := 0; start < len(data); start += blockSize {
 		end := min(start+blockSize, len(data))
-		chunk := data[start:end]
-		checksum := byte(0xef)
-		for _, b := range chunk {
-			checksum ^= b
-		}
-		payload := append(words(uint32(len(chunk)), uint32(start/blockSize), 0, 0), chunk...)
-		if _, err := c.command(ctx, deflDataTimeout, OpFlashDeflData, payload, checksum, 0); err != nil {
+		if err := c.writeBlock(ctx, OpFlashDeflData, uint32(start/blockSize), data[start:end]); err != nil {
 			return err
 		}
-		if onChunk != nil {
-			onChunk(int(int64(end) * int64(len(raw)) / int64(len(data))))
-		}
+		onChunk(int(int64(end) * int64(rawSize) / int64(len(data))))
 	}
 	// The ESP32 ROM exits on FLASH_DEFL_END, so leave it pending until after MD5.
 	if c.statusBytes == 2 {
@@ -182,14 +190,43 @@ func (c *client) writeRegion(ctx context.Context, raw, data []byte, offset uint3
 			return err
 		}
 	}
-	if verifyMD5 {
-		hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(offset, size, 0, 0), 0, 32)
-		if err != nil {
+	return nil
+}
+
+// writeRaw 不经解压窗口写入小块附加区域，不会改写区域之外的数据。
+func (c *client) writeRaw(ctx context.Context, raw []byte, offset uint32) error {
+	blocks := (len(raw) + blockSize - 1) / blockSize
+	params := words(uint32(blocks*blockSize), uint32(blocks), blockSize, offset)
+	if _, err := c.command(ctx, 60*time.Second, OpFlashBegin, params, 0, 0); err != nil {
+		return err
+	}
+	for i := range blocks {
+		// ROM 要求每块都是完整长度，末块用擦除值补齐。
+		block := bytes.Repeat([]byte{0xff}, blockSize)
+		copy(block, raw[i*blockSize:])
+		if err := c.writeBlock(ctx, OpFlashData, uint32(i), block); err != nil {
 			return err
 		}
-		if string(hash) != fmt.Sprintf("%x", md5.Sum(raw)) {
-			return fmt.Errorf("esprom: flash MD5 mismatch (received %q)", hash)
-		}
+	}
+	return nil
+}
+
+func (c *client) writeBlock(ctx context.Context, op byte, seq uint32, block []byte) error {
+	checksum := byte(0xef)
+	for _, b := range block {
+		checksum ^= b
+	}
+	_, err := c.command(ctx, dataTimeout, op, append(words(uint32(len(block)), seq, 0, 0), block...), checksum, 0)
+	return err
+}
+
+func (c *client) verifyMD5(ctx context.Context, raw []byte, offset uint32) error {
+	hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(offset, uint32(len(raw)), 0, 0), 0, 32)
+	if err != nil {
+		return err
+	}
+	if string(hash) != fmt.Sprintf("%x", md5.Sum(raw)) {
+		return fmt.Errorf("esprom: flash MD5 mismatch at 0x%x (received %q)", offset, hash)
 	}
 	return nil
 }
@@ -236,13 +273,6 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 	if err != nil {
 		return err
 	}
-	extraCompressed := make([][]byte, len(opts.ExtraWrites))
-	for i, extra := range opts.ExtraWrites {
-		extraCompressed[i], err = compressRegion(extra.Data)
-		if err != nil {
-			return err
-		}
-	}
 	progress := func(stage string, sent int, message string) {
 		if opts.OnProgress != nil {
 			opts.OnProgress(updater.Progress{Stage: stage, SentBytes: sent, TotalBytes: len(rawImage), Message: message})
@@ -256,7 +286,7 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			c.decoder, c.pending = SLIPDecoder{}, nil
+			c.decoder, c.pending, c.bootLog = SLIPDecoder{}, nil, nil
 			if mc != nil {
 				progress(updater.StageReset, 0, "")
 				if err := reset(ctx, mc, true, wait); err != nil {
@@ -279,6 +309,10 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 				}
 				if ctx.Err() != nil {
 					return ctx.Err()
+				}
+				if c.appBooted() {
+					err = fmt.Errorf("%w: %w", ErrAppBooted, err)
+					break
 				}
 			}
 		}
@@ -307,23 +341,25 @@ func flash(ctx context.Context, tr transport.Transport, rawImage []byte, opts up
 	}
 	verifyMD5 := opts.VerifyMD5 || !opts.SkipMD5
 	progress(updater.StageErase, 0, "")
-	if err := c.writeRegion(ctx, rawImage, data, opts.Offset, false, func(sent int) {
+	// 主镜像最后写入、最后校验，校验通过后不再写 Flash。
+	for _, extra := range opts.ExtraWrites {
+		if err := c.writeRaw(ctx, extra.Data, extra.Offset); err != nil {
+			return err
+		}
+	}
+	if err := c.writeCompressed(ctx, len(rawImage), data, opts.Offset, func(sent int) {
 		progress(updater.StageTransferring, sent, "")
 	}); err != nil {
 		return err
 	}
 	if verifyMD5 {
 		progress(updater.StageVerifying, len(rawImage), "")
-		hash, err := c.command(ctx, 30*time.Second, OpSPIFlashMD5, words(opts.Offset, uint32(len(rawImage)), 0, 0), 0, 32)
-		if err != nil {
-			return err
+		for _, extra := range opts.ExtraWrites {
+			if err := c.verifyMD5(ctx, extra.Data, extra.Offset); err != nil {
+				return err
+			}
 		}
-		if string(hash) != fmt.Sprintf("%x", md5.Sum(rawImage)) {
-			return fmt.Errorf("esprom: flash MD5 mismatch (received %q)", hash)
-		}
-	}
-	for i, extra := range opts.ExtraWrites {
-		if err := c.writeRegion(ctx, extra.Data, extraCompressed[i], extra.Offset, verifyMD5, nil); err != nil {
+		if err := c.verifyMD5(ctx, rawImage, opts.Offset); err != nil {
 			return err
 		}
 	}

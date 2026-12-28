@@ -35,31 +35,24 @@ func reset(ctx context.Context, mc transport.ModemController, bootloader bool, w
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, mc.SetDTR(false), mc.SetRTS(false))
+			err = errors.Join(err, mc.SetModemLines(false, false))
 		}
 	}()
-	if err := mc.SetDTR(false); err != nil {
-		return err
-	}
-	if err := mc.SetRTS(true); err != nil {
+	// RTS 拉低 EN，DTR 拉低 GPIO0；两者同时有效时电路会释放 EN。
+	if err := mc.SetModemLines(false, true); err != nil {
 		return err
 	}
 	if err := wait(ctx, 100*time.Millisecond); err != nil {
 		return err
 	}
 	if bootloader {
-		if err := mc.SetDTR(true); err != nil {
+		// 释放 EN 与拉低 GPIO0 必须同时完成：实测间隔达到 8 ms 时芯片会直接启动应用。
+		if err := mc.SetModemLines(true, false); err != nil {
+			return err
+		}
+		if err := wait(ctx, 50*time.Millisecond); err != nil {
 			return err
 		}
 	}
-	if err := mc.SetRTS(false); err != nil {
-		return err
-	}
-	if !bootloader {
-		return nil
-	}
-	if err := wait(ctx, 50*time.Millisecond); err != nil {
-		return err
-	}
-	return mc.SetDTR(false)
+	return mc.SetModemLines(false, false)
 }

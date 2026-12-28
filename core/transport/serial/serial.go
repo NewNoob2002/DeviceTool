@@ -125,24 +125,17 @@ func (t *Transport) SetBaudRate(baud int) error {
 	return nil
 }
 
-// SetDTR 设置串口 DTR 输出。
-func (t *Transport) SetDTR(dtr bool) error {
+// SetModemLines 设置串口 DTR/RTS 输出，两根线的切换间隔尽可能短。
+func (t *Transport) SetModemLines(dtr, rts bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
 		return transport.ErrClosed
 	}
-	return t.port.SetDTR(dtr)
-}
-
-// SetRTS 设置串口 RTS 输出。
-func (t *Transport) SetRTS(rts bool) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return transport.ErrClosed
+	if err := setModemLines(t.port, dtr, rts); err != nil {
+		return fmt.Errorf("serial: set modem lines: %w", err)
 	}
-	return t.port.SetRTS(rts)
+	return nil
 }
 
 // Send 将完整字节切片写入串口。

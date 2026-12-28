@@ -50,6 +50,6 @@ type BaudController interface {
 
 // ModemController 为可控制串口 DTR/RTS 的传输提供可选接口。
 type ModemController interface {
-	SetDTR(dtr bool) error
-	SetRTS(rts bool) error
+	// SetModemLines 尽可能同时设置两根线。ESP32 自动下载电路要求切换间隔不超过几毫秒。
+	SetModemLines(dtr, rts bool) error
 }

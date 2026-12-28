@@ -174,9 +174,10 @@ func TestFlashFirmware8MBAndOtadata(t *testing.T) {
 		t.Fatal("oversized app at 0x10000 accepted")
 	}
 
-	runFlash := func(img []byte) (flashSize uint32, offsets []uint32, regions [][]byte) {
+	runFlash := func(img []byte) (flashSize uint32, offsets []uint32, regions map[uint32][]byte) {
 		tr := fake.New(transport.Info{BaudRate: esprom.BootBaud})
-		var cur []byte
+		regions = map[uint32][]byte{}
+		var base uint32
 		tr.SetResponder(func(frame []byte) []fake.Step {
 			d := esprom.SLIPDecoder{}
 			pkt := d.Feed(frame)[0]
@@ -185,23 +186,19 @@ func TestFlashFirmware8MBAndOtadata(t *testing.T) {
 			switch op {
 			case esprom.OpSPISetParams:
 				flashSize = binary.LittleEndian.Uint32(data[4:8])
-			case esprom.OpFlashDeflBegin:
-				offsets = append(offsets, binary.LittleEndian.Uint32(data[12:16]))
-				cur = nil
-			case esprom.OpFlashDeflData:
-				cur = append(cur, data[16:]...)
+			case esprom.OpFlashBegin, esprom.OpFlashDeflBegin:
+				base = binary.LittleEndian.Uint32(data[12:16])
+				offsets = append(offsets, base)
+			case esprom.OpFlashData, esprom.OpFlashDeflData:
+				regions[base] = append(regions[base], data[16:]...)
 			case esprom.OpSPIFlashMD5:
-				z, err := zlib.NewReader(bytes.NewReader(cur))
-				if err != nil {
-					t.Fatal(err)
+				region := regions[binary.LittleEndian.Uint32(data)]
+				if z, err := zlib.NewReader(bytes.NewReader(region)); err == nil {
+					if region, err = io.ReadAll(z); err != nil {
+						t.Fatal(err)
+					}
 				}
-				inflated, err := io.ReadAll(z)
-				if err != nil {
-					t.Fatal(err)
-				}
-				_ = z.Close()
-				regions = append(regions, inflated)
-				body = fmt.Appendf(nil, "%x", md5.Sum(inflated))
+				body = fmt.Appendf(nil, "%x", md5.Sum(region))
 			}
 			resp := binary.LittleEndian.AppendUint16([]byte{1, op}, uint16(len(body)+4))
 			resp = append(resp, 0, 0, 0, 0)
@@ -218,10 +215,10 @@ func TestFlashFirmware8MBAndOtadata(t *testing.T) {
 	// 纯 app 镜像：8 MB + 清空 otadata (0xD000, 0x2000 字节全 0xFF)
 	app := makeApp(0x1000)
 	fs, offsets, regions := runFlash(app)
-	if fs != 8*1024*1024 || !slices.Equal(offsets, []uint32{0x10000, 0xD000}) {
+	if fs != 8*1024*1024 || !slices.Equal(offsets, []uint32{0xD000, 0x10000}) {
 		t.Fatalf("app flash size=%d offsets=%x", fs, offsets)
 	}
-	if len(regions) != 2 || !bytes.Equal(regions[1], bytes.Repeat([]byte{0xFF}, 0x2000)) {
+	if len(regions) != 2 || !bytes.Equal(regions[0xD000], bytes.Repeat([]byte{0xFF}, 0x2000)) {
 		t.Fatalf("otadata clear mismatch")
 	}
 

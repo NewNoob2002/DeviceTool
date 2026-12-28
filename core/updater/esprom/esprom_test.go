@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"devicetool/core/transport"
@@ -83,11 +84,9 @@ func TestParseImage(t *testing.T) {
 
 func noWait(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
-var classic = []fake.ModemChange{
-	{Line: "DTR", Enabled: false}, {Line: "RTS", Enabled: true},
-	{Line: "DTR", Enabled: true}, {Line: "RTS", Enabled: false}, {Line: "DTR", Enabled: false},
-}
-var hard = []fake.ModemChange{{Line: "DTR", Enabled: false}, {Line: "RTS", Enabled: true}, {Line: "RTS", Enabled: false}}
+// 进入下载模式时，释放 EN（RTS）与拉低 GPIO0（DTR）必须是同一次设置。
+var classic = []fake.ModemChange{{RTS: true}, {DTR: true}, {}}
+var hard = []fake.ModemChange{{RTS: true}, {}}
 
 func TestReset(t *testing.T) {
 	tr := fake.New(transport.Info{})
@@ -105,6 +104,39 @@ func TestReset(t *testing.T) {
 	}
 	if !slices.Equal(delays, []time.Duration{100 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond}) {
 		t.Fatalf("delays = %v", delays)
+	}
+}
+
+func TestFlashReportsAppBoot(t *testing.T) {
+	const app, download = "boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n", "boot:0x3 (DOWNLOAD_BOOT(UART0/UART1/SDIO_REI_REO_V2))\r\n"
+	for _, tc := range []struct {
+		name, log string
+		appBooted bool
+		syncs     int
+	}{
+		{"app", app, true, 3},
+		{"stale app log before download", app + download, false, 3 * syncTriesPerBoot},
+		{"silent", "", false, 3 * syncTriesPerBoot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tr, syncs := fake.New(transport.Info{BaudRate: BootBaud}), 0
+				tr.SetResponder(func(frame []byte) []fake.Step {
+					if frame[2] != OpSync {
+						t.Errorf("unexpected command 0x%02x", frame[2])
+					}
+					syncs++
+					if tc.log == "" {
+						return nil
+					}
+					return []fake.Step{{Data: []byte(tc.log)}}
+				})
+				err := flash(t.Context(), tr, []byte{1}, updater.FlashOptions{}, noWait)
+				if err == nil || errors.Is(err, ErrAppBooted) != tc.appBooted || syncs != tc.syncs {
+					t.Fatalf("err = %v, syncs = %d", err, syncs)
+				}
+			})
+		})
 	}
 }
 
@@ -306,50 +338,70 @@ func TestFlash8MBAndExtraRegions(t *testing.T) {
 		t.Fatal("8 MB accepted extra region beyond flash size")
 	}
 
-	// 验证 SPI_SET_PARAMS 携带 8 MB 且 ExtraWrites（模拟 otadata 0xD000/0x2000）被写入并校验 MD5。
-	raw := make([]byte, 0x1000)
+	// 按 NOR 语义模拟 Flash（写入只能清零），并复现真机 ROM 的行为：压缩写入收尾时
+	// 会写出整个 32 KiB 解压窗口。喇叭曾因此在校验通过后被清 otadata 的操作改坏应用。
+	const window = 32 * 1024
+	raw := make([]byte, 2*window+0x1350)
+	_, _ = rand.NewChaCha8([32]byte{1}).Read(raw)
 	raw[0] = 0xE9
 	otadata := bytes.Repeat([]byte{0xFF}, 0x2000)
-	var spiFlashSize uint32
-	type writeRec struct {
-		offset uint32
-		raw    []byte
+	phy := bytes.Repeat([]byte{0x5A}, 0x1000)
+	rom := make([]byte, 1<<20) // 初始为全 0，漏擦除会被发现
+	copy(rom[0xF000:], phy)
+	var spiFlashSize, base uint32
+	var compressed, dict []byte
+	var lastWrite, lastMD5 int
+	var step int
+	erase := func(data []byte) {
+		base = binary.LittleEndian.Uint32(data[12:16])
+		size := (binary.LittleEndian.Uint32(data) + 4095) / 4096 * 4096
+		copy(rom[base:base+size], bytes.Repeat([]byte{0xFF}, int(size)))
 	}
-	var begins []uint32
-	var md5Checks []uint32
-	var curBuf []byte
-	var writes []writeRec
+	program := func(offset uint32, data []byte) {
+		for i, b := range data {
+			rom[int(offset)+i] &= b
+		}
+	}
+	dict = make([]byte, window)
 	tr.SetResponder(func(frame []byte) []fake.Step {
 		d := SLIPDecoder{}
 		p := d.Feed(frame)[0]
 		op, data := p[1], p[8:]
 		var body []byte
+		step++
 		switch op {
-		case OpSync:
-			return []fake.Step{{Data: romResponse(op, nil, 0, 0, 0, 0)}}
-		case OpSPIAttach:
 		case OpSPISetParams:
 			spiFlashSize = binary.LittleEndian.Uint32(data[4:8])
+		case OpFlashBegin:
+			erase(data)
+		case OpFlashData:
+			if len(data) != 16+blockSize {
+				t.Errorf("raw block length = %d", len(data)-16)
+			}
+			program(base+binary.LittleEndian.Uint32(data[4:8])*blockSize, data[16:])
+			lastWrite = step
 		case OpFlashDeflBegin:
-			off := binary.LittleEndian.Uint32(data[12:16])
-			begins = append(begins, off)
-			curBuf = nil
+			erase(data)
+			compressed = nil
 		case OpFlashDeflData:
-			curBuf = append(curBuf, data[16:]...)
-		case OpSPIFlashMD5:
-			off := binary.LittleEndian.Uint32(data[0:4])
-			md5Checks = append(md5Checks, off)
-			z, err := zlib.NewReader(bytes.NewReader(curBuf))
+			compressed = append(compressed, data[16:]...)
+			lastWrite = step
+			z, err := zlib.NewReader(bytes.NewReader(compressed))
 			if err != nil {
-				t.Fatal(err)
+				break
 			}
 			inflated, err := io.ReadAll(z)
 			if err != nil {
-				t.Fatal(err)
+				break // 数据流尚未结束
 			}
-			_ = z.Close()
-			writes = append(writes, writeRec{offset: off, raw: inflated})
-			body = fmt.Appendf(nil, "%x", md5.Sum(inflated))
+			for start := 0; start < len(inflated); start += window {
+				copy(dict, inflated[start:])
+				program(base+uint32(start), dict)
+			}
+		case OpSPIFlashMD5:
+			off, size := binary.LittleEndian.Uint32(data), binary.LittleEndian.Uint32(data[4:])
+			body = fmt.Appendf(nil, "%x", md5.Sum(rom[off:off+size]))
+			lastMD5 = step
 		}
 		return []fake.Step{{Data: romResponse(op, body, 0, 0, 0, 0)}}
 	})
@@ -365,10 +417,11 @@ func TestFlash8MBAndExtraRegions(t *testing.T) {
 	if spiFlashSize != 8*1024*1024 {
 		t.Fatalf("SPI_SET_PARAMS flash size = %d", spiFlashSize)
 	}
-	if !slices.Equal(begins, []uint32{0x10000, 0xD000}) || !slices.Equal(md5Checks, []uint32{0x10000, 0xD000}) {
-		t.Fatalf("begins = %x, md5 = %x", begins, md5Checks)
+	if !bytes.Equal(rom[0xD000:0xF000], otadata) || !bytes.Equal(rom[0xF000:0x10000], phy) ||
+		!bytes.Equal(rom[0x10000:0x10000+len(raw)], raw) {
+		t.Fatal("flash contents differ after writing the extra region")
 	}
-	if len(writes) != 2 || !bytes.Equal(writes[0].raw, raw) || !bytes.Equal(writes[1].raw, otadata) {
-		t.Fatalf("writes mismatch: len=%d", len(writes))
+	if lastMD5 < lastWrite {
+		t.Fatal("flash was written after the last MD5 check")
 	}
 }

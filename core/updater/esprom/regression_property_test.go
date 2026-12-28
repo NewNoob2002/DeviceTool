@@ -168,7 +168,7 @@ func TestPropertyFlashAcceptsSlowDataBlocks(t *testing.T) {
 					if n := int(binary.LittleEndian.Uint32(p[8:])); n != len(p)-24 {
 						t.Errorf("block length = %d, want %d", n, len(p)-24)
 					}
-					step.Delay = time.Duration(rng.Int63n(int64(deflDataTimeout) * 9 / 10))
+					step.Delay = time.Duration(rng.Int63n(int64(dataTimeout) * 9 / 10))
 				}
 				return []fake.Step{step}
 			})
