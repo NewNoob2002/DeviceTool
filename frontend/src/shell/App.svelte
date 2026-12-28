@@ -21,6 +21,7 @@
   import UpdateDialog from './UpdateDialog.svelte';
   import { connectionHelp } from './connectionHelp';
   import { staleListToken } from './deviceList';
+  import { hideRingAfterPointer } from './focusRing';
   import { resolvePages } from './pageRegistry';
 
   type ThemePref = 'dark' | 'light' | 'system';
@@ -137,7 +138,10 @@
       confirmDialog.querySelector<HTMLButtonElement>('.dialog-cancel')?.focus();
     } else if (!confirmingTopSwitch && confirmDialog.open) {
       confirmDialog.close();
+    } else {
+      return;
     }
+    hideRingAfterPointer();
   });
 
   $effect(() => {
@@ -806,7 +810,7 @@
     supported={appLogs}
     {exporting}
     open={logsOpen}
-    oncollapse={() => { setLogsOpen(false); logToggle.focus(); }}
+    oncollapse={() => { setLogsOpen(false); logToggle.focus(); hideRingAfterPointer(); }}
     onclear={clearLogs}
     onexport={exportLogs}
   />

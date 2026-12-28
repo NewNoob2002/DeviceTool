@@ -4,6 +4,7 @@
   import { UpdateStatus, type UpdateState } from '../../bindings/devicetool/app/models';
   import { failure, formatBytes } from '../display';
   import { t, translateMessage } from '../i18n';
+  import { hideRingAfterPointer } from './focusRing';
   import Icon from './Icon.svelte';
 
   let { update, open = $bindable(false), busy }: { update: UpdateState; open?: boolean; busy: boolean } = $props();
@@ -27,6 +28,8 @@
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
     else if (!open && dialog.open) dialog.close();
+    else return;
+    hideRingAfterPointer();
   });
 
   $effect(() => {
