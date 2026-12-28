@@ -31,7 +31,7 @@ const (
 
 // UpdateState 描述程序自身的在线更新，与设备固件升级无关。
 type UpdateState struct {
-	Supported bool // 只有 Windows 发布包带更新包；开发构建不支持
+	Supported bool // 只有 Windows 和 Linux 发布版支持；开发构建不支持
 	Current   string
 	Status    UpdateStatus
 	Version   string
@@ -50,9 +50,15 @@ type appUpdate struct {
 	reportedAt time.Time
 }
 
-// EnableUpdates 接入程序更新。supported 为 false 或版本号不是发布格式时只记录当前版本。
+// EnableUpdates 接入程序更新，并清理上次更新留下的旧程序。supported 为 false 或版本号不是发布格式时只记录当前版本。
 func EnableUpdates(s *Service, u *updater.Updater, version string, supported bool) error {
-	return enableUpdates(s, u, version, supported, updater.Config{}, updateBaseURL)
+	if err := enableUpdates(s, u, version, supported, updater.Config{}, updateBaseURL); err != nil || s.update == nil {
+		return err
+	}
+	if path, err := s.update.executable(); err == nil {
+		go cleanReplacedPrograms(context.Background(), path, replacedCleanupInterval)
+	}
+	return nil
 }
 
 func enableUpdates(s *Service, u *updater.Updater, version string, supported bool, cfg updater.Config, base string) error {

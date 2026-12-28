@@ -46,9 +46,10 @@ jobs:
       - run: wails3 task check
       - run: wails3 task check:bindings
       - run: wails3 task package:windows
+      - run: wails3 task package:linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows
+          name: packages
           path: dist/devicetool-*
           if-no-files-found: error
 
@@ -61,7 +62,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows
+          name: packages
           path: dist
       - name: 发布
         env:

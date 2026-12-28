@@ -84,6 +84,8 @@ else
     cp packaging/70-devicetool.rules "$package/"
 fi
 
+# 在线更新只替换桌面程序，归档内必须只有一个文件。名称与 app/update_source.go 的 updateAssetName 一致。
+update="$name-update.$extension"
 # 从暂存目录生成清单，避免把旧产物或本地密钥扫进归档。
 (
     cd "$package"
@@ -91,20 +93,15 @@ fi
 )
 if [ "$target" = windows ]; then
     bsdtar --format zip -cf "$work/$archive" -C "$work" "$name"
-    # 在线更新只替换桌面程序，归档内必须只有一个文件。名称与 app/update_source.go 的 updateAssetName 一致。
-    bsdtar --format zip -cf "$work/$name-update.zip" -C "$package" devicetool-desktop.exe
-    (
-        cd "$work"
-        sha256sum -- "$name-update.zip" > "$name-update.zip.sha256"
-    )
-    mv -- "$work/$name-update.zip" "$work/$name-update.zip.sha256" dist/
-    printf '%s\n' "dist/$name-update.zip" "dist/$name-update.zip.sha256"
+    bsdtar --format zip -cf "$work/$update" -C "$package" devicetool-desktop.exe
 else
     tar -czf "$work/$archive" -C "$work" "$name"
+    tar -czf "$work/$update" -C "$package" devicetool-desktop
 fi
 (
     cd "$work"
     sha256sum -- "$archive" > "$archive.sha256"
+    sha256sum -- "$update" > "$update.sha256"
 )
-mv -- "$work/$archive" "$work/$archive.sha256" dist/
-printf '%s\n' "dist/$archive" "dist/$archive.sha256"
+mv -- "$work/$archive" "$work/$archive.sha256" "$work/$update" "$work/$update.sha256" dist/
+printf '%s\n' "dist/$archive" "dist/$archive.sha256" "dist/$update" "dist/$update.sha256"
