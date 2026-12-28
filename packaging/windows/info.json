@@ -1,0 +1,12 @@
+{
+  "fixed": { "file_version": "@NUMERIC@", "product_version": "@NUMERIC@" },
+  "info": {
+    "0409": {
+      "FileVersion": "@VERSION@",
+      "ProductVersion": "@VERSION@",
+      "FileDescription": "DeviceTool",
+      "ProductName": "DeviceTool",
+      "OriginalFilename": "devicetool-desktop.exe"
+    }
+  }
+}

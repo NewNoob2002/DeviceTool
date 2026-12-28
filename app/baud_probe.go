@@ -11,7 +11,7 @@ const baudProbeEvent = "serial:baud_probe"
 
 func init() { application.RegisterEvent[SerialBaudProbeEvent](baudProbeEvent) }
 
-// SerialBaudCandidate 描述 RS232 自动波特率匹配中单个候选波特率胶囊的状态。
+// SerialBaudCandidate 描述 串口自动波特率匹配中单个候选波特率胶囊的状态。
 type SerialBaudCandidate struct {
 	Baud     int                  `json:"baud"`
 	Status   baud.CandidateStatus `json:"status"`
@@ -19,7 +19,7 @@ type SerialBaudCandidate struct {
 	Reason   string               `json:"reason,omitempty"` // 原因键或原始错误信息。
 }
 
-// SerialBaudProbeEvent 是 app 层推送给前端的 RS232 波特率自动匹配实时事件。
+// SerialBaudProbeEvent 是 app 层推送给前端的 串口波特率自动匹配实时事件。
 type SerialBaudProbeEvent struct {
 	Key         string                `json:"key"`
 	Port        string                `json:"port"`

@@ -10,6 +10,15 @@
 
 PowerShell 可对 ZIP 运行 `Get-FileHash -Algorithm SHA256 <zip 文件>`，将结果与旁边的 `.sha256` 比对。`devicetool-desktop.exe` 和 `devtool.exe` 静态链接了 libusb 1.0.30（LGPL-2.1），包内附有许可证 `NOTICE-libusb.txt` 和对应源码。对外分发时，须让接收方能够用修改后的 libusb 重新链接程序，例如提供本项目源码或目标文件。
 
+### 在线更新
+
+程序启动时检查一次新版本，有新版本时顶栏的下载图标会出现红点。点开后可下载，校验 SHA-256 通过后点“重启并更新”。设备操作进行中不能重启。勾选“接收测试版”后还会收到 `-testN` 版本。
+
+- 程序所在目录需要可写，不要放在 `Program Files` 下。
+- 更新从 GitHub 下载，使用 Windows 系统代理中的固定代理地址，不支持 PAC 脚本。
+- 只更新 `devicetool-desktop.exe`。`devtool.exe`、`rtkcon.exe`、`VERSION` 和 `SHA256SUMS` 保持原样，需要新版时请下载完整 ZIP。
+- 0.3.1-test3 及更早版本没有此功能，需要手动下载一次。
+
 ### 升级后仍显示旧界面
 
 窗口标题会显示当前版本，例如 `DeviceTool 0.3.0`。0.1.0 的标题没有版本号。如果看到的不是新版本：

@@ -497,6 +497,16 @@ func (b directUpgradeBackend) Open(_ context.Context, c core.Candidate, kind fra
 }
 
 func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
+	for _, tc := range []struct{ name, observed, status string }{
+		{"target running", "2.5.0", verified},
+		{"version unreadable", "", verified},
+		{"other version running", "2.4.0", failed},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testDirectFirmwareInstall(t, tc.observed, tc.status) })
+	}
+}
+
+func testDirectFirmwareInstall(t *testing.T, observed, wantStatus string) {
 	data := make([]byte, 0x120)
 	data[0] = 0xe9
 	binary.LittleEndian.PutUint32(data[0x20:], 0xabcd5432)
@@ -510,7 +520,7 @@ func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
 	candidate := core.Candidate{Product: extspeaker.ID, Port: "fake-serial", Transport: transport.KindSerial}
 	hello, err := dbg1.EncodeHelloInfo(dbg1.HelloInfo{
 		Major: dbg1.VersionMajor, Minor: dbg1.VersionMinor, MaxPayload: dbg1.MaxPayload,
-		Capabilities: dbg1.CapTelemetry, ProductID: string(extspeaker.ID),
+		Capabilities: dbg1.CapTelemetry | extspeaker.CapFirmwareSlots, ProductID: string(extspeaker.ID),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -569,6 +579,18 @@ func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
 				switch req.Command {
 				case dbg1.CmdHello:
 					body = hello
+				case extspeaker.CmdFirmwareSlotsGet:
+					running := "2.4.0"
+					if len(opened) > 2 {
+						running = observed
+					}
+					valid := byte(0)
+					if running != "" {
+						valid = 1
+					}
+					body = append([]byte{1, 0, 2, valid, byte(len(running))}, running...)
+					body = append(body, 1, 5)
+					body = append(body, "2.3.0"...)
 				case dbg1.CmdTelemetryGet:
 					body = []byte{extspeaker.TagBTIdentity, 8, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 1, 'S'}
 				default:
@@ -604,17 +626,22 @@ func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
 		before.Image.ProjectName != "external_speak" || before.Image.Version != "2.5.0" || before.Image.FlashOffset != 0x10000 {
 		t.Fatalf("before = %+v, image = %+v", before, before.Image)
 	}
-	if err := s.Install(); err != nil {
+	wantSlots := []product.FirmwareSlot{{Name: "ota_0", Running: true, Version: "2.4.0"}, {Name: "ota_1", Version: "2.3.0"}}
+	if before.Firmware == nil || before.Firmware.Current != "2.4.0" || before.FirmwareError != "" || !slices.Equal(before.Firmware.Slots, wantSlots) {
+		t.Fatalf("firmware = %+v, err = %q", before.Firmware, before.FirmwareError)
+	}
+	if err := s.Install(); (err != nil) != (wantStatus == failed) {
 		t.Fatal(err)
 	}
 	after := s.Snapshot()
 	wantOps := []byte{esprom.OpSync, esprom.OpSPIAttach, esprom.OpSPISetParams, esprom.OpChangeBaud,
-		esprom.OpFlashDeflBegin, esprom.OpFlashDeflData, esprom.OpSPIFlashMD5,
-		esprom.OpFlashDeflBegin, esprom.OpFlashDeflData, esprom.OpSPIFlashMD5}
+		esprom.OpFlashBegin, esprom.OpFlashData, esprom.OpFlashData, esprom.OpFlashData, esprom.OpFlashData,
+		esprom.OpFlashData, esprom.OpFlashData, esprom.OpFlashData, esprom.OpFlashData,
+		esprom.OpFlashDeflBegin, esprom.OpFlashDeflData, esprom.OpSPIFlashMD5, esprom.OpSPIFlashMD5}
 	if len(opened) != 3 || !slices.Equal(ops, wantOps) || !slices.Equal(waits, []time.Duration{2500 * time.Millisecond}) {
 		t.Fatalf("opened=%d ops=%x waits=%v", len(opened), ops, waits)
 	}
-	if after.Upgrade.Status != verified || after.Upgrade.Sent != len(data) || after.Upgrade.Step != StepReconnectApp ||
+	if after.Upgrade.Status != wantStatus || after.Upgrade.Before != "2.4.0" || after.Upgrade.Target != "2.5.0" || after.Upgrade.Observed != observed || after.Upgrade.Sent != len(data) || after.Upgrade.Step != StepReconnectApp ||
 		len(after.Upgrade.Logs) != 8 || !after.Upgrade.DirectFlash || after.Device == nil ||
 		after.Device.SerialNumber != before.Device.SerialNumber || after.Telemetry == nil || after.CanCancel {
 		t.Fatalf("after = %+v, upgrade = %+v", after, after.Upgrade)

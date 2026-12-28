@@ -7,6 +7,7 @@ export {
 };
 
 export {
+    UpdateStatus,
     UpgradeStep
 } from "./models.js";
 
@@ -35,6 +36,7 @@ export type {
     TelemetrySnapshot,
     UnknownTLVView,
     UnlockResult,
+    UpdateState,
     UpgradeLogEntry,
     UpgradeState
 } from "./models.js";

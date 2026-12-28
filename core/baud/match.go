@@ -1,4 +1,4 @@
-// Package baud 实现 RS232 波特率匹配与本地记录。
+// Package baud 实现 串口波特率匹配与本地记录。
 package baud
 
 import (
@@ -21,7 +21,7 @@ const (
 )
 
 // ErrNoMatch 表示全部候选均失败。调用方可提示重新上电并启动 Boot 窗口探测。
-var ErrNoMatch = errors.New("baud: no RS232 match; power cycle and try the 115200 Boot recovery window")
+var ErrNoMatch = errors.New("baud: no serial match; power cycle and try the 115200 Boot recovery window")
 
 type Evidence string
 
@@ -36,7 +36,7 @@ type Result struct {
 	Evidence Evidence
 }
 
-// ProbePhase 表示 RS232 波特率自动匹配的当前阶段。
+// ProbePhase 表示 串口波特率自动匹配的当前阶段。
 type ProbePhase string
 
 const (

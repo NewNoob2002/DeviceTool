@@ -74,7 +74,28 @@
         {/if}
       </section>
     {/if}
-    <section class="panel" class:full-width={supportsFWUP}>
+    {#if state.Firmware}
+      {@const firmware = state.Firmware}
+      <section class="panel">
+        <h3><Icon name="memory" size={18} />{$t('infoFirmwareVersions')}</h3>
+        <dl>
+          <dt>{$t('infoCurrentVersion')}</dt><dd>{firmware.Current || '—'}</dd>
+          {#each firmware.Slots ?? [] as slot (slot.Name)}
+            <dt class="mono">{slot.Name}</dt>
+            <dd>
+              {slot.Version || $t('infoSlotEmpty')}
+              {#if slot.Running}<span class="badge badge-ok"><Icon name="check" size={14} />{$t('infoSlotRunning')}</span>{/if}
+            </dd>
+          {/each}
+        </dl>
+        {#if state.FirmwareError}
+          <p class="inline-error">{translateMessage(state.FirmwareError, $t)}</p>
+        {:else if !firmware.Slots?.length}
+          <p class="muted">{$t('infoSlotsUnsupported')}</p>
+        {/if}
+      </section>
+    {/if}
+    <section class="panel" class:full-width={supportsFWUP || !!state.Firmware}>
       <h3><Icon name={device.Candidate.Port ? 'cable' : 'usb'} size={18} />{$t('infoConnection')}</h3>
       <dl>
         {#if device.Candidate.Port}

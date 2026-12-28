@@ -139,7 +139,7 @@ type ConnectOptions struct {
 	SkipDBG1 bool
 	// ExpectedDeviceSerial 用于跨复位连接时核对同一设备。
 	ExpectedDeviceSerial string
-	// OnBaudProbe 为可选的 RS232 自动波特率逐候选探测回调。
+	// OnBaudProbe 为可选的 串口自动波特率逐候选探测回调。
 	OnBaudProbe func(baud.ProbeEvent)
 }
 

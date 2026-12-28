@@ -3,6 +3,7 @@
   import type { Transport } from '../../bindings/devicetool/core/product/models';
   import { InstallStage } from '../../bindings/devicetool/core/session/models';
   import { hex, modeName, version } from '../display';
+  import { compareFirmwareVersion } from '../firmwareVersion';
   import { t, translateMessage } from '../i18n';
   import Icon from '../shell/Icon.svelte';
 
@@ -36,6 +37,10 @@
     direct ? f.page === 'upgrade' : f.id === 'install' || f.id === 'enter_recovery') ?? false);
   const canChoose = $derived(supported && (direct || !!info?.ImageCapacity));
   const ready = $derived(supported && compatible && (direct || (snapshot.Config?.Provisioned && device?.SerialNumber)));
+
+  const currentVersion = $derived(snapshot.Firmware?.Current ?? '');
+  const relation = $derived(direct && image && snapshot.Firmware && upgrade.Status !== 'installing'
+    ? compareFirmwareVersion(image.Version, currentVersion) : undefined);
 
   const isUSB = $derived((transport ?? device?.Descriptor.transport)?.kind === 'usb');
   const startedInApp = $derived(upgrade.Status ? upgrade.StartedInApp : device?.Mode === 'app');
@@ -215,7 +220,7 @@
     {#if upgrade.Serial}
       <dl>
         <dt>{$t('upgradeDeviceSerial')}</dt><dd>{upgrade.Serial}</dd>
-        {#if !direct}<dt>{$t('upgradePreviousVersion')}</dt><dd>{upgrade.Before || '—'}</dd>{/if}
+        {#if !direct || upgrade.Before}<dt>{$t('upgradePreviousVersion')}</dt><dd>{upgrade.Before || '—'}</dd>{/if}
         <dt>{$t('upgradeTargetVersion')}</dt><dd>{upgrade.Target || '—'}</dd>
         {#if upgrade.Observed}<dt>{$t('upgradeObservedVersion')}</dt><dd>{upgrade.Observed}</dd>{/if}
       </dl>
@@ -283,6 +288,22 @@
           </span>
         {/if}
       </div>
+    {/if}
+    {#if direct && snapshot.Firmware}
+      <div class="preflight">
+        <span>{$t('upgradeDeviceVersion')} <strong class="mono">{currentVersion || $t('upgradeDeviceVersionUnknown')}</strong></span>
+        {#if relation === 'newer'}
+          <span class="ok"><Icon name="check" size={15} />{$t('upgradeDirectNewer')}</span>
+        {/if}
+      </div>
+    {/if}
+    {#if relation && relation !== 'newer'}
+      {@const versions = { image: image?.Version || '—', current: currentVersion || $t('upgradeDeviceVersionUnknown') }}
+      <p class="inline-warning warn">
+        {relation === 'same' ? $t('upgradeDirectSame', versions)
+          : relation === 'older' ? $t('upgradeDirectOlder', versions)
+          : $t('upgradeDirectUnknown', versions)}
+      </p>
     {/if}
     {#if !direct && image && info && image.Version === version(info.ApplicationVersion)}
       <p class="inline-warning warn">{$t('upgradeSameVersionImage')}</p>

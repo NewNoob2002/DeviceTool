@@ -124,20 +124,16 @@ func (t *Transport) SetBaudRate(baud int) error {
 
 // ModemChange 记录一次串口控制信号设置。
 type ModemChange struct {
-	Line    string
-	Enabled bool
+	DTR, RTS bool
 }
 
-func (t *Transport) SetDTR(enabled bool) error { return t.setModem("DTR", enabled) }
-func (t *Transport) SetRTS(enabled bool) error { return t.setModem("RTS", enabled) }
-
-func (t *Transport) setModem(line string, enabled bool) error {
+func (t *Transport) SetModemLines(dtr, rts bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
 		return transport.ErrClosed
 	}
-	t.modem = append(t.modem, ModemChange{Line: line, Enabled: enabled})
+	t.modem = append(t.modem, ModemChange{DTR: dtr, RTS: rts})
 	return nil
 }
 

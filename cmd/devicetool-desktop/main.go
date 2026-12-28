@@ -1,7 +1,9 @@
 package main
 
 import (
+	_ "embed"
 	"log"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -12,6 +14,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+// Windows 的窗口和任务栏图标来自 .exe 资源（见 packaging/package.sh）；此处供 Linux 和开发构建使用。
+//
+//go:embed icon.png
+var icon []byte
+
 func main() {
 	service, err := app.New()
 	if err != nil {
@@ -21,6 +28,7 @@ func main() {
 	desktop := application.New(application.Options{
 		Name:        "DeviceTool",
 		Description: "统一设备维护工作台",
+		Icon:        icon,
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets()), Middleware: noStore},
 		Services:    []application.Service{application.NewService(service)},
 		SingleInstance: &application.SingleInstanceOptions{
@@ -39,6 +47,9 @@ func main() {
 			},
 		},
 	})
+	if err := app.EnableUpdates(service, desktop.Updater, version, runtime.GOOS == "windows"); err != nil {
+		log.Printf("online updates disabled: %v", err)
+	}
 	window := desktop.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: windowTitle(), URL: startURL(), Width: 1280, Height: 800, MinWidth: 1024, MinHeight: 680,
 		Hidden:           true,

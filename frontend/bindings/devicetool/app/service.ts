@@ -30,8 +30,19 @@ export function AuthenticateAdminWithSignature(sigHex: string): $CancellableProm
     return $Call.ByID(3949482352, sigHex);
 }
 
+export function CancelUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(2332804689);
+}
+
 export function CancelUpgrade(): $CancellablePromise<void> {
     return $Call.ByID(2349056060);
+}
+
+/**
+ * CheckUpdate 查询新版本；prereleases 为 true 时包含测试版。
+ */
+export function CheckUpdate(prereleases: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1516562139, prereleases);
 }
 
 /**
@@ -86,6 +97,13 @@ export function DebugReboot(): $CancellablePromise<void> {
 
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(3864642372);
+}
+
+/**
+ * DownloadUpdate 下载、校验并暂存更新；重启前不改动正在运行的程序。
+ */
+export function DownloadUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(1481110603);
 }
 
 export function ExportLogs(): $CancellablePromise<boolean> {
@@ -193,6 +211,16 @@ export function ResetDebugConfig(): $CancellablePromise<void> {
  */
 export function ResetRTCMStats(): $CancellablePromise<void> {
     return $Call.ByID(3495884538);
+}
+
+/**
+ * RestartToUpdate 退出程序，由更新助手替换可执行文件后重新启动。设备操作进行中时拒绝。
+ * 
+ * 不能计入 s.operations：Restart 会同步执行 ServiceShutdown，而后者等待所有操作结束，会死锁。
+ * 改为直接占用 Busy，阻止在退出前开始新的设备操作。
+ */
+export function RestartToUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(3771660485);
 }
 
 export function ResumeReceive(): $CancellablePromise<void> {

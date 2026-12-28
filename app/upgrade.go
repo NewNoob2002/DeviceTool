@@ -19,6 +19,7 @@ import (
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/session"
 	"devicetool/core/updater"
+	"devicetool/core/updater/esprom"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -344,11 +345,15 @@ func (s *Service) installDirect(old core.Device, selected *firmware, flasher pro
 	defer cancel()
 	now := time.Now()
 	s.mu.Lock()
+	before := ""
+	if s.state.Firmware != nil {
+		before = s.state.Firmware.Current
+	}
 	s.cancelUpgrade, s.state.CanCancel = cancel, true
 	s.upgradeStartedAt = now
 	s.state.Upgrade = UpgradeState{
 		Status: installing, Step: StepBegin, StartedInApp: true, DirectFlash: true, Product: old.Candidate.Product,
-		Serial: old.SerialNumber, Target: selected.preview.Version, Total: selected.preview.Size,
+		Serial: old.SerialNumber, Before: before, Target: selected.preview.Version, Total: selected.preview.Size,
 		StartedAtMs: now.UnixMilli(),
 	}
 	s.dirty = true
@@ -356,6 +361,9 @@ func (s *Service) installDirect(old core.Device, selected *firmware, flasher pro
 
 	fail := func(err error) error {
 		msg := i18nMessage("backend.upgrade.flashFailed", messageArgs{"error": err.Error()})
+		if errors.Is(err, esprom.ErrAppBooted) {
+			msg = i18nMessage("backend.upgrade.flashAppBooted")
+		}
 		s.mutateUpgrade(func(u *UpgradeState) {
 			u.Status, u.Message = failed, msg
 			s.appendUpgradeLogLocked(u.Step, "ERROR", msg)
@@ -410,6 +418,15 @@ func (s *Service) installDirect(old core.Device, selected *firmware, flasher pro
 	s.advanceUpgradeStep(StepReconnectApp, "INFO", i18nMessage("backend.upgrade.flashReconnect"))
 	if err := s.reconnectWithWait(ctx, old, product.ModeApp, true); err != nil {
 		return fail(wrapI18nError("backend.upgrade.flashReconnectFailed", err))
+	}
+	observed := ""
+	if firmware := s.Snapshot().Firmware; firmware != nil {
+		observed = firmware.Current
+	}
+	s.mutateUpgrade(func(u *UpgradeState) { u.Observed = observed })
+	// 读不到版本时不判失败：镜像已通过 MD5 校验，结果中不显示实际版本。
+	if target := selected.preview.Version; observed != "" && target != "" && observed != target {
+		return fail(i18nError("backend.upgrade.flashVersionMismatch", messageArgs{"observed": observed, "target": target}))
 	}
 	msg := i18nMessage("backend.upgrade.flashVerified")
 	s.mutateUpgrade(func(u *UpgradeState) {
