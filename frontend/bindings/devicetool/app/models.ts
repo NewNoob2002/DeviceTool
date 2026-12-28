@@ -347,7 +347,7 @@ export interface UnlockResult {
  */
 export interface UpdateState {
     /**
-     * 只有 Windows 发布包带更新包；开发构建不支持
+     * 只有 Windows 和 Linux 发布版支持；开发构建不支持
      */
     "Supported": boolean;
     "Current": string;

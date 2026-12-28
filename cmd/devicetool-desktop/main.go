@@ -47,7 +47,7 @@ func main() {
 			},
 		},
 	})
-	if err := app.EnableUpdates(service, desktop.Updater, version, runtime.GOOS == "windows"); err != nil {
+	if err := app.EnableUpdates(service, desktop.Updater, version, runtime.GOOS == "windows" || runtime.GOOS == "linux"); err != nil {
 		log.Printf("online updates disabled: %v", err)
 	}
 	window := desktop.Window.NewWithOptions(application.WebviewWindowOptions{

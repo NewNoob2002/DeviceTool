@@ -91,8 +91,13 @@ func newUpdateSource(base string, progress func(written, total int64)) (*updateS
 func (*updateSource) Name() string { return "github" }
 
 // updateAssetName 是只含桌面程序的更新包；完整便携包含多个文件，不能用于替换自身。
+// 名称与 packaging/package.sh 一致。
 func updateAssetName(version, platform, arch string) string {
-	return fmt.Sprintf("devicetool-%s-%s-%s-update.zip", version, platform, arch)
+	extension := "tar.gz"
+	if platform == "windows" {
+		extension = "zip"
+	}
+	return fmt.Sprintf("devicetool-%s-%s-%s-update.%s", version, platform, arch, extension)
 }
 
 func (s *updateSource) Check(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
@@ -127,7 +132,7 @@ func (s *updateSource) Check(ctx context.Context, req updater.CheckRequest) (*up
 		}
 		return &updater.Release{
 			Version:      version,
-			Artifact:     updater.Artifact{Filename: name, Filetype: "zip", Platform: req.Platform, Arch: req.Arch},
+			Artifact:     updater.Artifact{Filename: name, Platform: req.Platform, Arch: req.Arch},
 			Verification: &updater.Verification{DigestAlgo: "sha256", Digest: digest},
 			Metadata:     map[string]any{"github.asset.url": asset},
 		}, nil
