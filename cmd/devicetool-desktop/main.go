@@ -14,6 +14,14 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+const (
+	// applicationID 是 Linux 窗口的应用 ID，桌面环境据此查找同名 .desktop 文件。
+	applicationID = "io.devicetool.DeviceTool"
+	// programName 是 WebKitGTK 数据目录名，修改后主题、语言等界面偏好会丢失。
+	// Wails 在设置 ApplicationID 后默认改用它，因此必须显式保留原值。
+	programName = "devicetool-desktop"
+)
+
 // Windows 的窗口和任务栏图标来自 .exe 资源（见 packaging/package.sh）；此处供 Linux 和开发构建使用。
 //
 //go:embed icon.png
@@ -31,6 +39,7 @@ func main() {
 		Icon:        icon,
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets()), Middleware: noStore},
 		Services:    []application.Service{application.NewService(service)},
+		Linux:       application.LinuxOptions{ApplicationID: applicationID, ProgramName: programName},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "io.devicetool.desktop",
 			// 第二个进程会直接退出。把已有窗口带到前台，标题中的版本号可说明当前运行的是哪一版。
@@ -47,6 +56,11 @@ func main() {
 			},
 		},
 	})
+	if version != "dev" { // 开发构建不改动用户的应用菜单。
+		if err := registerDesktopEntry(); err != nil {
+			log.Printf("desktop entry not registered: %v", err)
+		}
+	}
 	if err := app.EnableUpdates(service, desktop.Updater, version, runtime.GOOS == "windows" || runtime.GOOS == "linux"); err != nil {
 		log.Printf("online updates disabled: %v", err)
 	}

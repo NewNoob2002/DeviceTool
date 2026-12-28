@@ -29,6 +29,8 @@ cd <解包目录>
 sha256sum -c SHA256SUMS
 ```
 
+桌面端启动时会为当前用户登记应用菜单项和图标（`~/.local/share/applications/io.devicetool.DeviceTool.desktop` 与 `~/.local/share/icons/hicolor/256x256/apps/io.devicetool.DeviceTool.png`），任务栏据此显示图标。移动程序后重新运行一次即可更新路径；不再使用时可删除这两个文件。
+
 需要访问设备时，以管理员身份安装规则，重新插拔设备，然后在当前本地图形登录会话运行程序。
 
 ```sh
