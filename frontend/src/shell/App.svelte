@@ -40,7 +40,7 @@
       Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, DirectFlash: false, Product: '',
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
-    Update: { Supported: false, Current: '', Status: UpdateStatus.UpdateIdle, Version: '', Notes: '', URL: '', Error: '', Written: 0, Total: 0 },
+    Update: { Supported: false, Current: '', Status: UpdateStatus.UpdateIdle, Version: '', URL: '', Error: '', Written: 0, Total: 0 },
     DevicesRevision: 0,
   };
   let snapshot = $state.raw<State>(empty);

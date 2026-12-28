@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -64,9 +63,11 @@ func (h *updateHost) Quit()                                               { h.qu
 
 type updateServer struct {
 	*httptest.Server
-	latest, list []map[string]any
-	payload      []byte
-	onDownload   func()
+	latest     string
+	feed       []string
+	checksums  map[string]string // 版本 -> 校验文件内容，不存在表示附件未上传
+	payload    []byte
+	onDownload func()
 }
 
 func newUpdateServer(t *testing.T) *updateServer {
@@ -80,40 +81,46 @@ func newUpdateServer(t *testing.T) *updateServer {
 	if err != nil || w.Close() != nil {
 		t.Fatal(err)
 	}
-	s := &updateServer{payload: archive.Bytes()}
+	s := &updateServer{payload: archive.Bytes(), checksums: map[string]string{}}
 	mux := http.NewServeMux()
-	base := "/repos/" + updateRepository + "/releases"
-	mux.HandleFunc(base+"/latest", func(w http.ResponseWriter, _ *http.Request) {
-		if len(s.latest) == 0 {
-			w.WriteHeader(http.StatusNotFound)
-			return
+	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, _ *http.Request) {
+		target := s.URL + "/releases"
+		if s.latest != "" {
+			target += "/tag/" + s.latest
 		}
-		_ = json.NewEncoder(w).Encode(s.latest[0])
+		w.Header().Set("Location", target)
+		w.WriteHeader(http.StatusFound)
 	})
-	mux.HandleFunc(base, func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(s.list) })
-	mux.HandleFunc("/asset", func(w http.ResponseWriter, r *http.Request) {
-		if s.onDownload != nil {
+	mux.HandleFunc("/releases.atom", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><link href="https://github.com/x/releases"/>`)
+		for _, tag := range s.feed {
+			_, _ = fmt.Fprintf(w, `<entry><link rel="alternate" href="https://github.com/x/releases/tag/%s"/></entry>`, tag)
+		}
+		_, _ = fmt.Fprint(w, `</feed>`)
+	})
+	mux.HandleFunc("/releases/download/{tag}/{name}", func(w http.ResponseWriter, r *http.Request) {
+		version := strings.TrimPrefix(r.PathValue("tag"), "v")
+		checksum, ok := s.checksums[version]
+		switch name := updateAssetName(version, "windows", "amd64"); {
+		case !ok || r.PathValue("name") != name && r.PathValue("name") != name+".sha256":
+			w.WriteHeader(http.StatusNotFound)
+		case r.PathValue("name") != name:
+			_, _ = fmt.Fprint(w, checksum)
+		case s.onDownload != nil:
 			s.onDownload()
 			<-r.Context().Done()
-			return
+		default:
+			_, _ = w.Write(s.payload)
 		}
-		_, _ = w.Write(s.payload)
 	})
 	s.Server = httptest.NewServer(mux)
 	t.Cleanup(s.Close)
 	return s
 }
 
-func (s *updateServer) release(version string, prerelease bool, digest string) map[string]any {
-	if digest == "" {
-		digest = fmt.Sprintf("sha256:%x", sha256.Sum256(s.payload))
-	}
-	return map[string]any{
-		"tag_name": "v" + version, "prerelease": prerelease, "body": "notes " + version, "html_url": "https://example.test/" + version,
-		"assets": []map[string]any{
-			{"name": "devicetool-" + version + "-windows-amd64.zip", "url": s.URL + "/wrong", "size": 1, "digest": digest},
-			{"name": updateAssetName(version, "windows", "amd64"), "url": s.URL + "/asset", "size": len(s.payload), "digest": digest},
-		},
+func (s *updateServer) publish(versions ...string) {
+	for _, version := range versions {
+		s.checksums[version] = fmt.Sprintf("%x  %s\n", sha256.Sum256(s.payload), updateAssetName(version, "windows", "amd64"))
 	}
 }
 
@@ -133,11 +140,10 @@ func newUpdateService(t *testing.T, server *updateServer, version string) *Servi
 
 func TestUpdateChannels(t *testing.T) {
 	server := newUpdateServer(t)
-	server.latest = []map[string]any{server.release("0.3.1", false, "")}
-	draft := server.release("0.9.0", false, "")
-	draft["draft"] = true
-	// 列表顺序与版本无关，且包含草稿和无法识别的标签。
-	server.list = []map[string]any{draft, server.release("0.3.2-test9", true, ""), server.release("0.3.2-test10", true, ""), server.release("9.9.9-rc1", true, ""), server.latest[0]}
+	server.latest = "v0.3.1"
+	server.publish("0.3.1", "0.3.2-test9", "0.3.2-test10")
+	// 顺序与版本无关；test11 只有标签没有附件，rc1 是无法识别的标签。
+	server.feed = []string{"v0.3.2-test11", "v0.3.2-test9", "v0.3.2-test10", "v9.9.9-rc1", "v0.3.1"}
 	for _, tc := range []struct {
 		current     string
 		prereleases bool
@@ -158,7 +164,7 @@ func TestUpdateChannels(t *testing.T) {
 			t.Errorf("%+v: update = %+v", tc, got)
 		}
 	}
-	server.latest = nil
+	server.latest = ""
 	s := newUpdateService(t, server, "0.3.1")
 	if err := s.CheckUpdate(false); err != nil || s.Snapshot().Update.Status != UpdateLatest {
 		t.Fatalf("no release: err = %v, update = %+v", err, s.Snapshot().Update)
@@ -167,7 +173,8 @@ func TestUpdateChannels(t *testing.T) {
 
 func TestUpdateDownload(t *testing.T) {
 	server := newUpdateServer(t)
-	server.latest = []map[string]any{server.release("0.4.0", false, "")}
+	server.latest = "v0.4.0"
+	server.publish("0.4.0")
 	s := newUpdateService(t, server, "0.3.1")
 	if err := s.DownloadUpdate(); err == nil {
 		t.Fatal("download accepted before a check")
@@ -224,11 +231,15 @@ func TestUpdateDownload(t *testing.T) {
 func TestUpdateRejectsUnverifiedPackage(t *testing.T) {
 	server := newUpdateServer(t)
 	s := newUpdateService(t, server, "0.3.1")
-	server.latest = []map[string]any{server.release("0.4.0", false, "sha512:00")}
-	if err := s.CheckUpdate(false); err == nil || s.Snapshot().Update.Error == "" {
-		t.Fatalf("missing digest: err = %v", err)
+	server.latest = "v0.4.0"
+	name := updateAssetName("0.4.0", "windows", "amd64")
+	for _, bad := range []string{"", "00  " + name, strings.Repeat("00", 32) + "  other.zip", "<html>sign in</html>"} {
+		server.checksums["0.4.0"] = bad
+		if err := s.CheckUpdate(false); err == nil || s.Snapshot().Update.Error == "" {
+			t.Fatalf("checksum %q: err = %v", bad, err)
+		}
 	}
-	server.latest = []map[string]any{server.release("0.4.0", false, "sha256:"+strings.Repeat("00", 32))}
+	server.checksums["0.4.0"] = strings.Repeat("00", 32) + "  " + name
 	if err := s.CheckUpdate(false); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +253,8 @@ func TestUpdateRejectsUnverifiedPackage(t *testing.T) {
 
 func TestUpdateCancelAndReadOnlyFolder(t *testing.T) {
 	server := newUpdateServer(t)
-	server.latest = []map[string]any{server.release("0.4.0", false, "")}
+	server.latest = "v0.4.0"
+	server.publish("0.4.0")
 	s := newUpdateService(t, server, "0.3.1")
 	if err := s.CheckUpdate(false); err != nil {
 		t.Fatal(err)

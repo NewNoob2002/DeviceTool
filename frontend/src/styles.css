@@ -1733,16 +1733,7 @@ dialog.md-dialog .dialog-cancel {
 }
 dialog.update-dialog { width: min(480px, calc(100vw - 32px)); }
 .update-dialog progress { width: 100%; accent-color: var(--md-sys-color-primary); }
-.update-notes {
-  max-height: 200px;
-  overflow: auto;
-  padding: 12px;
-  border-radius: var(--md-sys-shape-sm);
-  background: var(--md-sys-color-surface-container-low);
-  font-size: 13px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+.update-notes { justify-self: start; }
 
 /* ===== 响应式 ===== */
 @media (max-width: 1279px) {

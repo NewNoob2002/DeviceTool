@@ -3,12 +3,14 @@ package app
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,7 +22,7 @@ import (
 
 const (
 	updateRepository  = "NewNoob2002/DeviceTool"
-	updateAPI         = "https://api.github.com"
+	updateBaseURL     = "https://github.com/" + updateRepository
 	updateHeaderLimit = 30 * time.Second
 )
 
@@ -62,31 +64,18 @@ func (v parsedVersion) compare(o parsedVersion) int {
 	return cmp.Compare(v.numbers[3], o.numbers[3])
 }
 
-type githubRelease struct {
-	TagName    string `json:"tag_name"`
-	HTMLURL    string `json:"html_url"`
-	Body       string `json:"body"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
-	Assets     []struct {
-		Name   string `json:"name"`
-		URL    string `json:"url"`
-		Size   int64  `json:"size"`
-		Digest string `json:"digest"`
-	} `json:"assets"`
-}
-
-// updateSource 从 GitHub Releases 查找更新包。Wails 自带的查询按发布顺序取第一个预发布版，
-// 并在缺少校验值时仍允许安装，因此这里只复用它的下载实现。
+// updateSource 从 GitHub Releases 的公开网页查找更新包，不使用 api.github.com：
+// 匿名 API 按出口 IP 限制每小时 60 次，共用代理或公司网络时很容易返回 403。
+// Wails 自带的 GitHub 来源依赖该 API，因此这里只复用它的下载实现。
 type updateSource struct {
-	api         string
+	base        string // 仓库网页地址
 	client      *http.Client
 	download    *github.Provider
 	prereleases atomic.Bool
 	progress    func(written, total int64)
 }
 
-func newUpdateSource(api string, progress func(written, total int64)) (*updateSource, error) {
+func newUpdateSource(base string, progress func(written, total int64)) (*updateSource, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = updateProxy
 	transport.ResponseHeaderTimeout = updateHeaderLimit
@@ -96,7 +85,7 @@ func newUpdateSource(api string, progress func(written, total int64)) (*updateSo
 	if err != nil {
 		return nil, err
 	}
-	return &updateSource{api: api, client: client, download: download, progress: progress}, nil
+	return &updateSource{base: base, client: client, download: download, progress: progress}, nil
 }
 
 func (*updateSource) Name() string { return "github" }
@@ -111,76 +100,127 @@ func (s *updateSource) Check(ctx context.Context, req updater.CheckRequest) (*up
 	if !ok {
 		return nil, fmt.Errorf("unsupported current version %q", req.CurrentVersion)
 	}
-	releases, err := s.releases(ctx)
+	tags, err := s.tags(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var best *githubRelease
-	newest := current
-	for i := range releases {
-		r := &releases[i]
-		v, ok := parseVersion(r.TagName)
-		if !ok || r.Draft || (r.Prerelease || v.test) && !s.prereleases.Load() || v.compare(newest) <= 0 {
-			continue
-		}
-		best, newest = r, v
+	newer := func(tag string) bool {
+		v, ok := parseVersion(tag)
+		return ok && v.compare(current) > 0 && (!v.test || s.prereleases.Load())
 	}
-	if best == nil {
-		return nil, nil
-	}
-	version := strings.TrimPrefix(best.TagName, "v")
-	name := updateAssetName(version, req.Platform, req.Arch)
-	for _, a := range best.Assets {
-		if a.Name != name {
-			continue
+	tags = slices.DeleteFunc(tags, func(tag string) bool { return !newer(tag) })
+	slices.SortFunc(tags, func(a, b string) int {
+		va, _ := parseVersion(a)
+		vb, _ := parseVersion(b)
+		return vb.compare(va)
+	})
+	for _, tag := range tags {
+		version := strings.TrimPrefix(tag, "v")
+		name := updateAssetName(version, req.Platform, req.Arch)
+		asset := s.base + "/releases/download/" + tag + "/" + name
+		digest, err := s.digest(ctx, asset+".sha256", name)
+		if err != nil {
+			return nil, fmt.Errorf("release %s: %w", tag, err)
 		}
-		digest, err := hex.DecodeString(strings.TrimPrefix(a.Digest, "sha256:"))
-		if err != nil || len(digest) != 32 || !strings.HasPrefix(a.Digest, "sha256:") {
-			return nil, fmt.Errorf("release %s: %s has no SHA-256 digest", best.TagName, name)
+		if digest == nil {
+			continue // 订阅可能包含尚未传完附件的标签，改用较旧的版本。
 		}
 		return &updater.Release{
-			Version: version, Notes: best.Body,
-			Artifact:     updater.Artifact{Filename: name, Filetype: "zip", Size: a.Size, Platform: req.Platform, Arch: req.Arch},
+			Version:      version,
+			Artifact:     updater.Artifact{Filename: name, Filetype: "zip", Platform: req.Platform, Arch: req.Arch},
 			Verification: &updater.Verification{DigestAlgo: "sha256", Digest: digest},
-			Metadata:     map[string]any{"github.asset.url": a.URL, "github.release.htmlURL": best.HTMLURL},
+			Metadata:     map[string]any{"github.asset.url": asset},
 		}, nil
 	}
-	return nil, fmt.Errorf("release %s does not contain %s", best.TagName, name)
+	return nil, nil
 }
 
-func (s *updateSource) releases(ctx context.Context) ([]githubRelease, error) {
-	endpoint := s.api + "/repos/" + updateRepository + "/releases"
-	prereleases := s.prereleases.Load()
-	if prereleases {
-		endpoint += "?per_page=30"
-	} else {
-		endpoint += "/latest" // 正式版单独查询，不会被大量测试版挤出列表。
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+// tags 返回候选标签。最新正式版单独查询，因为订阅只含最近 10 个版本，可能全是测试版。
+func (s *updateSource) tags(ctx context.Context) ([]string, error) {
+	var tags []string
+	resp, err := s.get(ctx, s.base+"/releases/latest", false)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "DeviceTool")
-	resp, err := s.client.Do(req)
+	resp.Body.Close()
+	switch {
+	case resp.StatusCode/100 == 3: // 没有正式版时重定向到不含标签的发布列表。
+		if _, tag, ok := strings.Cut(resp.Header.Get("Location"), "/releases/tag/"); ok {
+			tags = append(tags, tag)
+		}
+	case resp.StatusCode != http.StatusNotFound:
+		return nil, fmt.Errorf("latest release: %s", resp.Status)
+	}
+	if !s.prereleases.Load() {
+		return tags, nil
+	}
+	resp, err = s.get(ctx, s.base+"/releases.atom", true)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("release feed: %s", resp.Status)
+	}
+	var feed struct {
+		Entries []struct {
+			Links []struct {
+				Href string `xml:"href,attr"`
+			} `xml:"link"`
+		} `xml:"entry"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&feed); err != nil {
+		return nil, fmt.Errorf("release feed: %w", err)
+	}
+	for _, entry := range feed.Entries {
+		for _, link := range entry.Links {
+			if _, tag, ok := strings.Cut(link.Href, "/releases/tag/"); ok {
+				tags = append(tags, tag)
+			}
+		}
+	}
+	return tags, nil
+}
+
+// digest 读取 sha256sum 格式的校验文件；文件不存在时返回 nil。
+func (s *updateSource) digest(ctx context.Context, url, name string) ([]byte, error) {
+	resp, err := s.get(ctx, url, true)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil // 尚无正式版。
+		return nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API: %s", resp.Status)
+		return nil, fmt.Errorf("checksum: %s", resp.Status)
 	}
-	body := json.NewDecoder(io.LimitReader(resp.Body, 8<<20))
-	list := make([]githubRelease, 1)
-	if prereleases {
-		err = body.Decode(&list)
-	} else {
-		err = body.Decode(&list[0])
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return nil, fmt.Errorf("checksum: %w", err)
 	}
-	return list, err
+	fields := strings.Fields(string(body))
+	if len(fields) != 2 || fields[1] != name {
+		return nil, fmt.Errorf("checksum file does not describe %s", name)
+	}
+	digest, err := hex.DecodeString(fields[0])
+	if err != nil || len(digest) != sha256.Size {
+		return nil, fmt.Errorf("invalid SHA-256 for %s", name)
+	}
+	return digest, nil
+}
+
+func (s *updateSource) get(ctx context.Context, url string, follow bool) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "DeviceTool")
+	client := *s.client
+	if !follow {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return client.Do(req)
 }
 
 func (s *updateSource) Download(ctx context.Context, rel *updater.Release, dst io.Writer, onProgress func(written, total int64)) error {

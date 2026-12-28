@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Browser } from '@wailsio/runtime';
   import * as Service from '../../bindings/devicetool/app/service';
   import { UpdateStatus, type UpdateState } from '../../bindings/devicetool/app/models';
   import { failure, formatBytes } from '../display';
@@ -55,17 +56,17 @@
   <h2 id="update-dialog-title">{$t('updateTitle')}</h2>
   <dl>
     <dt>{$t('updateCurrent')}</dt><dd>{update.Current || '—'}</dd>
-    {#if update.Version}<dt>{$t('updateNew')}</dt><dd>{update.Version} <span class="subtle">{formatBytes(update.Total)}</span></dd>{/if}
+    {#if update.Version}<dt>{$t('updateNew')}</dt><dd>{update.Version}</dd>{/if}
   </dl>
 
   {#if !update.Supported}
     <p>{$t('updateUnsupported')}</p>
   {:else}
-    {#if update.Version && update.Notes}<div class="update-notes">{update.Notes}</div>{/if}
+    {#if update.URL}<button type="button" class="small-btn update-notes" onclick={() => run(() => Browser.OpenURL(update.URL))}>{$t('updateNotes')}</button>{/if}
     <p role="status">
       {#if status === UpdateStatus.UpdateChecking}{$t('updateChecking')}
       {:else if status === UpdateStatus.UpdateLatest}{$t('updateLatest')}
-      {:else if status === UpdateStatus.UpdateDownloading}{$t('updateDownloading', { percent })}
+      {:else if status === UpdateStatus.UpdateDownloading}{$t('updateDownloading', { percent, size: formatBytes(update.Total) })}
       {:else if staged}{$t(busy && status === UpdateStatus.UpdateReady ? 'updateWaitDevice' : 'updateReady')}
       {/if}
     </p>

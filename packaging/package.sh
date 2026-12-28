@@ -93,8 +93,12 @@ if [ "$target" = windows ]; then
     bsdtar --format zip -cf "$work/$archive" -C "$work" "$name"
     # 在线更新只替换桌面程序，归档内必须只有一个文件。名称与 app/update_source.go 的 updateAssetName 一致。
     bsdtar --format zip -cf "$work/$name-update.zip" -C "$package" devicetool-desktop.exe
-    mv -- "$work/$name-update.zip" dist/
-    printf '%s\n' "dist/$name-update.zip"
+    (
+        cd "$work"
+        sha256sum -- "$name-update.zip" > "$name-update.zip.sha256"
+    )
+    mv -- "$work/$name-update.zip" "$work/$name-update.zip.sha256" dist/
+    printf '%s\n' "dist/$name-update.zip" "dist/$name-update.zip.sha256"
 else
     tar -czf "$work/$archive" -C "$work" "$name"
 fi

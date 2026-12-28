@@ -24,7 +24,7 @@ const (
 )
 
 const (
-	updateCheckTimeout     = 30 * time.Second
+	updateCheckTimeout     = time.Minute
 	updateDownloadTimeout  = time.Hour // 只防连接停滞；慢速网络由用户取消
 	updateProgressInterval = 150 * time.Millisecond
 )
@@ -35,8 +35,7 @@ type UpdateState struct {
 	Current   string
 	Status    UpdateStatus
 	Version   string
-	Notes     string
-	URL       string
+	URL       string // 发布说明页
 	Error     string
 	Written   int64
 	Total     int64
@@ -53,17 +52,17 @@ type appUpdate struct {
 
 // EnableUpdates 接入程序更新。supported 为 false 或版本号不是发布格式时只记录当前版本。
 func EnableUpdates(s *Service, u *updater.Updater, version string, supported bool) error {
-	return enableUpdates(s, u, version, supported, updater.Config{}, updateAPI)
+	return enableUpdates(s, u, version, supported, updater.Config{}, updateBaseURL)
 }
 
-func enableUpdates(s *Service, u *updater.Updater, version string, supported bool, cfg updater.Config, api string) error {
+func enableUpdates(s *Service, u *updater.Updater, version string, supported bool, cfg updater.Config, base string) error {
 	s.mu.Lock()
 	s.state.Update = UpdateState{Current: version}
 	s.mu.Unlock()
 	if _, ok := parseVersion(version); !ok || !supported {
 		return nil
 	}
-	source, err := newUpdateSource(api, s.updateProgress)
+	source, err := newUpdateSource(base, s.updateProgress)
 	if err != nil {
 		return err
 	}
@@ -127,8 +126,8 @@ func (s *Service) CheckUpdate(prereleases bool) error {
 		if err != nil {
 			u.Status = UpdateIdle
 		} else if release != nil {
-			u.Status, u.Version, u.Notes, u.Total = UpdateAvailable, release.Version, release.Notes, release.Artifact.Size
-			u.URL, _ = release.Metadata["github.release.htmlURL"].(string)
+			u.Status, u.Version = UpdateAvailable, release.Version
+			u.URL = updateBaseURL + "/releases/tag/v" + release.Version
 		}
 	})
 	return err

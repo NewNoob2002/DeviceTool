@@ -353,7 +353,10 @@ export interface UpdateState {
     "Current": string;
     "Status": UpdateStatus;
     "Version": string;
-    "Notes": string;
+
+    /**
+     * 发布说明页
+     */
     "URL": string;
     "Error": string;
     "Written": number;
