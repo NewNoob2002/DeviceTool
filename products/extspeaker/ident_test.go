@@ -19,6 +19,7 @@ import (
 	"devicetool/core/transport/fake"
 	"devicetool/core/updater"
 	"devicetool/core/updater/esprom"
+	"devicetool/internal/esptest"
 )
 
 func TestProductConfigValidation(t *testing.T) {
@@ -158,13 +159,7 @@ func TestIdentityActionsAndDescriptor(t *testing.T) {
 }
 
 func TestFlashFirmware8MBAndOtadata(t *testing.T) {
-	makeApp := func(size int) []byte {
-		raw := make([]byte, size)
-		raw[0] = 0xE9
-		binary.LittleEndian.PutUint32(raw[0x20:], 0xABCD5432)
-		copy(raw[0x50:], "external_speak")
-		return raw
-	}
+	makeApp := func(size int) []byte { return esptest.App("1.0.0", "external_speak", make([]byte, size)) }
 	p := profile{}
 	// 5 MB app 在 8 MB flash 下允许，9 MB 拒绝
 	if _, err := p.InspectFirmware(makeApp(5 * 1024 * 1024)); err != nil {
@@ -200,8 +195,12 @@ func TestFlashFirmware8MBAndOtadata(t *testing.T) {
 				}
 				body = fmt.Appendf(nil, "%x", md5.Sum(region))
 			}
+			var value uint32
+			if op == esprom.OpReadReg {
+				value = esptest.Register(binary.LittleEndian.Uint32(data))
+			}
 			resp := binary.LittleEndian.AppendUint16([]byte{1, op}, uint16(len(body)+4))
-			resp = append(resp, 0, 0, 0, 0)
+			resp = binary.LittleEndian.AppendUint32(resp, value)
 			resp = append(resp, body...)
 			resp = append(resp, 0, 0, 0, 0)
 			return []fake.Step{{Data: esprom.EncodeSLIP(resp)}}
@@ -222,12 +221,18 @@ func TestFlashFirmware8MBAndOtadata(t *testing.T) {
 		t.Fatalf("otadata clear mismatch")
 	}
 
-	// 合并镜像：8 MB + 原样写，不清 otadata
-	merged := make([]byte, 0x10120)
-	merged[0x1000], merged[0x8000], merged[0x8001] = 0xE9, 0xAA, 0x50
-	copy(merged[0x10000:], makeApp(0x120))
-	fs, offsets, _ = runFlash(merged)
+	// 合并镜像：8 MB + 原样写，不清 otadata；整片填充的部分不写，fctry 等分区得以保留
+	merged := esptest.Merged(makeApp(0x120), esptest.SpeakerPartitions())
+	padded := append(slices.Clone(merged), bytes.Repeat([]byte{0xFF}, int(FlashSize)-len(merged))...)
+	fs, offsets, regions = runFlash(padded)
 	if fs != 8*1024*1024 || !slices.Equal(offsets, []uint32{0}) {
 		t.Fatalf("merged flash size=%d offsets=%x", fs, offsets)
+	}
+	z, err := zlib.NewReader(bytes.NewReader(regions[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written, err := io.ReadAll(z); err != nil || !bytes.Equal(written, esprom.TrimErased(padded)) || len(written) >= 0x20000 {
+		t.Fatalf("merged write length = %d, err = %v", len(written), err)
 	}
 }

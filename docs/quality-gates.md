@@ -30,7 +30,9 @@
 | 会话与心跳 | 空闲后命令有效、连续 3 次失败才断线 | `core/session`、`app` | 设备实际空闲释放 |
 | FWUP 升级 | 单次故障可恢复、COMMIT 只发一次、进度完整 | `core/session`、`core`、`app` | 镜像交换与回滚 |
 | 重启后重连 | 等待描述符规定的时间、可取消、端口已释放 | `app`、`cmd/devtool` | Boot 监听窗口时序 |
-| ESP32 ROM 烧录 | 状态解析、SYNC 重试、容量边界、MD5 | `core/updater/esprom` | 8 MB 烧录、otadata 清除 |
+| ESP32 ROM 烧录 | 状态解析、SYNC 重试、容量边界、MD5；擦除前拦截残缺镜像和不匹配的芯片；中途失败后以 115200 重写一次 | `core/updater/esprom` | 8 MB 烧录、otadata 清除、熔丝与 Flash ID 读取 |
+| 空片烧录 | 不经应用握手；纯应用镜像须另行确认；不擦除镜像之后的分区；失败后可重试 | `app`、`products/extspeaker` | 空片首次启动、清除 Flash 后恢复 |
+| 串口 OTA | 丢帧续传；921600 不可用时退回 115200；取消或失败后中止会话；识别回滚；不改变 DTR/RTS；合并镜像只发送应用 | `products/extspeaker`、`app` | 双向升级、崩溃固件回滚、传输中断开 |
 | 产品信息写入 | 幂等、冲突拒绝、不可用提示 | `products/extspeaker`、`app` | 写入后断电保持 |
 | Debug 与遥测 | 设置恢复、丢包增量、TLV 解码 | `app`、`core`、`products/*` | 长时间流稳定性 |
 | 协议解析 | 分片无关、字节守恒、不 panic | `core/framing`、`core/rtcm`、`core/image` | 无 |
@@ -41,7 +43,7 @@
 
 1. **界面渲染**：`3545c46` 的滚动和窄屏问题只能在浏览器中检查。建议用 Playwright 加模拟 bindings，断言主区可滚动、360/1140 px 宽度无横向溢出。它会引入新依赖，放在第三阶段单独评估。启动白闪依赖真实 WebKitGTK，留在发布清单。
 2. **Windows 运行时**：现有流程只能从 Linux 交叉编译，Windows EXE、WebView2 和 WinUSB 从未实际运行过（见 [notes_p4.md](notes_p4.md)）。CI 打包成功不等于可用。
-3. **真机**：发布清单至少包含 USBHost 升级与重连、SLAM USB 升级、ExtSpeaker 的 8 MB 烧录、otadata 清除和产品信息写入，并记录固件版本与日志。
+3. **真机**：发布清单至少包含 USBHost 升级与重连、SLAM USB 升级、ExtSpeaker 的 8 MB 烧录、串口 OTA 与回滚、otadata 清除和产品信息写入，并记录固件版本与日志。
 4. **覆盖率**：当前 Go 语句覆盖率为 68.9%。先只作报告，不设硬阈值，避免为数字补测试。
 
 ## 4. 工作流设计

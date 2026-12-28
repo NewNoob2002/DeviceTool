@@ -30,6 +30,7 @@ type Device struct {
 	ProductName string
 	Descriptor  product.Descriptor
 	CanReboot   bool
+	OTA         bool // 运行中的固件支持 OTA，正常升级不进入 ROM 下载模式
 	Features    []product.Feature
 	Available   []product.Feature
 }
@@ -296,7 +297,7 @@ func (s *Service) Connect(candidateKey string, baud int, catchBoot bool) error {
 		return err
 	}
 	s.preferredBaud = baud
-	s.prepared = nil
+	s.setPrepared(nil)
 	s.noPendingSerial = ""
 	s.attach(conn)
 	s.loadUpgradeGuard(conn.Device())
@@ -358,7 +359,7 @@ func (s *Service) attach(conn *core.Connection) {
 	s.conn = conn
 	s.reconnectFrom = &d
 	s.state.Device = &Device{Device: d, Key: key(d.Candidate), CanReboot: d.FWUP.HasCapability(fwup.CapReboot),
-		ProductName: descriptor.Name, Descriptor: descriptor, Features: descriptor.Features, Available: d.VisibleFeatures()}
+		ProductName: descriptor.Name, Descriptor: descriptor, Features: descriptor.Features, Available: d.VisibleFeatures(), OTA: s.otaUpdater() != nil}
 	s.state.ReceiveError = ""
 	s.state.LogStreaming = false
 	s.state.Slots = nil

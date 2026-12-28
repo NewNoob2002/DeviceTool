@@ -30,6 +30,7 @@
   const canClearGuard = $derived(!!device?.SerialNumber && device.SerialNumber === upgrade.Serial);
   const protocols = $derived((device?.Descriptor.transport ?? transport)?.protocols);
   const direct = $derived(upgrade.DirectFlash || (!!protocols?.length && !protocols.includes('fwup')));
+  const ota = $derived(upgrade.Status ? upgrade.OTA : !!device?.OTA);
   const compatible = $derived(!!image && (direct ? !!image.Format :
     !!info && image.HardwareID === info.HardwareID && image.BoardID === info.BoardID &&
     image.BoardRevision === info.BoardRevision && image.Size <= info.ImageCapacity));
@@ -46,10 +47,10 @@
   const startedInApp = $derived(upgrade.Status ? upgrade.StartedInApp : device?.Mode === 'app');
 
   const allSteps = $derived(direct ? [
-    { id: UpgradeStep.StepBegin, num: 1, label: $t('upgradeDirectPrepare'), detail: $t('upgradeDirectPrepareDetail') },
-    { id: UpgradeStep.StepTransfer, num: 2, label: $t('upgradeDirectTransfer'), detail: $t('upgradeDirectTransferDetail') },
-    { id: UpgradeStep.StepVerifyCommit, num: 3, label: $t('upgradeDirectVerify'), detail: $t('upgradeDirectVerifyDetail') },
-    { id: UpgradeStep.StepReconnectApp, num: 4, label: $t('upgradeDirectReconnect'), detail: $t('upgradeDirectReconnectDetail') },
+    { id: UpgradeStep.StepBegin, num: 1, label: $t('upgradeDirectPrepare'), detail: $t(ota ? 'upgradeOtaPrepareDetail' : 'upgradeDirectPrepareDetail') },
+    { id: UpgradeStep.StepTransfer, num: 2, label: $t('upgradeDirectTransfer'), detail: $t(ota ? 'upgradeOtaTransferDetail' : 'upgradeDirectTransferDetail') },
+    { id: UpgradeStep.StepVerifyCommit, num: 3, label: $t('upgradeDirectVerify'), detail: $t(ota ? 'upgradeOtaVerifyDetail' : 'upgradeDirectVerifyDetail') },
+    { id: UpgradeStep.StepReconnectApp, num: 4, label: $t('upgradeDirectReconnect'), detail: $t(ota ? 'upgradeOtaReconnectDetail' : 'upgradeDirectReconnectDetail') },
   ] : [
     {
       id: UpgradeStep.StepPrepareApp,
@@ -174,7 +175,7 @@
         if (effectiveStep === UpgradeStep.StepReconnectApp) return $t('backend.upgrade.flashReconnect');
         if (effectiveStep === UpgradeStep.StepVerifyCommit) return $t('backend.upgrade.flashVerify');
         if (effectiveStep === UpgradeStep.StepTransfer) return $t('upgradeDirectPercent', { percent: transferPercent.toFixed(1) });
-        return $t('upgradeDirectPrepareDetail');
+        return $t(ota ? 'upgradeOtaPrepareDetail' : 'upgradeDirectPrepareDetail');
       }
       if (upgrade.Stage === InstallStage.StageErasing) return $t('upgradeHintErasing');
       if (upgrade.Stage === InstallStage.StageTransferring) return $t('upgradeHintTransferring', { percent: transferPercent.toFixed(1) });
@@ -274,7 +275,7 @@
         {/if}
       </dl>
     {:else}
-      <p class="muted">{$t(direct ? 'upgradeDirectChooseInstructions' : 'upgradeChooseInstructions')}</p>
+      <p class="muted">{$t(ota ? 'upgradeOtaChooseInstructions' : direct ? 'upgradeDirectChooseInstructions' : 'upgradeChooseInstructions')}</p>
     {/if}
     {#if device && !direct}
       <div class="preflight">
@@ -311,7 +312,7 @@
     {#if !supported && device}<p class="inline-error">{$t('upgradeFirmwareUnsupported')}</p>{/if}
     {#if device && !direct && !device.SerialNumber}<p class="inline-error">{$t('upgradeMissingSerial')}</p>{/if}
     {#if ready && !blocked && upgrade.Status !== 'installing'}
-      <label class="confirm"><input type="checkbox" bind:checked={accepted} /> {$t(direct ? 'upgradeDirectConfirm' : 'upgradeConfirmDeviceAndVersion')}</label>
+      <label class="confirm"><input type="checkbox" bind:checked={accepted} /> {$t(ota ? 'upgradeOtaConfirm' : direct ? 'upgradeDirectConfirm' : 'upgradeConfirmDeviceAndVersion')}</label>
     {/if}
     <div class="actions">
       <button
@@ -349,7 +350,7 @@
           size={14}
         />
         {
-          !upgrade.Status ? $t(direct ? 'upgradeDirectEntry' : startedInApp ? 'upgradePipelineAppEntry' : 'upgradePipelineBootEntry') :
+          !upgrade.Status ? $t(ota ? 'upgradeOtaEntry' : direct ? 'upgradeDirectEntry' : startedInApp ? 'upgradePipelineAppEntry' : 'upgradePipelineBootEntry') :
           upgrade.Status === 'installing' ? $t('upgradePipelineInstalling') :
           upgrade.Status === 'submitted' ? $t('upgradePipelineSubmitted') :
           upgrade.Status === 'verified' ? $t('upgradePipelineVerified') :

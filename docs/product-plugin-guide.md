@@ -25,7 +25,8 @@
 | 连接识别 | 可实现 `product.Matcher` 的 `MatchPort` 和 `MatchProbe`，分别筛选候选和验证协议结果。SLAM 映射 USB VID/PID，并在探测报告固件硬件 ID 时补充校验；USBHost 结合 FWUP 能力和设备信息判断。SLAM 也实现 `USBInterfaceNamer` 声明专用接口字符串。 |
 | 专用遥测 | 实现 `TelemetryTagProvider` 提供 `TelemetryTags()`，再通过 `TelemetrySnapshotBuilder` 把产品字段写入 `State.Telemetry.Product`，返回未消费的 TLV。ExtSpeaker 还用 `TelemetryIdentityProvider` 在转接器序列号缺失时提供备用标识。 |
 | 配置和产品命令 | 公共配置页使用固件 `CONFIG_LIST`。需要专用编码或回执解码时实现 `DebugConfigEncoder` / `DebugConfigResultDecoder`，参照 USBHost 的配置校验和波特率告警。专用操作实现 `ActionHandler` 的 `DebugActionInfo` 与 `HandleAction`，通过传入的 `DebugRequester` 发送命令。可参考 USBHost 的 `driver_list` 和 ExtSpeaker 的 `bt_scan_results`、`set_volume`。 |
-| 直接烧录 | 参照 ExtSpeaker，针对无 FWUP 的产品实现 `FirmwareInspector` 与 `FirmwareFlasher`，前者提供镜像预检元数据，后者在独占传输上执行烧录并报告进度。标准 FWUP 升级使用公共 MCUboot 路径。 |
+| 直接烧录 | 参照 ExtSpeaker，针对无 FWUP 的产品实现 `FirmwareInspector` 与 `FirmwareFlasher`，前者提供镜像预检元数据，后者在独占传输上执行烧录并报告进度。描述中声明 `esp_flash` 的串口产品还会出现在左侧的「空片 / 救砖烧录」入口：该入口不握手，由用户指定产品，镜像须为含引导程序和分区表的合并镜像（可用 `idf.py merge-bin` 生成）。标准 FWUP 升级使用公共 MCUboot 路径。 |
+| 应用内升级（OTA） | 已实现直接烧录的产品可再实现 `FirmwareUpdater`。运行中的固件报告 `OTACapability()` 对应的能力位时，正常升级改用 `UpdateFirmware`，直接烧录只留给旧固件、空片和救砖；命令行用 `devtool install --rom` 强制直接烧录。实现须在新固件确认前保持串口打开，且不改变 DTR/RTS，否则复位会触发回滚。参照 [ExtSpeaker OTA](../products/extspeaker/ota.go)：平时 115200，仅在 OTA 期间切换到 921600，切换失败时自动退回。 |
 
 示例见 [SLAM 产品](../products/slam/product.go)、[USBHost 产品](../products/usbhost/product.go)、[USBHost Debug 扩展](../products/usbhost/debug.go)、[ExtSpeaker 产品](../products/extspeaker/product.go)、[ExtSpeaker 遥测](../products/extspeaker/telemetry.go)、[ExtSpeaker 操作](../products/extspeaker/protocol.go) 和 [内建注册入口](../products/builtin/builtin.go)。
 

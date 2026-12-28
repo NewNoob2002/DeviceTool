@@ -103,6 +103,11 @@ export interface Device {
     "ProductName": string;
     "Descriptor": product$0.Descriptor;
     "CanReboot": boolean;
+
+    /**
+     * 运行中的固件支持 OTA，正常升级不进入 ROM 下载模式
+     */
+    "OTA": boolean;
     "Features": product$0.Feature[] | null;
     "Available": product$0.Feature[] | null;
 }
@@ -133,6 +138,26 @@ export interface ImagePreview {
     "Format": string;
     "ProjectName": string;
     "FlashOffset": number;
+
+    /**
+     * Bootable 表示镜像自带引导程序和分区表，可用于空片。
+     */
+    "Bootable": boolean;
+
+    /**
+     * ErasedData 列出写入时会丢失内容的数据分区。
+     */
+    "ErasedData": string[] | null;
+
+    /**
+     * BlankFor 不为空时，镜像只能用于该产品的空片烧录。
+     */
+    "BlankFor": product$0.ID;
+
+    /**
+     * OTA 表示通过运行中的应用升级，只替换应用，不改动其他分区。
+     */
+    "OTA": boolean;
 }
 
 export interface LogBatch {
@@ -395,6 +420,7 @@ export interface UpgradeState {
     "Step": UpgradeStep;
     "StartedInApp": boolean;
     "DirectFlash": boolean;
+    "OTA": boolean;
     "Product": product$0.ID;
     "Message": string;
     "Serial": string;

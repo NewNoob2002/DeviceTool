@@ -19,6 +19,7 @@ import (
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
 	"devicetool/core/updater"
+	"devicetool/internal/esptest"
 )
 
 func TestSLIP(t *testing.T) {
@@ -37,48 +38,70 @@ func TestSLIP(t *testing.T) {
 	}
 }
 
-func testApp() []byte {
-	app := make([]byte, 0x120)
-	app[0] = 0xe9
-	binary.LittleEndian.PutUint32(app[0x20:], 0xabcd5432)
-	copy(app[0x30:], "1.2.3")
-	copy(app[0x50:], "test-project")
-	return app
-}
+func testApp() []byte { return esptest.App("1.2.3", "test-project", nil) }
 
 func TestParseImage(t *testing.T) {
 	app := testApp()
-	merged := make([]byte, 0x10000+len(app))
-	merged[0x1000], merged[0x8000], merged[0x8001] = 0xe9, 0xaa, 0x50
-	copy(merged[0x10000:], app)
+	table := esptest.SpeakerPartitions()
+	merged := esptest.Merged(app, table)
+	padded := append(slices.Clone(merged), bytes.Repeat([]byte{0xff}, 8<<20-len(merged))...)
+	change := func(data []byte, at int, value byte) []byte {
+		data = slices.Clone(data)
+		data[at] = value
+		return data
+	}
+	// 引导程序按 4 MB 构建，分区表却是 8 MB 布局：能写入，但引导程序会拒绝分区表。
+	stale := slices.Clone(merged)
+	reheader := slices.Clone(merged[0x1000 : 0x1000+24+8+12])
+	reheader[3] = 0x20
+	copy(stale[0x1000:], esptest.Seal(reheader))
+	small := slices.Clone(table)
+	small[3].Size = 0x100
+	moved := slices.Clone(table)
+	moved[3].Offset = 0x20000
+
 	for _, tc := range []struct {
-		name   string
-		data   []byte
-		offset uint32
-		format string
+		name    string
+		data    []byte
+		offset  uint32
+		format  string
+		erased  []string
+		wantErr string
 	}{
-		{"app", app, 0x10000, "esp32-app"},
-		{"full", merged, 0, "esp32-merged"},
-		{"trimmed", merged[0x1000:], 0x1000, "esp32-merged"},
-		{"truncated app", app[:len(app)-1], 0, ""},
-		{"truncated merged", merged[:0x100ff], 0, ""},
-		{"garbage", []byte("garbage"), 0, ""},
+		{"app", app, 0x10000, FormatApp, nil, ""},
+		{"app with padding", append(slices.Clone(app), 0xff, 0xff), 0x10000, FormatApp, nil, ""},
+		{"full", merged, 0, FormatMerged, []string{"nvs"}, ""},
+		{"trimmed", merged[0x1000:], 0x1000, FormatMerged, []string{"nvs"}, ""},
+		{"padded to flash size", padded, 0, FormatMerged, []string{"nvs"}, ""},
+		{"truncated app", app[:len(app)-1], 0, "", nil, "truncated"},
+		{"damaged app", change(app, 0x100, 0x55), 0, "", nil, "checksum"},
+		{"damaged header", change(app, 4, 0x55), 0, "", nil, "SHA-256"},
+		{"truncated merged", merged[:len(merged)-1], 0, "", nil, "truncated"},
+		{"damaged bootloader", change(merged, 0x1000+34, 0x55), 0, "", nil, "bootloader"},
+		{"damaged partition table", change(merged, 0x8000+5, 0x55), 0, "", nil, "MD5"},
+		{"bootloader built for 4 MB", stale, 0, "", nil, "4 MB"},
+		{"app larger than partition", esptest.Merged(app, small), 0, "", nil, "larger"},
+		{"app not at its partition", esptest.Merged(app, moved), 0, "", nil, "no app partition"},
+		{"other chip", change(app, 12, 9), 0, "", nil, "unsupported"},
+		{"garbage", []byte("garbage"), 0, "", nil, "unsupported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info, err := ParseImage(tc.data)
-			if tc.format == "" {
-				if err == nil {
-					t.Fatal("accepted invalid image")
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
 				}
-			} else if err != nil || info.Format != tc.format || info.FlashOffset != tc.offset ||
+				return
+			}
+			if err != nil || info.Format != tc.format || info.FlashOffset != tc.offset || !slices.Equal(info.ErasedData, tc.erased) ||
 				info.ProjectName != "test-project" || info.Version != "1.2.3" || info.Size != len(tc.data) {
 				t.Fatalf("info = %+v, err = %v", info, err)
 			}
 		})
 	}
-	app[12] = 9
-	if _, err := ParseImage(app); err == nil {
-		t.Fatal("accepted a different chip ID")
+	trimmed := TrimErased(padded)
+	if len(trimmed)%4096 != 0 || len(trimmed) < len(merged) || len(trimmed)-len(merged) >= 4096 || !bytes.Equal(trimmed[:len(merged)], merged) {
+		t.Fatalf("trimmed length = %d, merged = %d", len(trimmed), len(merged))
 	}
 }
 
@@ -93,10 +116,10 @@ func TestReset(t *testing.T) {
 	var delays []time.Duration
 	wait := func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }
 	ctx := context.Background()
-	if err := reset(ctx, tr, true, wait); err != nil {
+	if err := reset(ctx, tr, bootHolds[0], wait); err != nil {
 		t.Fatal(err)
 	}
-	if err := reset(ctx, tr, false, wait); err != nil {
+	if err := reset(ctx, tr, 0, wait); err != nil {
 		t.Fatal(err)
 	}
 	if got := tr.ModemChanges(); !slices.Equal(got, slices.Concat(classic, hard)) {
@@ -114,9 +137,9 @@ func TestFlashReportsAppBoot(t *testing.T) {
 		appBooted bool
 		syncs     int
 	}{
-		{"app", app, true, 3},
-		{"stale app log before download", app + download, false, 3 * syncTriesPerBoot},
-		{"silent", "", false, 3 * syncTriesPerBoot},
+		{"app", app, true, len(bootHolds)},
+		{"stale app log before download", app + download, false, len(bootHolds) * syncTriesPerBoot},
+		{"silent", "", false, len(bootHolds) * syncTriesPerBoot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -144,6 +167,18 @@ func romResponse(op byte, body []byte, status ...byte) []byte {
 	p := binary.LittleEndian.AppendUint16([]byte{1, op}, uint16(len(body)+len(status)))
 	p = append(p, 0, 0, 0, 0)
 	return EncodeSLIP(append(append(p, body...), status...))
+}
+
+// romReply 在 romResponse 的基础上为 READ_REG 填入寄存器读数。
+func romReply(op byte, request, body []byte, status ...byte) []byte {
+	reply := romResponse(op, body, status...)
+	if op != OpReadReg {
+		return reply
+	}
+	var d SLIPDecoder
+	packet := d.Feed(reply)[0]
+	binary.LittleEndian.PutUint32(packet[4:], esptest.Register(binary.LittleEndian.Uint32(request)))
+	return EncodeSLIP(packet)
 }
 
 func TestFlash(t *testing.T) {
@@ -206,7 +241,9 @@ func TestFlash(t *testing.T) {
 					if tc.rejectBaud {
 						status[0], status[1] = 1, 5
 					}
+				case OpReadReg, OpWriteReg:
 				case OpFlashDeflBegin:
+					compressed = nil
 					blocks = binary.LittleEndian.Uint32(data[4:])
 					if !bytes.Equal(data, words(5120, 5, 1024, 0x10000)) {
 						t.Fatalf("begin = %x", data)
@@ -258,11 +295,14 @@ func TestFlash(t *testing.T) {
 				default:
 					t.Fatalf("unexpected opcode %x", op)
 				}
-				return []fake.Step{{Data: romResponse(op, body, status...)}}
+				return []fake.Step{{Data: romReply(op, data, body, status...)}}
 			})
 			err := flash(context.Background(), tr, raw, updater.FlashOptions{
 				BaudRate: 460800, Offset: 0x10000,
 				OnProgress: func(p updater.Progress) {
+					if p.SentBytes == 0 {
+						lastSent = 0 // 失败后整次重写
+					}
 					if p.SentBytes < lastSent || p.SentBytes > len(raw) || p.TotalBytes != len(raw) {
 						t.Fatalf("invalid progress %+v", p)
 					}
@@ -403,7 +443,7 @@ func TestFlash8MBAndExtraRegions(t *testing.T) {
 			body = fmt.Appendf(nil, "%x", md5.Sum(rom[off:off+size]))
 			lastMD5 = step
 		}
-		return []fake.Step{{Data: romResponse(op, body, 0, 0, 0, 0)}}
+		return []fake.Step{{Data: romReply(op, data, body, 0, 0, 0, 0)}}
 	})
 	err := flash(context.Background(), tr, raw, updater.FlashOptions{
 		Offset:      0x10000,

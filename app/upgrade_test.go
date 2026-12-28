@@ -2,12 +2,14 @@ package app
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +26,7 @@ import (
 	"devicetool/core/transport"
 	"devicetool/core/transport/fake"
 	"devicetool/core/updater/esprom"
+	"devicetool/internal/esptest"
 	"devicetool/products/extspeaker"
 )
 
@@ -506,12 +509,54 @@ func TestDirectFirmwareChooseInstallReconnect(t *testing.T) {
 	}
 }
 
+// romResponder 模拟 ROM 下载模式。ops 记录除寄存器读写外的命令，flash 按写入地址保存原始数据。
+func romResponder(ops *[]byte, flash map[uint32][]byte) func([]byte) []fake.Step {
+	var base uint32
+	return func(raw []byte) []fake.Step {
+		var d esprom.SLIPDecoder
+		frames := d.Feed(raw)
+		if len(frames) != 1 || len(frames[0]) < 8 {
+			return []fake.Step{{Err: fmt.Errorf("invalid ROM packet %x", raw)}}
+		}
+		op, data := frames[0][1], frames[0][8:]
+		if op != esprom.OpReadReg && op != esprom.OpWriteReg {
+			*ops = append(*ops, op)
+		}
+		var value uint32
+		var body []byte
+		switch op {
+		case esprom.OpReadReg:
+			value = esptest.Register(binary.LittleEndian.Uint32(data))
+		case esprom.OpFlashBegin, esprom.OpFlashDeflBegin:
+			base = binary.LittleEndian.Uint32(data[12:])
+			flash[base] = nil
+		case esprom.OpFlashData, esprom.OpFlashDeflData:
+			flash[base] = append(flash[base], data[16:]...)
+		case esprom.OpSPIFlashMD5:
+			offset, size := binary.LittleEndian.Uint32(data), binary.LittleEndian.Uint32(data[4:])
+			if z, err := zlib.NewReader(bytes.NewReader(flash[offset])); err == nil {
+				if flash[offset], err = io.ReadAll(z); err != nil {
+					return []fake.Step{{Err: err}}
+				}
+			}
+			if uint32(len(flash[offset])) != size {
+				return []fake.Step{{Err: fmt.Errorf("wrong verify range 0x%x+0x%x", offset, size)}}
+			}
+			body = fmt.Appendf(nil, "%x", md5.Sum(flash[offset]))
+		}
+		res := binary.LittleEndian.AppendUint16([]byte{1, op}, uint16(len(body)+4))
+		res = binary.LittleEndian.AppendUint32(res, value)
+		res = append(append(res, body...), 0, 0, 0, 0)
+		wire := esprom.EncodeSLIP(res)
+		if op == esprom.OpSync {
+			wire = bytes.Repeat(wire, 8)
+		}
+		return []fake.Step{{Data: wire}}
+	}
+}
+
 func testDirectFirmwareInstall(t *testing.T, observed, wantStatus string) {
-	data := make([]byte, 0x120)
-	data[0] = 0xe9
-	binary.LittleEndian.PutUint32(data[0x20:], 0xabcd5432)
-	copy(data[0x30:], "2.5.0")
-	copy(data[0x50:], "external_speak")
+	data := esptest.App("2.5.0", "external_speak", nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "speaker.bin")
 	if err := os.WriteFile(path, data, 0600); err != nil {
@@ -537,38 +582,7 @@ func testDirectFirmwareInstall(t *testing.T, observed, wantStatus string) {
 		tr := fake.New(transport.Info{Kind: transport.KindSerial, BaudRate: baud})
 		opened = append(opened, tr)
 		if len(opened) == 2 {
-			tr.SetResponder(func(raw []byte) []fake.Step {
-				var d esprom.SLIPDecoder
-				frames := d.Feed(raw)
-				if len(frames) != 1 || len(frames[0]) < 8 {
-					return []fake.Step{{Err: fmt.Errorf("invalid ROM packet %x", raw)}}
-				}
-				packet := frames[0]
-				op := packet[1]
-				ops = append(ops, op)
-				var body []byte
-				if op == esprom.OpSPIFlashMD5 {
-					off := binary.LittleEndian.Uint32(packet[8:])
-					sz := binary.LittleEndian.Uint32(packet[12:])
-					switch {
-					case len(packet) == 24 && off == 0x10000 && sz == uint32(len(data)):
-						body = fmt.Appendf(nil, "%x", md5.Sum(data))
-					case len(packet) == 24 && off == 0xD000 && sz == 0x2000:
-						body = fmt.Appendf(nil, "%x", md5.Sum(bytes.Repeat([]byte{0xFF}, 0x2000)))
-					default:
-						return []fake.Step{{Err: fmt.Errorf("wrong verify range %x", packet)}}
-					}
-				}
-				res := binary.LittleEndian.AppendUint16([]byte{1, op}, uint16(len(body)+4))
-				res = append(res, 0, 0, 0, 0)
-				res = append(res, body...)
-				res = append(res, 0, 0, 0, 0)
-				wire := esprom.EncodeSLIP(res)
-				if op == esprom.OpSync {
-					wire = bytes.Repeat(wire, 8)
-				}
-				return []fake.Step{{Data: wire}}
-			})
+			tr.SetResponder(romResponder(&ops, map[uint32][]byte{}))
 		} else {
 			tr.SetResponder(func(raw []byte) []fake.Step {
 				req, err := dbg1.DecodeFrame(raw)

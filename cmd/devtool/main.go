@@ -103,7 +103,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  devtool hello [--catch-window] [flags]")
 	fmt.Fprintln(w, "  devtool info [flags]")
 	fmt.Fprintln(w, "  devtool slot-info [flags]")
-	fmt.Fprintln(w, "  devtool install [--post-install-wait <duration>] [flags] [<image.bin>]")
+	fmt.Fprintln(w, "  devtool install [--post-install-wait <duration>] [--rom] [flags] [<image.bin>]")
 	fmt.Fprintln(w, "  devtool reboot [--target boot|app] [flags]")
 	fmt.Fprintln(w, "  devtool provision --device-serial <sn> --hw-version <ver> [--app-pid <hex> | --part-number <pn>] [flags]")
 	fmt.Fprintln(w, "通用连接参数:")
@@ -357,8 +357,9 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cf connFlags
-	var skipProvision bool
+	var skipProvision, rom bool
 	registerConnFlags(fs, &cf)
+	fs.BoolVar(&rom, "rom", false, "flash through the ESP32 ROM loader instead of OTA (blank or unbootable devices)")
 	waitFlag := fs.Duration("post-install-wait", -time.Second, "wait after COMMIT for firmware startup (-1s: auto)")
 	fs.BoolVar(&skipProvision, "skip-provision-check", false, "skip product_config provisioned check")
 	if err := fs.Parse(args); err != nil {
@@ -417,6 +418,13 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 		baud := selected.Descriptor().Transport.BootBaud
+		if updater, ok := selected.(product.FirmwareUpdater); ok && !rom {
+			// OTA 不可用时只报错，由用户决定是否改用 --rom。
+			if err := installDirect(cf, rawImg, info, baud, updater.UpdateFirmware, stdout); err != nil {
+				return fmt.Errorf("%w (use --rom for blank devices or firmware without OTA)", err)
+			}
+			return nil
+		}
 		return installDirect(cf, rawImg, info, baud, flasher.FlashFirmware, stdout)
 	}
 

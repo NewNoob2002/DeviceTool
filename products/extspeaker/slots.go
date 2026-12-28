@@ -18,6 +18,7 @@ const (
 	firmwareSlotsFormat  uint8 = 1
 	firmwareSlotCount          = 2
 	firmwareSlotValid    uint8 = 1 << 0
+	firmwareSlotPending  uint8 = 1 << 1
 	firmwareSlotNone     uint8 = 0xFF
 	firmwareVersionLimit       = 32
 )
@@ -45,7 +46,7 @@ func DecodeFirmwareSlots(body []byte) ([]product.FirmwareSlot, error) {
 		}
 		flags, n := rest[0], int(rest[1])
 		valid := flags&firmwareSlotValid != 0
-		if flags&^firmwareSlotValid != 0 || n > firmwareVersionLimit || valid != (n > 0) {
+		if flags&^(firmwareSlotValid|firmwareSlotPending) != 0 || flags == firmwareSlotPending || n > firmwareVersionLimit || valid != (n > 0) {
 			return invalid("invalid slot entry")
 		}
 		value := rest[2 : 2+n]
@@ -55,7 +56,7 @@ func DecodeFirmwareSlots(body []byte) ([]product.FirmwareSlot, error) {
 			}
 		}
 		slots = append(slots, product.FirmwareSlot{
-			Name: fmt.Sprintf("ota_%d", i), Running: running == i, Version: string(value),
+			Name: fmt.Sprintf("ota_%d", i), Running: running == i, Pending: flags&firmwareSlotPending != 0, Version: string(value),
 		})
 		rest = rest[2+n:]
 	}

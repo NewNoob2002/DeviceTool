@@ -12,6 +12,7 @@ import (
 	"devicetool/core/product"
 	"devicetool/core/protocol/dbg1"
 	"devicetool/core/transport"
+	"devicetool/internal/esptest"
 )
 
 func TestDescriptor(t *testing.T) {
@@ -201,10 +202,7 @@ func TestScanResultsPagination(t *testing.T) {
 }
 
 func TestInspectFirmware(t *testing.T) {
-	raw := make([]byte, 0x120)
-	raw[0] = 0xe9
-	binary.LittleEndian.PutUint32(raw[0x20:], 0xabcd5432)
-	copy(raw[0x50:], "external_speak")
+	raw := esptest.App("1.0.0", "external_speak", nil)
 	got, err := (profile{}).InspectFirmware(raw)
 	if err != nil || got.FlashOffset != 0x10000 || got.ProjectName != "external_speak" {
 		t.Fatalf("inspection = %+v, err = %v", got, err)

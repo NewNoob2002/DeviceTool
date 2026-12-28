@@ -52,6 +52,13 @@ export function ChooseAdminKey(): $CancellablePromise<$models.AdminKeyInfo> {
     return $Call.ByID(3732062249);
 }
 
+/**
+ * ChooseBlankFirmware 在未连接设备时为空片或无法启动的设备选择固件。
+ */
+export function ChooseBlankFirmware(candidateKey: string, id: product$0.ID): $CancellablePromise<void> {
+    return $Call.ByID(444986382, candidateKey, id);
+}
+
 export function ChooseFirmware(): $CancellablePromise<void> {
     return $Call.ByID(581711234);
 }
@@ -122,6 +129,14 @@ export function FactoryErase(confirmSerial: string): $CancellablePromise<void> {
  */
 export function FetchTelemetry(): $CancellablePromise<$models.TelemetrySnapshot> {
     return $Call.ByID(17953789);
+}
+
+/**
+ * FlashBlank 跳过应用握手，直接通过 ROM 下载模式烧录。纯应用镜像不含引导程序，
+ * 只有用户确认设备仅应用损坏（appOnly）时才接受。
+ */
+export function FlashBlank(candidateKey: string, id: product$0.ID, appOnly: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3046356334, candidateKey, id, appOnly);
 }
 
 /**

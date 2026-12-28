@@ -11,6 +11,8 @@ type ImageInfo struct {
 	BoardID       uint32
 	BoardRevision uint16
 	Notes         string
+	// ErasedData 列出镜像写入范围覆盖的用户数据分区。
+	ErasedData []string
 }
 
 const (
