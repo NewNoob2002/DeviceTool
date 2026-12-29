@@ -82,12 +82,12 @@ func TestPropertyROMStatusFollowsBody(t *testing.T) {
 	})
 }
 
-// 修复 24e17f2：前 k 次 SYNC 失败时，每次复位内最多重试 syncTriesPerBoot 次，共 3 次复位；
+// 修复 24e17f2：前 k 次 SYNC 失败时，每次复位内最多重试 syncTriesPerBoot 次，共 len(bootHolds) 次复位；
 // 只要其中一次成功就应完整烧录，全部失败则不得发出擦写命令。
 func TestPropertyFlashToleratesSyncFailures(t *testing.T) {
 	proptest.Run(t, 60, func(t *testing.T, rng *rand.Rand) {
 		synctest.Test(t, func(t *testing.T) {
-			const maxSyncs = 3 * syncTriesPerBoot
+			const maxSyncs = len(bootHolds) * syncTriesPerBoot
 			failures := rng.Intn(maxSyncs + 1)
 			raw := make([]byte, rng.Intn(6000)+1)
 			rng.Read(raw)
@@ -133,10 +133,10 @@ func TestPropertyFlashToleratesSyncFailures(t *testing.T) {
 					}
 					body = fmt.Appendf(nil, "%x", md5.Sum(written))
 				}
-				return randomChunks(rng, romResponse(op, body, status...))
+				return randomChunks(rng, romReply(op, data, body, status...))
 			})
 			err := flash(t.Context(), tr, raw, updater.FlashOptions{Offset: 0x10000}, noWait)
-			boots := min(failures/syncTriesPerBoot+1, 3)
+			boots := min(failures/syncTriesPerBoot+1, len(bootHolds))
 			wantModem := slices.Repeat(classic, boots)
 			if failures == maxSyncs {
 				if err == nil || erased || syncs != maxSyncs || !slices.Equal(tr.ModemChanges(), wantModem) {
@@ -163,7 +163,7 @@ func TestPropertyFlashAcceptsSlowDataBlocks(t *testing.T) {
 			tr.SetResponder(func(frame []byte) []fake.Step {
 				var d SLIPDecoder
 				p := d.Feed(frame)[0]
-				step := fake.Step{Data: romResponse(p[1], nil, 0, 0, 0, 0)}
+				step := fake.Step{Data: romReply(p[1], p[8:], nil, 0, 0, 0, 0)}
 				if p[1] == OpFlashDeflData {
 					if n := int(binary.LittleEndian.Uint32(p[8:])); n != len(p)-24 {
 						t.Errorf("block length = %d, want %d", n, len(p)-24)

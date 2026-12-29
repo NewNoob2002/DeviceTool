@@ -18,6 +18,7 @@ import (
 	"devicetool/core/product"
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/session"
+	"devicetool/core/transport"
 	"devicetool/core/updater"
 	"devicetool/core/updater/esprom"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -43,7 +44,18 @@ type ImagePreview struct {
 	Format        string
 	ProjectName   string
 	FlashOffset   uint32
+	// Bootable 表示镜像自带引导程序和分区表，可用于空片。
+	Bootable bool
+	// ErasedData 列出写入时会丢失内容的数据分区。
+	ErasedData []string
+	// BlankFor 不为空时，镜像只能用于该产品的空片烧录。
+	BlankFor product.ID
+	// OTA 表示通过运行中的应用升级，只替换应用，不改动其他分区。
+	OTA bool
 }
+
+// 直接烧录的镜像由产品按 Flash 容量检查，这里只限制读入内存的大小。
+const maxInspectedImage = 16 << 20
 
 type firmware struct {
 	preview ImagePreview
@@ -81,6 +93,7 @@ type UpgradeState struct {
 	Step         UpgradeStep
 	StartedInApp bool
 	DirectFlash  bool
+	OTA          bool
 	Product      product.ID
 	Message      string
 	Serial       string
@@ -110,7 +123,7 @@ func (s *Service) ChooseFirmware() error {
 	if s.conn != nil && !s.conn.Descriptor().SupportsFWUP() {
 		inspector, _ = s.conn.Product().(product.FirmwareInspector)
 	}
-	capacity := int64(4 << 20)
+	capacity := int64(maxInspectedImage)
 	if inspector == nil {
 		if state.Info == nil || state.Info.ImageCapacity == 0 {
 			return i18nError("backend.upgrade.capacityRequired")
@@ -120,6 +133,42 @@ func (s *Service) ChooseFirmware() error {
 	if blocksInstall(state.Upgrade.Status) {
 		return i18nError("backend.upgrade.verifyPrevious")
 	}
+	selected, err := s.pickFirmware(inspector, capacity)
+	if selected == nil || err != nil {
+		return err
+	}
+	if s.otaUpdater() != nil {
+		selected.preview.OTA, selected.preview.ErasedData = true, nil
+	}
+	s.setPrepared(selected)
+	return nil
+}
+
+// otaUpdater 在当前设备的固件支持 OTA 时返回产品的升级实现，否则返回 nil。
+func (s *Service) otaUpdater() product.FirmwareUpdater {
+	if s.conn == nil || s.conn.Descriptor().SupportsFWUP() {
+		return nil
+	}
+	updater, ok := s.conn.Product().(product.FirmwareUpdater)
+	if !ok || s.conn.Device().DBG1.Capabilities&updater.OTACapability() == 0 {
+		return nil
+	}
+	return updater
+}
+
+func (s *Service) setPrepared(selected *firmware) {
+	s.prepared = selected
+	s.mu.Lock()
+	s.state.Image = nil
+	if selected != nil {
+		s.state.Image = &selected.preview
+	}
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+// pickFirmware 让用户选择镜像并完成检查。用户取消时返回 nil。
+func (s *Service) pickFirmware(inspector product.FirmwareInspector, capacity int64) (*firmware, error) {
 	title, filter := s.dialogLabels("选择已签名的 MCUboot 镜像", "MCUboot 镜像", "Choose a signed MCUboot image", "MCUboot image")
 	if inspector != nil {
 		title, filter = s.dialogLabels("选择固件镜像", "固件镜像", "Choose firmware image", "Firmware image")
@@ -130,43 +179,39 @@ func (s *Service) ChooseFirmware() error {
 	}
 	path, err := choose(title, filter)
 	if path == "" || err != nil {
-		return err
+		return nil, err
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, capacity+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if int64(len(data)) > capacity {
-		return i18nError("backend.upgrade.capacityExceeded")
+		return nil, i18nError("backend.upgrade.capacityExceeded")
 	}
 	preview := ImagePreview{Name: filepath.Base(path), Size: len(data)}
 	if inspector != nil {
 		parsed, err := inspector.InspectFirmware(data)
 		if err != nil {
-			return wrapI18nError("backend.upgrade.inspectFailed", err)
+			return nil, wrapI18nError("backend.upgrade.inspectFailed", err)
 		}
 		preview.Format, preview.Version, preview.ProjectName = parsed.Format, parsed.Version, parsed.ProjectName
 		preview.FlashOffset = parsed.FlashOffset
+		preview.Bootable, preview.ErasedData = parsed.Format == esprom.FormatMerged, parsed.ErasedData
 		preview.HardwareID, preview.BoardID, preview.BoardRevision = parsed.HardwareID, parsed.BoardID, parsed.BoardRevision
 	} else {
 		parsed, err := image.Parse(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		m := parsed.Meta
 		preview.Version, preview.HardwareID, preview.BoardID, preview.BoardRevision = m.Version.String(), m.HardwareID, m.BoardID, m.BoardRevision
 	}
-	s.prepared = &firmware{bytes: data, preview: preview}
-	s.mu.Lock()
-	s.state.Image = &s.prepared.preview
-	s.dirty = true
-	s.mu.Unlock()
-	return nil
+	return &firmware{bytes: data, preview: preview}, nil
 }
 
 func chooseFirmwareDialog(title, filter string) (string, error) {
@@ -185,13 +230,20 @@ func (s *Service) Install() error {
 	if blocksInstall(state.Upgrade.Status) {
 		return i18nError("backend.upgrade.verifyPrevious")
 	}
-	if s.conn == nil || s.prepared == nil {
+	if s.conn == nil || s.prepared == nil || s.prepared.preview.BlankFor != "" {
 		return i18nError("backend.upgrade.imageRequired")
 	}
 	selected := s.prepared
 	d := s.conn.Device()
 	if flasher, ok := s.conn.Product().(product.FirmwareFlasher); ok && !s.conn.Descriptor().SupportsFWUP() {
-		return s.installDirect(d, selected, flasher)
+		ota := s.otaUpdater()
+		if (ota != nil) != selected.preview.OTA {
+			return i18nError("backend.upgrade.imageRequired")
+		}
+		if ota != nil {
+			return s.installDirect(d, selected, ota.UpdateFirmware)
+		}
+		return s.installDirect(d, selected, flasher.FlashFirmware)
 	}
 	if d.SerialNumber == "" {
 		return i18nError("backend.upgrade.serialRequired")
@@ -335,8 +387,13 @@ func (s *Service) Install() error {
 	return s.verify(ctx)
 }
 
-func (s *Service) installDirect(old core.Device, selected *firmware, flasher product.FirmwareFlasher) error {
-	descriptor := s.conn.Descriptor()
+type flashFunc func(context.Context, transport.Transport, []byte, updater.FlashOptions) error
+
+func (s *Service) installDirect(old core.Device, selected *firmware, flash flashFunc) error {
+	descriptor, err := old.Descriptor()
+	if err != nil {
+		return err
+	}
 	baudRate := descriptor.Transport.BootBaud
 	if baudRate == 0 {
 		baudRate = session.BootUARTBaudRate
@@ -352,15 +409,22 @@ func (s *Service) installDirect(old core.Device, selected *firmware, flasher pro
 	s.cancelUpgrade, s.state.CanCancel = cancel, true
 	s.upgradeStartedAt = now
 	s.state.Upgrade = UpgradeState{
-		Status: installing, Step: StepBegin, StartedInApp: true, DirectFlash: true, Product: old.Candidate.Product,
+		Status: installing, Step: StepBegin, StartedInApp: true, DirectFlash: true, OTA: selected.preview.OTA, Product: old.Candidate.Product,
 		Serial: old.SerialNumber, Before: before, Target: selected.preview.Version, Total: selected.preview.Size,
 		StartedAtMs: now.UnixMilli(),
 	}
 	s.dirty = true
 	s.mu.Unlock()
 
+	// OTA 与 ROM 烧录的步骤相同，但每一步做的事不同，日志分别说明。
+	key := func(flash, ota string) string {
+		if selected.preview.OTA {
+			return ota
+		}
+		return flash
+	}
 	fail := func(err error) error {
-		msg := i18nMessage("backend.upgrade.flashFailed", messageArgs{"error": err.Error()})
+		msg := i18nMessage(key("backend.upgrade.flashFailed", "backend.upgrade.otaFailed"), messageArgs{"error": err.Error()})
 		if errors.Is(err, esprom.ErrAppBooted) {
 			msg = i18nMessage("backend.upgrade.flashAppBooted")
 		}
@@ -378,34 +442,40 @@ func (s *Service) installDirect(old core.Device, selected *firmware, flasher pro
 		return fail(err)
 	}
 	var previousStage string
-	flashErr := flasher.FlashFirmware(ctx, tr, selected.bytes, updater.FlashOptions{
+	flashErr := flash(ctx, tr, selected.bytes, updater.FlashOptions{
 		Offset: selected.preview.FlashOffset, VerifyMD5: true,
 		OnProgress: func(p updater.Progress) {
 			s.mutateUpgrade(func(u *UpgradeState) {
 				u.Sent, u.Total = p.SentBytes, p.TotalBytes
-				key := ""
+				logKey := ""
 				switch p.Stage {
 				case updater.StageReset:
-					u.Step, u.Stage, key = StepBegin, "", "backend.upgrade.flashReset"
+					u.Step, u.Stage, logKey = StepBegin, "", "backend.upgrade.flashReset"
 				case updater.StageSync:
-					u.Step, u.Stage, key = StepBegin, "", "backend.upgrade.flashSync"
+					u.Step, u.Stage, logKey = StepBegin, "", key("backend.upgrade.flashSync", "backend.upgrade.otaSync")
 				case updater.StageErase:
-					u.Step, u.Stage, key = StepBegin, session.StageErasing, "backend.upgrade.flashErase"
+					u.Step, u.Stage, logKey = StepBegin, session.StageErasing, key("backend.upgrade.flashErase", "backend.upgrade.otaErase")
 				case updater.StageTransferring:
-					u.Step, u.Stage, key = StepTransfer, session.StageTransferring, "backend.upgrade.flashTransfer"
+					u.Step, u.Stage, logKey = StepTransfer, session.StageTransferring, key("backend.upgrade.flashTransfer", "backend.upgrade.otaTransfer")
 				case updater.StageVerifying:
-					u.Step, u.Stage, key = StepVerifyCommit, session.StageVerifying, "backend.upgrade.flashVerify"
+					u.Step, u.Stage, logKey = StepVerifyCommit, session.StageVerifying, key("backend.upgrade.flashVerify", "backend.upgrade.otaVerify")
 				case updater.StageRebooting:
-					u.Step, u.Stage, key = StepReconnectApp, "", "backend.upgrade.flashReboot"
+					u.Step, u.Stage, logKey = StepReconnectApp, "", key("backend.upgrade.flashReboot", "backend.upgrade.otaReboot")
 				}
-				if key != "" && previousStage != p.Stage {
-					s.appendUpgradeLogLocked(u.Step, "INFO", i18nMessage(key))
+				if logKey != "" && previousStage != p.Stage {
+					s.appendUpgradeLogLocked(u.Step, "INFO", i18nMessage(logKey))
 				}
 				if p.Message != "" {
 					s.appendUpgradeLogLocked(u.Step, "INFO", p.Message)
 				}
 				previousStage = p.Stage
 			})
+			if selected.preview.OTA && p.Stage == updater.StageVerifying {
+				// 切换启动槽后不能中止：此时复位会让尚未确认的新固件回滚。
+				s.mu.Lock()
+				s.state.CanCancel = false
+				s.mu.Unlock()
+			}
 		},
 	})
 	if err := errors.Join(flashErr, tr.Close()); err != nil {
@@ -417,7 +487,7 @@ func (s *Service) installDirect(old core.Device, selected *firmware, flasher pro
 	s.setBusy(i18nMessage("backend.busy.waitApp"))
 	s.advanceUpgradeStep(StepReconnectApp, "INFO", i18nMessage("backend.upgrade.flashReconnect"))
 	if err := s.reconnectWithWait(ctx, old, product.ModeApp, true); err != nil {
-		return fail(wrapI18nError("backend.upgrade.flashReconnectFailed", err))
+		return fail(wrapI18nError(key("backend.upgrade.flashReconnectFailed", "backend.upgrade.otaReconnectFailed"), err))
 	}
 	observed := ""
 	if firmware := s.Snapshot().Firmware; firmware != nil {
@@ -428,7 +498,7 @@ func (s *Service) installDirect(old core.Device, selected *firmware, flasher pro
 	if target := selected.preview.Version; observed != "" && target != "" && observed != target {
 		return fail(i18nError("backend.upgrade.flashVersionMismatch", messageArgs{"observed": observed, "target": target}))
 	}
-	msg := i18nMessage("backend.upgrade.flashVerified")
+	msg := i18nMessage(key("backend.upgrade.flashVerified", "backend.upgrade.otaVerified"))
 	s.mutateUpgrade(func(u *UpgradeState) {
 		u.Status, u.Message = verified, msg
 		u.Sent = u.Total

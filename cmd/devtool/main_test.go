@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"devicetool/core/protocol/fwup"
 	"devicetool/core/transport"
 	"devicetool/core/transport/serial"
+	"devicetool/internal/esptest"
 	goserial "go.bug.st/serial"
 )
 
@@ -296,9 +296,7 @@ func TestCLIProvision(t *testing.T) {
 
 func TestSerialROMImageSelectsRawInstall(t *testing.T) {
 	imagePath := filepath.Join(t.TempDir(), "app.bin")
-	data := make([]byte, 0x120)
-	data[0] = 0xe9
-	binary.LittleEndian.PutUint32(data[0x20:], 0xabcd5432)
+	data := esptest.App("1.0.0", "external_speak", nil)
 	if err := os.WriteFile(imagePath, data, 0600); err != nil {
 		t.Fatal(err)
 	}

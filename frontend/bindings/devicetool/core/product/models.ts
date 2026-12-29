@@ -41,6 +41,11 @@ export interface Feature {
 export interface FirmwareSlot {
     "Name": string;
     "Running": boolean;
+
+    /**
+     * 新固件尚未确认，此时复位会回滚到另一槽
+     */
+    "Pending": boolean;
     "Version": string;
 }
 

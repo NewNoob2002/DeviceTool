@@ -33,7 +33,7 @@
 | `aaf7250` | 忽略 `auto_baud=false` | 显式值 > 自动匹配 > `boot_baud` > 115200，对所有协议组合一致 | [core](../core/regression_property_test.go) `ConnectHonorsBaudPolicy` |
 | `aaf7250` | 等待固件交换时仍占用串口 | 开始等待时端口必已关闭 | [CLI](../cmd/devtool/regression_property_test.go) `InstallClosesPortBeforeWaiting` |
 | `24e17f2` | ROM 状态字节定位错误 | 状态位置只由正文长度决定，与 SYNC 状态长度和分片无关 | [esprom](../core/updater/esprom/regression_property_test.go) `ROMStatusFollowsBody` |
-| `24e17f2` | SYNC 偶发失败即放弃；慢数据块超时 | 15 次 SYNC 中任一次成功即可完整烧录，全失败则不擦写；数据块接受 10 s 内的应答 | 同上 `FlashToleratesSyncFailures`、`FlashAcceptsSlowDataBlocks` |
+| `24e17f2` | SYNC 偶发失败即放弃；慢数据块超时 | 每次复位后的多次 SYNC 中任一次成功即可完整烧录，全失败则不擦写；数据块接受 10 s 内的应答 | 同上 `FlashToleratesSyncFailures`、`FlashAcceptsSlowDataBlocks` |
 | `4088810` | ExtSpeaker 设备错误、范围检查和模式提示 | 错误改写后保留原始原因；寄存器范围不回绕（穷举）；音量 0..100；模式提示优先 | [app](../app/regression_property_test.go)、[extspeaker](../products/extspeaker/regression_property_test.go)、[frontend](../frontend/tests/regression.property.test.ts) |
 | `383dc3e` | USB-Serial 桥片产品显示成 RS232 | 任意传输描述下，徽标、指引与桥片信息一致 | [frontend](../frontend/tests/regression.property.test.ts) |
 | P3 核心评审 | BEGIN/DATA/END 应答丢失、BAD_SEQUENCE | 任意位置的一次故障都能恢复完整镜像，COMMIT 只发一次 | [session](../core/session/regression_property_test.go) `InstallSurvivesAnySingleFault` |

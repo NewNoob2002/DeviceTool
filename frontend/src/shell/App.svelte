@@ -18,7 +18,9 @@
   import { failure, formatUptime, modeName } from '../display';
   import { locale, setLocale, t, translateMessage } from '../i18n';
 
+  import BlankFlashPanel from './BlankFlashPanel.svelte';
   import UpdateDialog from './UpdateDialog.svelte';
+  import { blankFlashProducts } from './blankFlash';
   import { connectionHelp } from './connectionHelp';
   import { staleListToken } from './deviceList';
   import { hideRingAfterPointer } from './focusRing';
@@ -38,7 +40,7 @@
     },
     Telemetry: null, Image: null,
     Upgrade: {
-      Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, DirectFlash: false, Product: '',
+      Status: '', Stage: InstallStage.$zero, Step: UpgradeStep.$zero, StartedInApp: false, DirectFlash: false, OTA: false, Product: '',
       Message: '', Serial: '', Before: '', Target: '', Observed: '', Sent: 0, Total: 0, StartedAtMs: 0, Logs: null,
     },
     Update: { Supported: false, Current: '', Status: UpdateStatus.UpdateIdle, Version: '', URL: '', Error: '', Written: 0, Total: 0 },
@@ -59,6 +61,7 @@
   let exporting = $state(false);
   let confirmingTopSwitch = $state(false);
   let updateOpen = $state(false);
+  let blankKey = $state('');
   let error = $state('');
   let warning = $state('');
   let logsExported = $state(false);
@@ -120,6 +123,10 @@
   const tabID = $derived(tab.id);
   const deviceKey = $derived(device?.Key ?? '');
   const sessionStatus = $derived(snapshot.Busy ? 'busy' : device?.Mode ?? 'offline');
+  const blankProducts = $derived(blankFlashProducts(selected, [...products.values()]));
+  // 只对打开时选中的串口有效，换选其他串口后须重新进入。
+  const blankOpen = $derived(!device && !!blankKey && blankKey === selectedKey && blankProducts.length > 0
+    && snapshot.Upgrade.Status !== 'installing' && !blocked);
   const probingKey = $derived(baudProbe?.key);
   const effectiveTheme = $derived<'dark' | 'light'>(
     themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref,
@@ -578,6 +585,13 @@
           </button>
         {/if}
         <p class="rail-hint">{$t(selected?.Port ? 'shellBootHelp' : 'shellSelectHelp')}</p>
+        {#if blankProducts.length > 0}
+          <button onclick={() => { blankKey = selectedKey; page = 'upgrade'; }} disabled={busy || scanning || blocked}>
+            <Icon name="memory" size={16} />
+            {$t('blankEntry')}
+          </button>
+          <p class="rail-hint">{$t('blankEntryHelp')}</p>
+        {/if}
       {/if}
     </div>
   </aside>
@@ -650,7 +664,20 @@
           {/if}
         </div>
 
-        {#if !device && !(tabID === 'upgrade' && snapshot.Upgrade.Status)}
+        {#if blankOpen && selected && tabID === 'upgrade'}
+          {#key blankKey}
+            <BlankFlashPanel
+              port={selected.Port}
+              products={blankProducts}
+              image={snapshot.Image}
+              {busy}
+              choose={id => perform(() => Service.ChooseBlankFirmware(blankKey, id))}
+              flash={(id, appOnly) => perform(() => Service.FlashBlank(blankKey, id, appOnly))}
+            />
+          {/key}
+        {/if}
+
+        {#if !device && !(tabID === 'upgrade' && (snapshot.Upgrade.Status || blankOpen))}
           <section class="panel welcome">
             <h3>{$t(devices.length > 0 ? 'shellChooseConnection' : 'shellNoConnectionDetected')}</h3>
             <p class="muted">

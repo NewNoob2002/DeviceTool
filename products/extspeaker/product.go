@@ -59,7 +59,11 @@ func (p profile) FlashFirmware(ctx context.Context, tr transport.Transport, data
 	}
 	opts.Offset = info.FlashOffset
 	opts.FlashSize = FlashSize
-	if info.Format == "esp32-app" {
+	if info.Format == esprom.FormatMerged {
+		// 整片填充的镜像只写有效部分，不擦除其后的 fctry 产品信息。
+		data = esprom.TrimErased(data)
+	}
+	if info.Format == esprom.FormatApp {
 		// 纯 app 镜像写入 ota_0（0x10000）时清空 otadata，确保 bootloader 从 ota_0 启动。
 		opts.ExtraWrites = []updater.WriteRegion{
 			{Offset: otadataOffset, Data: bytes.Repeat([]byte{0xFF}, otadataSize)},

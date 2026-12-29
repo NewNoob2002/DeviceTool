@@ -22,14 +22,15 @@ func sleep(ctx context.Context, duration time.Duration) error {
 }
 
 func ClassicReset(ctx context.Context, mc transport.ModemController) error {
-	return reset(ctx, mc, true, sleep)
+	return reset(ctx, mc, bootHolds[0], sleep)
 }
 
 func HardReset(ctx context.Context, mc transport.ModemController) error {
-	return reset(ctx, mc, false, sleep)
+	return reset(ctx, mc, 0, sleep)
 }
 
-func reset(ctx context.Context, mc transport.ModemController, bootloader bool, wait sleeper) (err error) {
+// reset 复位芯片。bootHold 大于 0 时在此期间拉低 GPIO0，使芯片进入下载模式。
+func reset(ctx context.Context, mc transport.ModemController, bootHold time.Duration, wait sleeper) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -45,12 +46,12 @@ func reset(ctx context.Context, mc transport.ModemController, bootloader bool, w
 	if err := wait(ctx, 100*time.Millisecond); err != nil {
 		return err
 	}
-	if bootloader {
+	if bootHold > 0 {
 		// 释放 EN 与拉低 GPIO0 必须同时完成：实测间隔达到 8 ms 时芯片会直接启动应用。
 		if err := mc.SetModemLines(true, false); err != nil {
 			return err
 		}
-		if err := wait(ctx, 50*time.Millisecond); err != nil {
+		if err := wait(ctx, bootHold); err != nil {
 			return err
 		}
 	}

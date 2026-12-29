@@ -26,6 +26,13 @@ type FirmwareFlasher interface {
 	FlashFirmware(ctx context.Context, tr transport.Transport, data []byte, opts updater.FlashOptions) error
 }
 
+// FirmwareUpdater 由可通过运行中的应用升级（OTA）的产品实现。设备报告 OTACapability 时，
+// 正常升级使用 UpdateFirmware；FlashFirmware 只用于旧固件、空片和无法启动的设备。
+type FirmwareUpdater interface {
+	OTACapability() uint32
+	UpdateFirmware(ctx context.Context, tr transport.Transport, data []byte, opts updater.FlashOptions) error
+}
+
 // TelemetryIdentityProvider 从遥测提取备用设备标识，用于没有转接器序列号的连接。
 type TelemetryIdentityProvider interface {
 	TelemetryIdentity(fields []dbg1.TLV) string
@@ -73,6 +80,7 @@ type IdentityProvisioner interface {
 type FirmwareSlot struct {
 	Name    string
 	Running bool
+	Pending bool // 新固件尚未确认，此时复位会回滚到另一槽
 	Version string
 }
 
