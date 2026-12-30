@@ -171,9 +171,7 @@ func SelectDevice(candidates []DeviceDesc, cfg OpenConfig) (DeviceDesc, error) {
 // Transport 封装 gousb Bulk 接口，实现 transport.Transport。
 type Transport struct {
 	mu           sync.Mutex
-	ctx          *gousb.Context
-	dev          *gousb.Device
-	cfg          *gousb.Config
+	shared       *sharedDevice
 	intf         *gousb.Interface
 	outEP        *gousb.OutEndpoint
 	inEP         *gousb.InEndpoint
@@ -223,156 +221,75 @@ func EnumerateInterface(cfg OpenConfig) ([]DeviceDesc, error) {
 			cfg.VID = DefaultVID
 		}
 	}
-	ctx := gousb.NewContext()
-	defer ctx.Close()
-
-	devs, err := ctx.OpenDevices(func(desc *gousb.DeviceDesc) bool {
-		if uint16(desc.Vendor) != cfg.VID {
-			return false
-		}
-		mode, ok := cfg.MatchPID(uint16(desc.Product))
-		return ok && (cfg.Interface != InterfaceDBG1 || mode == ModeApp)
-	})
+	devicePool.mu.Lock()
+	defer devicePool.mu.Unlock()
+	devices, err := devicePool.matching(cfg)
 	if err != nil {
-		// 即使部分设备打开失败，也尽量清理已打开句柄。
-		for _, d := range devs {
-			_ = d.Close()
-		}
 		return nil, fmt.Errorf("usb: enumerate: %w", err)
 	}
 
 	var result []DeviceDesc
-	for _, d := range devs {
-		mode, ok := cfg.MatchPID(uint16(d.Desc.Product))
-		if ok && hasExpectedInterface(d, cfg.Interface, cfg.InterfaceNames) {
-			sn, _ := d.SerialNumber()
-			prod, _ := d.Product()
-			mfg, _ := d.Manufacturer()
-			result = append(result, DeviceDesc{
-				VID:          uint16(d.Desc.Vendor),
-				PID:          uint16(d.Desc.Product),
-				Bus:          d.Desc.Bus,
-				Address:      d.Desc.Address,
-				SerialNumber: sn,
-				Product:      prod,
-				Manufacturer: mfg,
-				Mode:         mode,
-			})
+	for _, d := range devices {
+		if hasExpectedInterface(d.dev, cfg.Interface, cfg.InterfaceNames) {
+			desc := d.desc
+			desc.Mode, _ = cfg.MatchPID(desc.PID)
+			desc.Product, _ = d.dev.Product()
+			desc.Manufacturer, _ = d.dev.Manufacturer()
+			result = append(result, desc)
 		}
-		_ = d.Close()
+		_ = devicePool.closeUnused(d)
 	}
 	return result, nil
 }
 
 // Open 按过滤条件打开指定接口（0=FWUP，1=DBG1）的 USB Bulk 传输。
+// 同一设备的两个接口共用一个设备句柄，见 sharedDevice。
 func Open(cfg OpenConfig) (*Transport, error) {
 	if cfg.Interface != InterfaceFWUP && cfg.Interface != InterfaceDBG1 {
 		return nil, fmt.Errorf("usb: unsupported interface %d (want 0 or 1)", cfg.Interface)
 	}
-	vid, matchPID := cfg.VID, cfg.MatchPID
-	if matchPID == nil {
-		matchPID = ModeForPID
-		if vid == 0 {
-			vid = DefaultVID
+	if cfg.MatchPID == nil {
+		cfg.MatchPID = ModeForPID
+		if cfg.VID == 0 {
+			cfg.VID = DefaultVID
 		}
 	}
 
-	usbCtx := gousb.NewContext()
-	cleanupCtx := true
+	devicePool.mu.Lock()
+	defer devicePool.mu.Unlock()
+	devices, err := devicePool.matching(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("usb: open devices: %w", err)
+	}
+	// 未被任何传输引用的句柄（未选中或后续步骤失败）在返回前关闭。
 	defer func() {
-		if cleanupCtx {
-			_ = usbCtx.Close()
+		for _, d := range devices {
+			_ = devicePool.closeUnused(d)
 		}
 	}()
 
-	devs, err := usbCtx.OpenDevices(func(desc *gousb.DeviceDesc) bool {
-		if uint16(desc.Vendor) != vid || (cfg.Location != nil && *cfg.Location != (Location{desc.Bus, desc.Address})) {
-			return false
-		}
-		if cfg.PID != 0 && uint16(desc.Product) != cfg.PID {
-			return false
-		}
-		mode, ok := matchPID(uint16(desc.Product))
-		if !ok {
-			return false
-		}
-		if cfg.Mode != ModeAny && mode != cfg.Mode {
-			return false
-		}
-		if cfg.Interface == InterfaceDBG1 && mode != ModeApp {
-			return false
-		}
-		return true
-	})
-	if err != nil {
-		for _, d := range devs {
-			_ = d.Close()
-		}
-		return nil, fmt.Errorf("usb: open devices: %w", err)
-	}
-
-	var matched []*gousb.Device
-	var matchedDescs []DeviceDesc
-	for _, d := range devs {
-		mode, _ := matchPID(uint16(d.Desc.Product))
-		sn, _ := d.SerialNumber()
-		if cfg.SerialNumber != "" && sn != cfg.SerialNumber {
-			_ = d.Close()
+	var matched []*sharedDevice
+	for _, d := range devices {
+		if cfg.SerialNumber != "" && d.desc.SerialNumber != cfg.SerialNumber {
 			continue
 		}
-		if !hasExpectedInterface(d, cfg.Interface, cfg.InterfaceNames) {
-			_ = d.Close()
-			continue
+		if hasExpectedInterface(d.dev, cfg.Interface, cfg.InterfaceNames) {
+			matched = append(matched, d)
 		}
-		matched = append(matched, d)
-		matchedDescs = append(matchedDescs, DeviceDesc{
-			VID:          uint16(d.Desc.Vendor),
-			PID:          uint16(d.Desc.Product),
-			Bus:          d.Desc.Bus,
-			Address:      d.Desc.Address,
-			SerialNumber: sn,
-			Mode:         mode,
-		})
 	}
-
 	if len(matched) == 0 {
 		return nil, transport.ErrNotFound
 	}
 	if len(matched) > 1 {
-		for _, d := range matched {
-			_ = d.Close()
-		}
 		return nil, fmt.Errorf("%w: %d USB devices matched", transport.ErrMultipleDevices, len(matched))
 	}
 
-	dev := matched[0]
-	desc := matchedDescs[0]
-	cleanupDev := true
-	defer func() {
-		if cleanupDev {
-			_ = dev.Close()
-		}
-	}()
-
-	// Linux 下如内核绑定了驱动则自动分离；不支持自动分离的平台忽略该错误。
-	_ = dev.SetAutoDetach(true)
-
-	cfgNum, err := dev.ActiveConfigNum()
-	if err != nil {
-		cfgNum = 1
+	shared := matched[0]
+	desc := shared.desc
+	if err := shared.configure(); err != nil {
+		return nil, err
 	}
-	usbCfg, err := dev.Config(cfgNum)
-	if err != nil {
-		return nil, fmt.Errorf("usb: claim config %d: %w", cfgNum, err)
-	}
-	cleanupCfg := true
-	defer func() {
-		if cleanupCfg {
-			_ = usbCfg.Close()
-		}
-	}()
-
-	intf, err := usbCfg.Interface(cfg.Interface, 0)
+	intf, err := shared.cfg.Interface(cfg.Interface, 0)
 	if err != nil {
 		return nil, fmt.Errorf("usb: claim interface %d: %w", cfg.Interface, err)
 	}
@@ -398,14 +315,10 @@ func Open(cfg OpenConfig) (*Transport, error) {
 	}
 
 	cleanupIntf = false
-	cleanupCfg = false
-	cleanupDev = false
-	cleanupCtx = false
+	devicePool.retain(shared)
 
 	return &Transport{
-		ctx:          usbCtx,
-		dev:          dev,
-		cfg:          usbCfg,
+		shared:       shared,
 		intf:         intf,
 		outEP:        outEP,
 		inEP:         inEP,
@@ -590,7 +503,7 @@ func (t *Transport) Recv(ctx context.Context, buf []byte) (int, error) {
 	}
 }
 
-// Close 按接口 -> 配置 -> 设备 -> 上下文顺序释放 libusb 资源。
+// Close 释放接口；同一设备的最后一个传输关闭时，再按配置 -> 设备 -> 上下文顺序释放 libusb 资源。
 func (t *Transport) Close() error {
 	t.mu.Lock()
 	if t.closed {
@@ -598,30 +511,10 @@ func (t *Transport) Close() error {
 		return nil
 	}
 	t.closed = true
-	intf := t.intf
-	cfg := t.cfg
-	dev := t.dev
-	ctx := t.ctx
 	t.mu.Unlock()
 
-	if intf != nil {
-		intf.Close()
-	}
-	var firstErr error
-	if cfg != nil {
-		if err := cfg.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if dev != nil {
-		if err := dev.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if ctx != nil {
-		if err := ctx.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	devicePool.mu.Lock()
+	defer devicePool.mu.Unlock()
+	t.intf.Close()
+	return devicePool.release(t.shared)
 }

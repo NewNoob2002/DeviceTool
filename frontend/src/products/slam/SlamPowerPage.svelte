@@ -12,8 +12,9 @@
   const charger = $derived(tel?.Charger);
   const control = $derived(tel?.ChargeControl);
   const packs = $derived([
-    { title: 'powerChargePack' as const, battery: tel?.Battery0B },
-    { title: 'powerOutputPack' as const, battery: tel?.Battery0C },
+    // MP2762A 只给手柄电池包（0x0C）充电；SLAM 主板电池包（0x0B）仅监测。
+    { title: 'powerHandlePack' as const, battery: tel?.Battery0C },
+    { title: 'powerSlamPack' as const, battery: tel?.Battery0B },
   ]);
 
   function volts(mv: number | string): string {
