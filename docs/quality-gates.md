@@ -29,6 +29,7 @@
 | 连接与波特率 | 波特率优先级、静默设备可连、桥片识别 | `core`、`core/baud` | 线缆与适配器兼容性 |
 | 会话与心跳 | 空闲后命令有效、连续 3 次失败才断线 | `core/session`、`app` | 设备实际空闲释放 |
 | FWUP 升级 | 单次故障可恢复、COMMIT 只发一次、进度完整 | `core/session`、`core`、`app` | 镜像交换与回滚 |
+| USB 双接口 | FWUP 与 DBG1 共用一个设备句柄；关闭一个不影响另一个；重新枚举后不复用旧句柄 | `core/transport/usb` | Windows WinUSB 上连接、刷新与重新插拔 |
 | 重启后重连 | 等待描述符规定的时间、可取消、端口已释放 | `app`、`cmd/devtool` | Boot 监听窗口时序 |
 | ESP32 ROM 烧录 | 状态解析、SYNC 重试、容量边界、MD5；擦除前拦截残缺镜像和不匹配的芯片；中途失败后以 115200 重写一次 | `core/updater/esprom` | 8 MB 烧录、otadata 清除、熔丝与 Flash ID 读取 |
 | 空片烧录 | 不经应用握手；纯应用镜像须另行确认；不擦除镜像之后的分区；失败后可重试 | `app`、`products/extspeaker` | 空片首次启动、清除 Flash 后恢复 |
