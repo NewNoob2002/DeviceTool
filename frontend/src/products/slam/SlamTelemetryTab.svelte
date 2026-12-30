@@ -24,8 +24,8 @@
     <div class="chip-row">
       {#each [
         { bit: 1 << 0, label: 'MP2762A (0x5C)' },
-        { bit: 1 << 1, label: $t('debugChargePack') },
-        { bit: 1 << 2, label: $t('debugOutputPack') },
+        { bit: 1 << 1, label: $t('debugSlamPack') },
+        { bit: 1 << 2, label: $t('debugHandlePack') },
         { bit: 1 << 3, label: 'HUSB238 PD (0x08)' },
       ] as chip (chip.bit)}
         {@const online = tel.HasPowerProbeMask && (tel.PowerProbeMask & chip.bit) !== 0}

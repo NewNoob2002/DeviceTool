@@ -324,7 +324,7 @@ Debug 仅存在于 **App 运行态**（Boot Recovery 无 DBG1 接口；若当前
 #### 4.5.3 SLAM Debug 四子页（按 `DEBUG_LINK_V1.md` 对齐）
 - **遥测（Telemetry）**：
   - 电源设备探测掩码（`0x10`：MP2762A / BQ `0x0B` / BQ `0x0C` / HUSB238 在线指示灯）；
-  - 双 BQ40Z50 电池包对比卡（`0x50` J2 充电包 `0x0B`、`0x51` 输出包 `0x0C`）：电压（mV）、电流（mA，充正放负）、SoC（%）、温度（°C，由 0.1 K 换算）、剩余/满充容量、循环次数、请求充电电压/电流，及 `0x11` 身份块；缺包时明确标“未响应/未接入”；
+  - 双 BQ40Z50 电池包对比卡（`0x50` SLAM 主板电池包 `0x0B`（仅监测）、`0x51` J2 手柄电池包 `0x0C`（由 MP2762A 充电））：电压（mV）、电流（mA，充正放负）、SoC（%）、温度（°C，由 0.1 K 换算）、剩余/满充容量、循环次数、请求充电电压/电流，及 `0x11` 身份块；缺包时明确标“未响应/未接入”；
   - MP2762A 充电器状态与回读（`0x12`/`0x13`）：充电阶段（未充电/预充/快充/完成）、故障位、换算后的 VBAT/VSYS/ICHG/VIN/IIN、结温 `T(°C) = (903 - code) / 2.578`；
   - 固件充电控制决策（`0x14`：模式 active/suspended/wake_probe、allowed、目标 mV/mA、输入限流、电源上限、结果码）与 HUSB238 PD 状态（`0x15`）；
   - 系统健康：`uptime_ms`、`loop_count`、`i2c_recoveries (0x42)`、`usb_update_errors (0x31)`、`last_reset_cause (0x41)`。

@@ -42,8 +42,8 @@
   <div class="toolbar-group" style="margin-top: 10px;">
     <select bind:value={regChip} aria-label={$t('debugRegisterTarget')}>
       <option value={0}>0 · MP2762A (0x5C)</option>
-      <option value={1}>1 · {$t('debugChargePack')}</option>
-      <option value={2}>2 · {$t('debugOutputPack')}</option>
+      <option value={1}>1 · {$t('debugSlamPack')}</option>
+      <option value={2}>2 · {$t('debugHandlePack')}</option>
       <option value={3}>3 · HUSB238 PD (0x08)</option>
     </select>
     <label class="toolbar-group">
