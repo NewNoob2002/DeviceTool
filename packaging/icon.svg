@@ -1,9 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="DeviceTool">
   <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f7de1"/><stop offset="1" stop-color="#0b50a8"/></linearGradient></defs>
   <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#g)"/>
-  <g stroke="#fff" stroke-width="16" stroke-linecap="round">
-    <path d="M100 40v28M156 40v28M100 188v28M156 188v28M40 100h28M40 156h28M188 100h28M188 156h28"/>
+  <!-- 扳手（Tool）夹住芯片（Device） -->
+  <g transform="translate(128 128) rotate(45)">
+    <path fill="#fff" fill-rule="evenodd" d="M-33 -92A60 60 0 0 0 -22 14V92A22 22 0 0 0 22 92V14A60 60 0 0 0 33 -92V-34A8 8 0 0 1 25 -26H-25A8 8 0 0 1 -33 -34ZM0 80A11 11 0 0 1 0 102A11 11 0 0 1 0 80Z"/>
+    <path stroke="#ffc53d" stroke-width="8" d="M-16 -84V-98M0 -84V-98M16 -84V-98"/>
+    <rect x="-25" y="-86" width="50" height="50" rx="6" fill="#ffc53d"/>
+    <rect x="-11" y="-72" width="22" height="22" rx="3" fill="#0b50a8"/>
   </g>
-  <rect x="68" y="68" width="120" height="120" rx="18" fill="#fff"/>
-  <rect x="100" y="100" width="56" height="56" rx="8" fill="#0b50a8"/>
 </svg>
