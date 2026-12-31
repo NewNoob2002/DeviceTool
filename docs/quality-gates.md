@@ -12,9 +12,9 @@
 
 | 层 | 触发 | 内容 | 本地实测 | 失败后果 |
 |---|---|---|---|---|
-| L0 静态 | PR、master | `gofmt -l`、`go vet ./...`、`go mod tidy -diff`、`svelte-check`、bindings 一致性 | 各项数秒内 | 阻止合并 |
-| L1 功能 | PR、master | `go test -race ./...`（含固定种子的性质测试）、`npm test` | 约 5 s、不足 1 s | 阻止合并 |
-| L2 构建 | PR、master | 桌面程序、`devtool`、`rtkcon`，以及 `devtool catalog` 和 `hello --transport fake` 冒烟 | 数秒 | 阻止合并 |
+| L0 静态 | PR、master（仅依赖变化时） | `gofmt -l`、`go vet ./...`、`go mod tidy -diff`、`svelte-check`、bindings 一致性 | 各项数秒内 | 阻止合并 |
+| L1 功能 | PR、master（仅依赖变化时） | `go test -race ./...`（含固定种子的性质测试）、`npm test` | 约 5 s、不足 1 s | 阻止合并 |
+| L2 构建 | PR、master（仅依赖变化时） | 桌面程序、`devtool`、`rtkcon`，以及 `devtool catalog` 和 `hello --transport fake` 冒烟 | 数秒 | 阻止合并 |
 | L3 夜间 | 每日、手动 | 随机种子、20 倍试验次数的性质测试；Linux 与 Windows 打包 | 性质测试约 3 s | 建立 issue，不阻止合并 |
 | L4 发布 | 版本标签 | L0–L3 全部通过、版本与标签一致、产物校验和、真机清单 | 人工 | 阻止发布 |
 
