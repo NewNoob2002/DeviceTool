@@ -2,8 +2,11 @@ name: ci
 
 on:
   pull_request:
+  # 合并后的内容已在 PR 上检查过，不再重跑。仅依赖变化时在 master 运行，
+  # 以更新 PR 和标签可共用的缓存；缓存过期时可手动触发。
   push:
     branches: [master]
+    paths: [go.mod, go.sum, frontend/package-lock.json]
   workflow_dispatch:
 
 permissions:
